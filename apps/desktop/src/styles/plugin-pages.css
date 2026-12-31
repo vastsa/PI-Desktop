@@ -43,19 +43,38 @@
   position: relative;
   z-index: 11;
   display: flex;
-  height: 46px;
+  height: var(--ds-toolbar-height);
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
   padding: 0 18px;
+  /* AppShell's fixed work-panel toggle stays mounted on plugin routes.
+   * The shared right inset already includes the Windows/Linux controls:
+   * reserve its full hit rectangle (and a gap), not just title padding. */
+  margin-right: calc(var(--ds-work-panel-toggle-right) + var(--ds-work-panel-toggle-size) + 8px);
   --window-drag-region: drag;
   -webkit-app-region: drag;
   app-region: drag;
 }
 
+/* The drag rectangle itself must end outside the shell controls, not merely
+ * move its text. Match the collapsed titlebar's two 28px controls and gap. */
+.app-shell.sidebar-collapsed .plugin-page-header {
+  margin-left: calc(max(12px, var(--ds-window-lead-inset)) + 2 * var(--ds-work-panel-toggle-size) + 4px);
+}
+
 .plugin-page-icon {
   display: inline-flex;
+  flex: 0 0 auto;
   color: var(--ds-text-secondary);
+}
+
+.plugin-page-title,
+.plugin-page-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-page-title {
@@ -68,6 +87,12 @@
 .plugin-page-owner {
   color: var(--ds-text-muted);
   font-size: var(--text-sm);
+}
+
+.plugin-page-close {
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 .plugin-page-body {

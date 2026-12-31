@@ -65,6 +65,12 @@ window.fallbackProbe = async () => {
   await settle();
   check(JSON.stringify(draft.fallbackModels) === JSON.stringify(["account-a/model", "deleted/model"]), "remove rewrote remaining pins");
   const add = action(i18n.t("extensions.subagents.fallbackAdd"));
+  // A real pointer can only open the anchored menu once the trigger is visible.
+  // Let the editor finish scrolling before testing scroll-to-dismiss behavior.
+  add.scrollIntoView({ block: "center", behavior: "instant" });
+  await settle();
+  const bounds = add.getBoundingClientRect();
+  check(bounds.top >= 0 && bounds.bottom <= innerHeight, "fallback trigger must be visible");
   flushSync(() => add.click());
   await settle();
   const menu = [...document.querySelectorAll('[role="listbox"]')]

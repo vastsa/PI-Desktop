@@ -703,8 +703,11 @@ The checkout that supplies the model configuration is always trusted.
   out default revision with the current head and identifies the latest PR
   workflow attempts for that revision. A green historical base check cannot
   override a newer base gap. The step can match up to five newly declared
-  literal Node tests per suite against the JS and Electron job logs (2 MiB
-  and 10 seconds per log). Only bounded source locations, status labels and
+  literal Node tests per suite against the JS, Desktop shard and Electron job
+  logs (2 MiB and 10 seconds per log). Each split suite requires all its
+  numbered Desktop jobs or all three Electron lanes from the same attempt
+  and revision. A title must occur in exactly one log to link that job;
+  legacy unsharded runs remain readable. Only bounded source locations, status labels and
   GitHub links reach the prompt, never raw patches, test names or log text
   from this step. Log observations are advisory, not trusted merge gates.
   Missing, conflicting or stale evidence is unknown, not a pass or failure.

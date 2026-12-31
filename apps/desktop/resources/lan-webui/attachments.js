@@ -115,13 +115,5 @@
     };
   }
 
-  function body({ text, queue, files }) {
-    const form = new FormData();
-    form.set("text", text);
-    form.set("queue", queue ? "1" : "0");
-    for (const file of files) form.append("files", file);
-    return form;
-  }
-
-  window.LanAttachments = { createDrafts, summary, chips, body, limits };
+  window.LanAttachments = { createDrafts, summary, chips, limits };
 })();

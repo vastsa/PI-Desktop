@@ -340,6 +340,16 @@ test("the live turn's payload runs the plugin tool and is answered", async () =>
   // started to the turn `session:turnEnded` will name.
   assert.equal(f.invocations[0].ctx.turnId, payload.turnId);
   assert.equal(f.invocations[0].ctx.sessionId, payload.sessionId);
+  assert.equal(f.invocations[0].ctx.toolCallId, "call-1");
+  assert.equal(f.invocations[0].ctx.agentId, undefined);
+});
+
+test("a root call cannot infer IDs from arguments or transport metadata", async () => {
+  const f = fixture({ activeTurn: TURN_ID });
+  await dispatch(f, { ...fullPayload(), toolCallId: undefined, backgroundDelegationId: "unverified",
+    args: { agentId: "spoof", toolCallId: "spoof" } });
+  assert.equal(f.invocations[0].ctx.agentId, undefined);
+  assert.equal(f.invocations[0].ctx.toolCallId, undefined);
 });
 
 // A turn that no longer owns the session was already settled: its cancel lock is
@@ -415,6 +425,12 @@ test("only the running delegate can dispatch after its parent ends, not a stoppi
     live.report([running]);
     const [resolution] = await dispatch(live, { ...payload, toolName });
     assert.equal(resolution.params.ok, true);
+    if (toolName === TOOL_NAME) {
+      const { sessionId, turnId, agentId, toolCallId } = live.invocations[0].ctx;
+      assert.deepEqual({ sessionId, turnId, agentId, toolCallId }, {
+        sessionId: SESSION_ID, turnId: TURN_ID, agentId: running.delegationId, toolCallId: "call-1",
+      });
+    }
     const removed = fixture();
     removed.report([running]);
     assertRefused(await dispatch(removed, { ...payload, toolName }), payload.executionId);

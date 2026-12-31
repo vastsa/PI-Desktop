@@ -359,3 +359,28 @@ describe("host ports", () => {
     });
   });
 });
+
+describe("a session that follows the default permission mode", () => {
+  const host = (settings: unknown) => ({
+    call: async <T>(method: string): Promise<T> => {
+      if (method !== "settings.get" || settings instanceof Error) throw settings;
+      return settings as T;
+    },
+  });
+  const modes = async (settings: unknown) =>
+    (await withSessionProjectIds(host(settings), [
+      { id: "follows", permissionMode: "inherit" },
+      { id: "own", permissionMode: "ask" },
+    ])).map((summary) => summary.permissionMode);
+
+  it("reports the mode its tools really run under", async () => {
+    expect(await modes({ defaultPermissionMode: "auto" })).toEqual(["auto", "ask"]);
+    expect(await modes({ defaultPermissionMode: "accept-edits" })).toEqual(["accept-edits", "ask"]);
+    expect(await modes({})).toEqual(["ask", "ask"]);
+    expect(await modes({ defaultPermissionMode: "inherit" })).toEqual(["ask", "ask"]);
+  });
+
+  it("stays readable when the settings are not", async () => {
+    expect(await modes(new Error("no settings"))).toEqual(["ask", "ask"]);
+  });
+});

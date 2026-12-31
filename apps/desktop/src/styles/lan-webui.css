@@ -118,14 +118,6 @@
   gap: 4px 8px;
 }
 
-.lan-device-approval {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ds-text-secondary);
-  font-size: var(--text-sm-plus);
-}
-
 .lan-devices-empty {
   display: flex;
   min-height: 76px;
@@ -376,4 +368,24 @@
   flex: 0 0 auto;
   border-radius: var(--radius-full);
   background: var(--ds-success);
+}
+
+.lan-dialog-body > .settings-segment { margin-bottom: 16px; }
+
+.lan-pair-app {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+/* The app payload is denser than a page address, so it needs more room. */
+.lan-pair-app .lan-pair-qr { width: min(240px, 100%); }
+
+.lan-pair-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  color: var(--ds-text-secondary);
 }

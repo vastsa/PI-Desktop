@@ -6,7 +6,7 @@ import { IconPlus, IconSmartphone, IconWifi } from "../../components/icons";
 import { WebUiDevices } from "./WebUiDevices";
 import { PublicWebUiSection } from "./PublicWebUiSection";
 import { SettingsCard, SettingsRow } from "../settings/primitives";
-import { CopyButton, LanPairDialog } from "./LanPairDialog";
+import { CopyButton, LanPairDialog, type PairTarget } from "./LanPairDialog";
 import { LAN_DEFAULT_PORT, useLanWebUiAdmin } from "./use-lan-webui-admin";
 
 export function LanWebUiSection() {
@@ -16,6 +16,7 @@ export function LanWebUiSection() {
   const [port, setPort] = useState(String(LAN_DEFAULT_PORT));
   const [portError, setPortError] = useState(false);
   const [pairing, setPairing] = useState<ReadonlySet<string> | null>(null);
+  const [target, setTarget] = useState<PairTarget>("browser");
   const portErrorId = useId();
   const addDeviceRef = useRef<HTMLButtonElement>(null);
   const restoreAddFocus = useRef(false);
@@ -27,7 +28,7 @@ export function LanWebUiSection() {
   const address = running ? view?.address
     : selectedAddress ? interfaces.find((entry) => entry.address === selectedAddress)?.address : interfaces[0]?.address;
   const localOnly = address === "127.0.0.1";
-  const paired = pairing && !busy && view?.code === null && view.devices.some((entry) => !pairing.has(entry.id));
+  const paired = pairing && !busy && view?.[target === "app" ? "appPairing" : "code"] == null && view?.devices.some((entry) => !pairing.has(entry.id));
 
   useEffect(() => {
     if (view?.address) setPreferredAddress(view.address);
@@ -47,6 +48,10 @@ export function LanWebUiSection() {
   const close = () => {
     clearError();
     setPairing(null);
+  };
+  const issue = (next: PairTarget) => {
+    setTarget(next);
+    void run({ kind: next === "app" ? "issueAppPairing" : "issueCode" });
   };
   const start = () => {
     const parsed = Number(port);
@@ -138,13 +143,13 @@ export function LanWebUiSection() {
       {running && view ? (
         <SettingsCard
           title={t("devices")}
-          caption={view.devices.length ? t("toolApprovalsHelp") : undefined}
+          caption={view.devices.length ? t("accessHelp") : undefined}
           action={(
             <Button ref={addDeviceRef} type="button" variant="primary" disabled={busy} onClick={() => {
               clearError();
               restoreAddFocus.current = true;
               setPairing(new Set(view.devices.map((entry) => entry.id)));
-              void run({ kind: "issueCode" });
+              issue("browser");
             }}>
               <IconPlus size={14} aria-hidden="true" />
               {t("addDevice")}
@@ -154,7 +159,7 @@ export function LanWebUiSection() {
           {view.devices.length ? (
             <WebUiDevices devices={view.devices} busy={busy} label={t("devices")}
               revoke={(id) => void run({ kind: "revoke", id })}
-              setApprovals={(id, enabled) => void run({ kind: "setToolApprovals", id, enabled })} />
+              setRoles={(id, roles) => void run({ kind: "setRoles", id, roles })} />
           ) : (
             <div className="lan-devices-empty" role="status">
               <IconSmartphone size={18} aria-hidden="true" />
@@ -170,9 +175,13 @@ export function LanWebUiSection() {
         <LanPairDialog
           origin={view.origin}
           code={view.code}
+          appPairing={view.appPairing}
+          target={target}
+          setTarget={issue}
+          resetApps={() => void run({ kind: "resetAppKey" }).then((done) => { if (done) issue("app"); })}
           busy={busy}
           error={errorText}
-          issueCode={() => void run({ kind: "issueCode" })}
+          issueCode={() => issue(target)}
           onClose={close}
         />
       ) : null}

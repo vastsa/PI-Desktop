@@ -3,10 +3,11 @@
 - Protocol name: `PI Remote Agent Control Protocol` (`RACP`)
 - Version: `1.0`
 - Status: Target specification; post-MVP
-- Decision: D373 / ADR 0205, amended by D374 and D375
-- Transport profiles: `RACP-WS` (normative v1 binding; first deployed over an
-  SSH tunnel), `RACP-HTTP` (browser profile; unscheduled), `RACP-GRPC`
-  (reserved)
+- Decision: D373 / ADR 0205, amended by D374, D375, D696 and D697
+- Transport profiles: `RACP-WS` (normative binding for every client),
+  `RACP-HTTP` (reserved; no planned client), `RACP-GRPC` (reserved)
+- Next version: `1.1`, accepted for implementation. Clauses marked **1.1**
+  describe the target and are not implemented until the owning change lands.
 
 This document is normative for the remote control contract. It defines the
 operation model once and maps it to transports. It does not change the
@@ -33,7 +34,13 @@ workspace selection, tool policy, permission decisions, persistence, and
 provider credentials. A RACP server MUST route a request through those same
 authorities rather than reproducing them in a Gateway or client.
 
-RACP v1 is a strict subset of what the local desktop can do. The remote-host
+**1.1** makes RACP the single contract for the WebUI, the native app and Desktop
+([ADR](../../adr/racp-unified-control.md)). An `owner` device may do what the
+Desktop user can do, except for operations that act on the Desktop shell itself.
+It is still not generic IPC: each operation is named, validated and bound
+individually.
+
+RACP 1.0 is a strict subset of what the local desktop can do. The remote-host
 profile in §6.2 is the v1.1 addition that lets the desktop itself act as the
 Remote Client of a `pi-host` on another machine (D375); operations that stay
 deferred are listed in §6.3 so that no binding invents them under another
@@ -151,6 +158,26 @@ fields and the Host does not require an unadvertised capability.
 `policy` is informational. It tells a client which permission ceiling applies
 to turns it starts (§7.3) and how long an approval stays answerable (§12). A
 client cannot change either value through RACP.
+
+### 3.1 Additions in 1.1
+
+The initialization result gains two fields:
+
+```ts
+server: { name: string; version: string; hostId: string; kind: "desktop" | "pi-host" }
+operations: string[]
+```
+
+- `operations` lists what this Host can perform now. It does not depend on the
+  principal's roles, so a listed operation can still return `FORBIDDEN`.
+- A known operation missing from the list returns `CAPABILITY_UNAVAILABLE`; an
+  unknown name returns `METHOD_NOT_FOUND`.
+- Clients decide from `operations`, never from `server.kind`. When a 1.0 Host
+  omits the list, a client uses the 1.0 catalog and capability flags.
+- `remoteHostProfile` is always `true` so 1.0 clients keep working. Peers of the
+  same major version interoperate in both directions.
+- A session `mode` this client does not know is displayed as text and never sent
+  back. `session/configure` without `mode` leaves the mode unchanged.
 
 ## 4. Message envelopes
 
@@ -556,6 +583,7 @@ to this same catalog.
 | `events/unsubscribe` | viewer | Remove a subscription |
 | `events/ack` | viewer | Acknowledge the highest applied durable sequence |
 | `turn/start` | controller | Admit a turn immediately or into the Host queue; return `turnId` |
+| `turn/steer` | controller | Add a message to the running turn |
 | `turn/get` | viewer | Return the current turn state |
 | `turn/stop` | controller | Finish the current assistant/tool boundary, then end the turn; idempotent |
 | `turn/interrupt` | controller | Abort the turn now; cancels a queued turn; idempotent |
@@ -566,7 +594,7 @@ to this same catalog.
 | `attachment/create` | controller | Reserve a bounded attachment slot |
 | `attachment/complete` | controller | Verify an uploaded attachment hash and size |
 | `tools/advertise` | owner | Advertise client-executed tools for a session; replaces the connection's previous set; cleared on disconnect |
-| `session/revoke` | owner | Revoke a client or session membership |
+| `session/revoke` | owner | Revoke a paired device: its connections close at once (`1008 TOKEN_REVOKED`), its queued turns are canceled, and a running turn continues. A device that revokes itself receives the response before the close |
 | `session/archive` | owner | Archive an idle session |
 
 The server MUST reject unknown operations with `METHOD_NOT_FOUND`. A client
@@ -591,6 +619,12 @@ session root as working directory and stream through `terminal.output`.
 | `session/deriveTitle` | controller | Apply the Host's deterministic first-prompt title to a still-untitled session; returns `{ updated }` and never overrides a rename |
 | `session/delete` | owner | Delete a session and its transcript on the Host |
 | `session/compact` | controller | Run a manual context checkpoint on the active session |
+| `project/catalog`, `session/catalog` | viewer | Paged, searchable lists of active or archived projects and sessions, with labels, flags and a revision |
+| `project/organize`, `session/organize` | controller | Apply one rename, pin or archive change against the revision the client saw; `CONFLICT` when it moved, `BUSY` when archiving running work |
+| `session/conversation`, `session/transcript` | viewer | The conversation as a page shows it, and its earlier messages by cursor |
+| `session/models` | viewer | Configured model choices for an idle session, with a revision |
+| `session/selectModel`, `session/selectThinking` | controller | Set the next turn's model or reasoning level against that revision while the session is idle |
+| `session/context` | viewer | Branch, changed files and checklist; a failed source sets `failed` |
 | `workspace/list` | viewer | List entries under the session root, bounded, honoring the Host ignore rules |
 | `workspace/read` | viewer | Read one bounded file under the session root; images as data URLs |
 | `workspace/diff` | viewer | Return the working-tree diff of the session root |
@@ -686,6 +720,140 @@ the mutation did or did not run; inspect remote state before an explicit retry.
 This is a Desktop execution error mapping, not a new wire method or an
 exactly-once guarantee. Read/Glob/Grep retain their ordinary failure mapping.
 
+### 6.2.2 Catalog in 1.1
+
+The §6.1 and §6.2 tables merge into one catalog without profiles. Each operation
+is defined once in `packages/shared/src/racp/` with its role, idempotency class,
+parameter schema and result schema; documentation, fixtures and client methods
+derive from it.
+
+- Names keep a singular domain: `provider/list`, `mcp/setEnabled`.
+- `session/archive` requires `controller` instead of `owner`.
+- `session/configure` and `session/create` require `approver` in addition to
+  `controller` when they raise the permission mode (security §4.3).
+- `device/list`, `device/setRoles` and `device/revoke` require `owner`.
+  `session/revoke` remains as the 1.0 name for revoking a device. Changing a
+  device's roles closes its connections, so it returns with the new roles.
+- Provider and secret operations are write-only for secrets: they set, replace,
+  delete and test, and return only whether a secret exists.
+- `provider/*`, `modelConfig/*`, `setting/*`, `network/testProxy`,
+  `commandShell/list`, `plugin/providerCatalog`, `secret/*` and `jev/test`
+  require `owner`. Desktop binds them; a Host that does not omits them from
+  `operations`. `secret/*` accepts only the app keys a client manages.
+- `mcp/*`, `skill/*`, `subagent/*`, `agent/instructions*` and `projectGroup/list`
+  require `owner`. Environment and header values of an MCP server are replaced by
+  `REDACTED_VALUE` in every result, including import scans, and removed from status
+  text. The marker keeps a saved value only for the same HTTP origin or stdio
+  command. Commands, arguments and URLs are returned as configured.
+- `mcp/importRun` takes its values from the Host's latest scan.
+- `plugin/*` and `market/*` require `owner`. `market/install` carries the
+  permissions its user accepted and answers when the install ends; a client gives
+  it a long timeout and reads `market/installProgress` after a `pluginInstall`
+  notice, sent at most every 300 ms. The last report stays until the next install
+  of that plugin. Manifests do not mark credentials, so the Host replaces a text or
+  JSON setting whose key or title names one with `REDACTED_VALUE` and keeps the
+  saved value when the marker comes back.
+- `scheduled/*` requires `owner`, because a task runs without anyone present and may
+  carry its own permission mode. Times are the Host's local time. `scheduled/execute`
+  answers when the run is admitted. `scheduled/targets` lists the projects and
+  conversations an editor can offer, without content, model or permission mode.
+- `update/*`, `storage/*` and `browserCookie/*` require `owner`. `update/install`,
+  `storage/clearCache` and `storage/removeBackup` answer `{ accepted: true }`, then
+  the Host restarts; the client reconnects and reads the state again. An install
+  without a finished download answers `CONFLICT`. Cookies never leave the Host.
+- `computer/*` requires `owner` and only reads or ends a grant. No operation creates
+  one, lists windows or sends input. `computer/requestPermission` opens the system's
+  permission page on the Host. A `computer` notice follows each grant change.
+- `notification/list` requires `viewer`; `markRead`, `markAllRead` and `clear` require
+  `controller`. A `notification` notice follows each change.
+- `configSync/*` and `remoteHost/*` require `owner`. Storage keys, backup passwords,
+  SSH passwords and pairing codes are write-only and removed from errors. A client
+  rereads `configSync/getState` after a `configSync` notice and
+  `configSync/progress` after a `configSyncProgress` notice; reading announces
+  nothing.
+- `projectGroup/*`, `project/memory*`, `project/remove` and `project/clone` require
+  `owner`. A client offers folders from `project/browse`. `project/remove` deletes the
+  record and its conversations, never the folder, and is refused while one runs.
+  Credentials in a clone address are removed from errors.
+- Reading what a conversation leads to requires `viewer`: `session/search`,
+  `session/searchContext`, `session/usageCost`, `goal/get`, `subagentRun/list`,
+  `backgroundTask/list`, `worktree/preview`, `workspace/review*` and similar. Changing
+  it requires `controller`: `session/moveProject`, `session/deleteMessage`,
+  `turn/reorder`, `goal/*`, `worktree/merge`, `worktree/sync` and the rollbacks.
+  `session/import*`, `session/replaceMessages`, `workspace/resolveRef` (it accepts an exact
+  absolute path outside the project) and `worktree/setupCommand*` require `owner`; the last is a
+  command the Host runs in every new checkout. A session of an SSH host or another
+  tool answers `NOT_FOUND`. `worktree/merge` lands only what its `previewToken` showed.
+- `expert/*`, `task/*`, `mode/*`, `extension/*` and `speech/*` follow the same split:
+  `viewer` reads, `controller` changes. `expert/confirmResolve` and
+  `mode/runResolve` decide something that waits, so they require `approver`.
+  `speech/transcribe` takes a recording uploaded to the session, and no speech reply
+  names a file. `voice/*` manages dictation models and requires `owner`.
+- `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
+  and `projectGroup/createRemote` act on a machine this Host controls. They require
+  `owner`, because that machine sees this Host as its owner.
+- `pi-host` offers the session catalog, model services, skills, reviews, usage, queue
+  order and devices. It does not offer MCP, plugins, vendor accounts, goals, settings,
+  the embedded browser or live voice: a headless Host would store them without
+  effect. Names, pins and archives are its own, in `pi-host/organization.json`.
+- `browser/*` requires `owner` and names a session and tab
+  ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns
+  the page state, a `tag` and one JPEG; with `after` set to the last tag it omits an
+  unchanged picture. The client asks again when it is ready. `browser/input` takes
+  `tap`, `scroll`, `text` or a named `key`, with positions as fractions of the
+  picture. A closed tab answers `NOT_FOUND`; a disabled Browser plugin or a page
+  that is not loaded answers `CONFLICT`.
+- `plugin/views`, `plugin/viewOpen`, `plugin/openPanel`, `plugin/getFrame`,
+  `plugin/input` and `plugin/viewClose` use a plugin's own page on the Host
+  ([plugin UI](../../adr/racp-plugin-ui.md)) and require `owner`. Opening names the
+  size to lay it out for and returns a `pageId` only that device can use; a page
+  closed by the plugin, by two minutes unseen or by a fifth page answers `NOT_FOUND`.
+  `plugin/contextCardsAction` takes an action of the device's last
+  `plugin/contextCardsRead`. `plugin/composerTransform` returns the changed text.
+- `voice/live*` requires `owner` and holds a call on the client's microphone and speaker
+  ([live voice](../../adr/racp-live-voice.md)). Every operation of a call carries the
+  `clientId` that prepared it. The client keeps one `voice/liveReceive { after }` open,
+  which waits up to ten seconds, and sends audio-port messages with
+  `voice/liveSend { batch, messages }`; a batch already taken is ignored. `pcm16` is
+  base64. Another page answers `LIVE_INVALID_OWNER`, an ended call `LIVE_STALE_CALL`.
+- `provider/oauthStart` and `mcp/oauthStart` run a sign-in on the Host without
+  opening a browser there. Progress is read with `…/oauthEvents { loginId, after }`
+  after a `provider` or `mcp` change notice. `mcp/oauthRespond { url }` hands the
+  final callback address to the Host's own loopback listener, which checks its
+  state; `ok: false` means it does not belong to this sign-in. Only the device that started a sign-in can
+  read, answer or cancel it. A lost connection does not end it. Answers are
+  write-only.
+- `setting/set` takes `patch`, the changed fields only, and the Host merges them,
+  so two open clients do not undo each other. Desktop then re-reads its snapshot.
+- `setting/get` replaces a saved proxy password with a fixed marker. Sending the
+  marker back keeps the password only while scheme, host, port and user are
+  unchanged; otherwise the Host answers `INVALID_ARGUMENT`.
+- Desktop classifies every IPC channel as bound, client-local, desktop-shell
+  only, retired or pending. An unclassified channel fails CI.
+
+**Idempotency.** Each operation declares one class:
+
+| Class | Rule |
+|---|---|
+| `key` | Requires an idempotency key; the server core stores the parameter fingerprint and result |
+| `natural` | Repeating it has no further effect, as with `turn/stop` |
+| `none` | Reads, high-frequency input such as `terminal/input`, and connection-bound operations such as `terminal/open` |
+
+A `key` operation accepts the common request `context` of §4.2 beside its own
+parameters; a client sends it only to a Host that returned `operations`. The
+ledger is keyed by device, operation and key, and is bounded by count (1,000)
+and age (24 hours). A concurrent repeat waits for the first result, different parameters return
+`IDEMPOTENCY_CONFLICT`, and a failure is not stored. The ledger is in memory:
+after a Host restart, visible as a new epoch, a client MUST NOT retry an
+unconfirmed mutation by itself and asks the user instead. `turn/start` keeps its
+existing admission rules. For compatibility, a `key` operation that existed in
+1.0 still accepts a request without a key and then does not deduplicate it.
+
+**Host change notices.** `host.changed { topic }` tells a client to refetch one
+domain. It carries no resource data. Changes made on Desktop itself are
+published too. Terminal, browser, voice and computer-use streams are live only
+and reopen after a disconnect.
+
 ### 6.3 Deferred operations
 
 The desktop offers these locally. RACP does not expose them yet; the names
@@ -695,7 +863,7 @@ no binding invents a substitute.
 | Reserved operation | Local equivalent | Why deferred |
 |---|---|---|
 | per-turn model or thinking override | composer next-turn configuration | `session/configure` covers the idle case; per-turn overrides need their own policy review |
-| provider, secret, and vendor account management | settings and secrets IPC | Explicitly out of scope; remote Host providers are configured over the SSH bootstrap channel |
+| provider, secret, and vendor account management | settings and secrets IPC | Not in 1.0. **1.1** adds it for `owner`, write-only for secrets (§6.2.2); the SSH bootstrap import remains |
 
 ## 7. Core operation shapes
 
@@ -814,6 +982,9 @@ Response:
 }
 ```
 
+`input.startGoal: true` makes the text a Goal the agent works on over many turns,
+as Desktop does; a session with another task refuses it.
+
 The response is an admission result, not the final model response. Repeating
 the same request with the same principal and idempotency key returns the same
 turn. Reusing the key with different input returns `IDEMPOTENCY_CONFLICT`.
@@ -869,7 +1040,14 @@ The three operations share this shape and each returns the current turn state.
   start at the next boundary also calls `turn/stop`. On a started turn it
   returns `CONFLICT`.
 
-A late call after a terminal event is a successful no-op. None of the three
+- `turn/steer { turnId, input: { text, attachments? } }` adds a message to the
+  running turn. The message runs under that turn's grants, so a caller whose own
+  turn would get another permission mode or ceiling receives `FORBIDDEN`. A turn
+  that has ended or does not take the message returns `CONFLICT`; the client then
+  offers to queue it. pi-host takes no attachments this way. The transcript event
+  carries the durable row.
+
+A late stop, interrupt or cancel after a terminal event is a successful no-op. None of the three
 rewinds a persisted transcript.
 
 ### 7.5 `approval/respond` and `input/respond`
@@ -947,7 +1125,8 @@ change MUST make the cursor invalid and cause `resync.required`, never silent
 loss.
 
 The window is an upper bound on what the Host keeps, not only on what it
-replays. A started Host expires events that left the age window on a periodic
+replays. When a cursor is more than 1,000 durable events behind, the Host answers
+`evicted` instead of a replay the subscriber could not hold. A started Host expires events that left the age window on a periodic
 sweep (at most every ten minutes), so an idle session does not keep a full
 window until its next event. Deleting a session releases its stream and turn
 records; if the same session id is used again, its stream starts a new epoch,
@@ -1073,6 +1252,25 @@ request remains below `maxPromptBytes`. Larger inputs use this flow:
    attachment storage, and marks the attachment `ready`.
 5. `turn/start` references only the ready attachment id.
 
+**1.1** replaces steps 1–3 with chunks on the same socket, so every channel
+behaves alike and no second authenticated endpoint exists:
+
+1. `attachment/create` declares name, MIME type, size and SHA-256 and returns an
+   attachment id.
+2. `attachment/append { attachmentId, offset, data }` sends base64 chunks of at most
+   512 KiB raw. Chunks are ordered; repeating an accepted chunk with the same
+   bytes succeeds, anything else at a wrong offset is rejected.
+3. `attachment/complete` triggers verification of size, hash and content type.
+
+Without `sessionId` the file is for the Host itself and needs `owner`. It waits in
+a private directory until an operation takes its id (`plugin/installFromPackage`,
+`skill/import`), which removes it whatever the outcome. No operation accepts a path
+in its place, and such a file cannot be attached to a turn.
+
+Downloads use `blob/read { ref, offset, length }`. `ref` is the content address
+(`attachments/<sha256>`) a transcript attachment carries; it is never a path.
+`turn/start` takes attachment ids in `input.attachments`.
+
 Upload targets MUST be single-purpose, size-bounded, short-lived, and scoped to
 one principal and session. A remote path, `file://` URL, or arbitrary URL MUST
 not be accepted as a substitute for an upload.
@@ -1092,7 +1290,13 @@ further; the Host performs the hash and MIME verification.
 - Subprotocol: `pi-racp.v1.jsonrpc`
 - One UTF-8 JSON-RPC message per text frame
 - Full-duplex server requests enabled
-- Ping/pong heartbeat target: 30 seconds
+- Ping/pong heartbeat target: 30 seconds. Any inbound frame proves the client
+  alive; the Host drops it at the third interval without one
+- A client also watches the Host, because a network switch or sleep can end a
+  connection without a close event: after 10 seconds without a frame it sends
+  `connection/ping`, and without any frame in the next 20 seconds it reconnects.
+  On wake-up, foregrounding or network return it verifies a live connection
+  within 8 seconds instead of replacing it, and skips a running backoff
 
 Authentication happens on the HTTP upgrade request and never in the URL query
 string. Browsers cannot set request headers on the `WebSocket` API, so the
@@ -1107,6 +1311,25 @@ binding defines two authentication profiles:
 
 A token in the URL is rejected in both profiles.
 
+**1.1** serves browsers and native clients directly from the user's Host:
+
+| Client | Transport | Credential |
+|---|---|---|
+| Browser, LAN | `ws://`, plaintext | `HttpOnly` cookie and exact Origin |
+| Browser, public | `wss://` through the user's proxy | Cookie from password sign-in and exact Origin |
+| Native app | `ws://` or `wss://`, subprotocol `pi-racp.v1.noise` | Device token inside the Noise channel |
+| Desktop to `pi-host` | Loopback through SSH | `Authorization: Bearer` |
+
+- A cookie upgrade without an Origin, or with a foreign one, is refused. That
+  check replaces the per-mutation CSRF token on the socket; HTTP `POST` routes
+  keep their own checks.
+- Header credentials are accepted from loopback peers only.
+- The Noise subprotocol uses binary messages and splits one JSON-RPC frame into
+  records ([ADR](../../adr/racp-native-secure-channel.md)). The JSON-RPC
+  subprotocol still rejects binary frames.
+- The Host queues at most 4 MiB per connection. Beyond that it drops ephemeral
+  events first and then closes the subscription with `CLIENT_TOO_SLOW` and a cursor.
+
 First deployment (rollout R2): a `pi-host` binds loopback on the remote
 machine and the desktop reaches it through an SSH port forward on the header
 profile with a device token obtained by the SSH bootstrap pairing. Plain
@@ -1116,6 +1339,10 @@ address are loopback; the SSH channel provides confidentiality
 with the unscheduled browser milestone.
 
 ### 11.2 HTTP/JSON + SSE (`RACP-HTTP`, browser profile)
+
+D696 reserves this binding: browser clients use `RACP-WS`, and no client is
+planned for the mapping below. The WebUI's former private `/v1/*` routes
+were not this binding and are gone.
 
 | Operation family | HTTP mapping |
 |---|---|
@@ -1145,9 +1372,8 @@ MAY instead consume the stream through `fetch` with header authentication, in
 which case it sends `Last-Event-ID` as a request header itself and implements
 its own reconnect.
 
-`RACP-HTTP` is required before any browser client ships. The browser
-milestone is unscheduled (D375); the mapping is retained so the contract does
-not drift, and the binding joins the conformance fixture with `RACP-WS` when
+The mapping is retained so the contract does not drift, and the binding joins
+the conformance fixture with `RACP-WS` when
 it is scheduled.
 
 ### 11.3 gRPC (`RACP-GRPC`, reserved)
@@ -1230,6 +1456,7 @@ The initial target limits are:
 | Approval lifetime, local default | No automatic deadline; explicit decision or cancellation |
 | Approval lifetime, remote policy | 30 minutes by default while a remote subscriber is attached; Host-configured, bounded, advertised as `approvalLifetimeMs` |
 | Heartbeat interval | 30 seconds |
+| Client keepalive | Asks after 10 seconds of silence, gives up after 20 more; 8 on wake-up |
 | Terminal output replay ring | 128 KiB per terminal |
 | Open terminals per session | 2 |
 | Relayed tool execution deadline | The tool's own timeout |
@@ -1302,9 +1529,8 @@ thing across all bindings.
    contract. JSON Schema fixtures, documentation tables, and any Protobuf file
    are generated from them; a hand-maintained second contract is a defect.
 6. A binding conformance suite runs the same command/event trace through
-   every shipped binding. `RACP-WS` is the reference binding; `RACP-HTTP`
-   joins before a browser client ships; a reserved binding joins before it
-   ships.
+   every shipped binding. `RACP-WS` is the reference binding; a reserved
+   binding joins before it ships.
 7. Conformance covers duplicate mutations, cursor replay, epoch change, cursor
    expiry, queued-turn ordering, approval decisions including `allow-session`
    and permission-mode selection, approval expiry, slow clients,
@@ -1340,6 +1566,8 @@ Beyond the rules above it fixes these wire details:
 - Reconnect never re-sends an in-flight request: the pending calls of the
   dropped connection fail with `HOST_DISCONNECTED`, and a caller that retries
   presents the same idempotency key.
+- Reconnect delays are half random. A conversation that no longer exists fails
+  only its own stream during recovery, not the connection.
 
 ## 15. Amendment history
 
@@ -1379,3 +1607,10 @@ D375 (2026-09-10) re-sequenced the deployments and extended the catalog:
 - queued turns persisted by host-core and held after a restart, the
   30-minute default approval lifetime for remote subscribers, and the
   `applyCeilingToPairedDevices` policy.
+
+D696 and D697 (2026-12-29) accepted version `1.1` for implementation: one
+catalog without profiles, `server.kind` and `operations`, `session/archive` for
+controllers, device administration, write-only secrets, declared idempotency
+classes with a server ledger, topic change notices, attachments and downloads on
+the socket, the direct browser cookie profile, and the Noise subprotocol.
+`RACP-HTTP` became reserved.

@@ -50,7 +50,10 @@ click(document.querySelector('[aria-label="' + i18n.t("settings.setImageModel") 
 click(advanced());
 assert(row().textContent.includes(i18n.t("settings.imageModelSelected")), "Collapsed row must disclose the image role");
 const provider = { id: "fixture", models: bindings };
-assert(composerModelsForProvider(provider, [], selected.map(modelId => ({ providerId: provider.id, modelId }))).length === 0, "Saved marking must exclude chat");
+const marked = selected.map(modelId => ({ providerId: provider.id, modelId }));
+const discovered = (output) => [{ modelId: "custom-chat", modalities: { output } }];
+assert(composerModelsForProvider(provider, discovered(["image"]), marked).length === 0, "A marked image-only model must leave chat");
+assert(composerModelsForProvider(provider, discovered(["text", "image"]), marked).length === 1, "A marked model that can chat stays in chat");
 click(advanced());
 click(document.querySelector('input[aria-label="' + i18n.t("settings.imageModelSelected") + '"]'));
 assert(!row().textContent.includes(i18n.t("settings.imageModelSelected")), "Unmark must remove the badge");

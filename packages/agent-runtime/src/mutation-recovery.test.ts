@@ -209,6 +209,20 @@ describe("MutationRecoveryGuard", () => {
     expect(guard.countFailure(key, "EDIT_RANGE_INVALID", {})).toBe(false);
   });
 
+  it("only disarms a stop for the recovered owner, target and reply", () => {
+    const guard = new MutationRecoveryGuard();
+    const reply = {};
+    const otherReply = {};
+    guard.terminateBatch(reply, key);
+    guard.terminateBatch(otherReply, key);
+    guard.recordSuccess("writer\0/tmp/example.ts", reply);
+    guard.recordSuccess("parent\0/tmp/other.ts", reply);
+    expect(guard.batchTerminated(reply)).toBe(true);
+    guard.recordSuccess(key, reply);
+    expect(guard.batchTerminated(reply)).toBe(false);
+    expect(guard.batchTerminated(otherReply)).toBe(true);
+  });
+
   it("keeps owners and prepared call batches isolated", () => {
     const guard = new MutationRecoveryGuard();
     const parentBatch = {};

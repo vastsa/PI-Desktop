@@ -7,6 +7,7 @@ import {
   MAX_SUBAGENT_MAX_TOKENS,
   SUBAGENT_ASSIGNABLE_TOOLS,
   SUBAGENT_INHERIT_DENY_TOOLS,
+  isSubagentExtensionSelected,
   mergeSubagentDefinitions,
   normalizeSubagentName,
   parseSubagentDefinition,
@@ -15,6 +16,7 @@ import {
   subagentPinnedProviders,
   subagentToolsLabel,
   type SubagentDefinition,
+  type SubagentExtensionLoading,
 } from "./subagent-definition.js";
 
 function parse(raw: string, fallbackName = "reviewer") {
@@ -35,6 +37,68 @@ function definition(
 }
 
 describe("parseSubagentDefinition", () => {
+  const extensionDocument = (field: string) =>
+    `\uFEFF---\r\nname: worker\r\ndescription: Review\r\ntools: inherit\r\n${field}---\r\nReview.\r\n`;
+
+  it("reads extension modes and preserves exact include IDs, omissions, and empty lists", () => {
+    const extensionLoading = {
+      skills: { mode: "follow", include: ["global:Review/API", "plugin:example.lint/check"] },
+      mcp: { mode: "auto" },
+      plugins: { mode: "all", include: [] },
+    } satisfies SubagentExtensionLoading;
+    const parsed = parse(extensionDocument(`extensionLoading: ${JSON.stringify(extensionLoading)}\r\n`));
+    expect(parsed).toMatchObject({ ok: true, definition: { source: "user", inheritTools: true } });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    expect(parsed.definition.extensionLoading).toEqual(extensionLoading);
+    const off = parse(extensionDocument('extension-loading: {"mcp":{"mode":"off"}}\r\n'));
+    expect(off).toMatchObject({ ok: true, definition: { extensionLoading: { mcp: { mode: "off" } } } });
+  });
+
+  it("preserves deselected sources while admitting new IDs only for dynamic rules", () => {
+    const parsed = parse(extensionDocument('extensionLoading: {"skills":{"mode":"auto","exclude":["B","C"]}}\r\n'));
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const rule = parsed.definition.extensionLoading?.skills;
+    if (!rule) throw new Error("Missing skill policy");
+    const ids = ["A", "B", "C", "D"];
+    expect(ids.filter(id => isSubagentExtensionSelected(rule, id))).toEqual(["A", "D"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: ["A"] }, id))).toEqual(["A"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: [] }, id))).toEqual([]);
+    expect(ids.every(id => isSubagentExtensionSelected({}, id))).toBe(true);
+    expect(ids.filter(id => isSubagentExtensionSelected({ exclude: new Set(["B", "C"]) }, id))).toEqual(["A", "D"]);
+    expect(ids.filter(id => isSubagentExtensionSelected({ include: new Set<string>() }, id))).toEqual([]);
+  });
+
+  it("keeps the legacy path for missing and cleared overrides and ignores builtin fields", () => {
+    const legacy = parse(extensionDocument(""));
+    if (!legacy.ok) throw new Error(legacy.errors.join("; "));
+    expect(legacy.definition).not.toHaveProperty("extensionLoading");
+    expect(parse(extensionDocument("extensionLoading: {}\r\n"))).toEqual(legacy);
+    const builtin = (field: string) => parseSubagentDefinition(extensionDocument(field), { source: "builtin" });
+    expect(builtin('extensionLoading: {"mcp":{"mode":"all"}}\r\n')).toEqual(builtin(""));
+    expect(builtin('extensionLoading: malformed\r\n')).toEqual(builtin(""));
+  });
+
+  it.each([
+    "",
+    "null",
+    "[]",
+    '{"unknown":{"mode":"off"}}',
+    '{"skills":["all",[]]}',
+    '{"skills":{"mode":"none"}}',
+    '{"skills":{"mode":"off","include":null}}',
+    '{"skills":{"mode":"auto","include":[],"exclude":[]}}',
+    '{"mcp":{"mode":"follow","exclude":null}}',
+    '{"plugins":{"mode":"all","exclude":[" "]}}',
+    '{"skills":{"mode":{"all":null}}}',
+    '{"mcp":{"mode":"off","include":[""]}}',
+    '{"plugins":{"mode":"all","include":[1]}}',
+  ])("does not silently apply legacy visibility to malformed extension settings (%s)", (value) => {
+    expect(parse(extensionDocument(`extensionLoading: ${value}\r\n`))).toMatchObject({
+      ok: false,
+      errors: [expect.stringContaining("extensionLoading")],
+    });
+  });
+
   it("binds each fallback thinking level to its own role candidate", () => {
     const document = "---\ndescription: Review\nfallbackModels: [service/first, service/second]\nfallbackThinkingLevels: [omit, high]\n---\nReview.";
     expect(parse(document)).toMatchObject({ ok: true, definition: { fallbackModels: [

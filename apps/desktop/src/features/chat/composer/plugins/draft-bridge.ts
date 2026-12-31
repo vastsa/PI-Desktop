@@ -21,7 +21,8 @@ import {
   type PluginDraftWriteResult,
   type PluginRendererErrorCode,
 } from "@pi-desktop/plugin-sdk";
-import type { ComposerPasteFile, ComposerPastedFile } from "@pi-desktop/shared";
+import type { ComposerReferenceRequest, ComposerPasteFile, ComposerPastedFile } from "@pi-desktop/shared";
+import { placePluginMark } from "./plugin-marks";
 import { PluginRendererError } from "../../../../plugins/renderer-error";
 import { createFileReference, nextChipToken } from "../editor";
 import type { ComposerFileReference } from "../model";
@@ -39,6 +40,7 @@ import {
 export type ComposerDraftHandle = {
   /** The draft as the composer holds it, or `null` while input is blocked. */
   read(): LiveDraft | null;
+  readForAppend?(): LiveDraft | null;
   /** Whether the user is in the composer's input. */
   focused(): boolean;
   /** The selection in the draft text; the end of it when outside. */
@@ -165,6 +167,25 @@ export class ComposerDraftBridge {
     return this.commit(live, plan.text, plan.references, plan.text.length, false);
   }
 
+  isCurrent(handle: ComposerDraftHandle): boolean {
+    return this.handles.at(-1) === handle;
+  }
+
+  /** Append only to the top live composer. Never splice at a stale selection. */
+  appendReference(handle: ComposerDraftHandle, request: ComposerReferenceRequest): boolean {
+    if (!this.isCurrent(handle) || !request.sessionId || Date.now() >= request.expiresAt) return false;
+    const draft = handle.readForAppend ? handle.readForAppend() : this.live()?.draft;
+    if (!draft || request.sessionId !== draft.sessionId) return false;
+    const placement = placePluginMark(draftReferences(draft), draft.text, request, draft.sessionId);
+    // A fold changes an existing chip rather than appending the requested label.
+    if (!placement.token || draft.text.includes(placement.token)) return false;
+    const mark = placement.references.at(-1);
+    if (!mark || mark.token !== placement.token || mark.plugin?.kind !== "mark") return false;
+    const text = draft.text + placement.token;
+    this.commit({ handle, draft }, text, [...draft.references, mark], text.length, false);
+    return true;
+  }
+
   listAttachments(pluginId: string): PluginAttachment[] {
     return ownAttachments(this.require().draft, pluginId).map((reference) => ({
       id: reference.plugin?.kind === "attachment" ? reference.plugin.id : "",
@@ -231,6 +252,10 @@ export class ComposerDraftBridge {
     const handle = this.handles.at(-1);
     const read = handle?.read() ?? null;
     if (!handle || !read) return null;
+    const pending = this.pending;
+    if (pending?.handle === handle && (pending.draft.sessionId !== read.sessionId || pending.draft.draftKey !== read.draftKey)) {
+      this.pending = null;
+    }
     return { handle, draft: this.pending?.handle === handle ? this.pending.draft : read };
   }
 

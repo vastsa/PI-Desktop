@@ -4,8 +4,9 @@
  * Deliberately short: read what the platform can do, ask the OS for the
  * permission, read the live grant, and stop it. There is no channel here that
  * mints a grant, enumerates windows, or dispatches input — the renderer must
- * never hold that authority — and every call is pinned to the trusted main
- * window, so a plugin view or the cursor overlay cannot reach even these.
+ * never hold that authority — and every call comes from the trusted main window
+ * or an owner's device, so a plugin view or the cursor overlay cannot reach
+ * even these.
  */
 import { IPC, type ComputerCapabilities, type ComputerGrantView } from "@pi-desktop/shared";
 import { capturePermissionState } from "../computer-use/capture";
@@ -25,8 +26,7 @@ function hostUnavailable(): never {
 }
 
 export function registerComputerIpc({ registrar, getHost, publishGrant }: ComputerIpcDependencies): void {
-  registrar.handleWithEvent(IPC.invoke.computerCapabilities, async (event) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.computerCapabilities, async () => {
     const host = getHost();
     if (!host) hostUnavailable();
     const capabilities = await host.call<ComputerCapabilities>("computer.capabilities", {});
@@ -36,8 +36,7 @@ export function registerComputerIpc({ registrar, getHost, publishGrant }: Comput
 
   // Request trust for the app visible in System Settings. The Rust child's
   // trust remains a separate, authoritative check before native input.
-  registrar.handleWithEvent(IPC.invoke.computerRequestPermission, async (event) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.computerRequestPermission, async () => {
     const host = getHost();
     if (!host) hostUnavailable();
     const capabilities = await host.call<ComputerCapabilities>(
@@ -52,8 +51,7 @@ export function registerComputerIpc({ registrar, getHost, publishGrant }: Comput
     return view;
   });
 
-  registrar.handleWithEvent(IPC.invoke.computerGrantRevoke, async (event, request: unknown) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.computerGrantRevoke, async (request: unknown) => {
     const host = getHost();
     if (!host) hostUnavailable();
     const input = (request ?? {}) as Record<string, unknown>;
@@ -64,8 +62,7 @@ export function registerComputerIpc({ registrar, getHost, publishGrant }: Comput
     return result;
   });
 
-  registrar.handleWithEvent(IPC.invoke.computerGrantDescribe, async (event) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.computerGrantDescribe, async () => {
     const host = getHost();
     if (!host) hostUnavailable();
     return host.call<{ grant: ComputerGrantView | null }>("computer.grantDescribe", {});

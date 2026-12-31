@@ -7,6 +7,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { ProjectGroupRecord, ProjectRecord } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { joinDisplayPath } from "../../lib/display-path";
 import { useAppStore } from "../../stores/app-store";
 import { Button, SegmentedControl, SettingsToggle, TooltipButton, cx } from "../ui";
 import { AnchoredMenu } from "./AnchoredMenu";
@@ -27,6 +28,10 @@ export type AgentProjectOption = {
 
 /** Which level the workbench is currently showing. */
 export type CapabilityFilter = "all" | "global" | "project";
+
+export function projectCapabilityPath(root: string | null, folder: "servers" | "skills"): string {
+  return joinDisplayPath(root || "<project-root>", `.agents/${folder}`);
+}
 
 export function projectDisplayName(path: string, fallback?: string): string {
   if (fallback?.trim()) return fallback.trim();

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   isUserSuppliedHostname,
@@ -180,6 +180,9 @@ type LoginSession = {
   finished: Promise<void>;
   tokenPromise: Promise<StoredMcpOAuthToken>;
   cancelled?: boolean;
+  openBrowser: boolean;
+  /** A callback with this login's state arrived; its outcome follows as events. */
+  answered?: boolean;
 };
 
 const DEFAULT_AUTH_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -406,6 +409,7 @@ export class McpOAuthManager {
     serverId: string,
     serverUrl: string,
     record?: McpServerRecord,
+    { openBrowser = true }: { openBrowser?: boolean } = {},
   ): Promise<{ ok: boolean; loginId: string }> {
     const existing = [...this.pendingLogins.values()].find((s) => s.serverId === serverId);
     if (existing) {
@@ -442,6 +446,7 @@ export class McpOAuthManager {
       },
       tokenPromise,
       finished: Promise.resolve(),
+      openBrowser,
     };
 
     cleanups.push(() => {
@@ -452,6 +457,32 @@ export class McpOAuthManager {
     session.finished = this.run(session, resolveToken, rejectToken, cleanups);
 
     return { ok: true, loginId };
+  }
+
+  /**
+   * Deliver the callback address another device was sent to. Only its query is
+   * used, and it goes through the same loopback handler as a real redirect, so
+   * the state check and the token exchange stay in one place. False when the
+   * address does not belong to this login.
+   */
+  async submitCallback(loginId: string, pasted: string): Promise<boolean> {
+    let url: URL;
+    try {
+      url = new URL(pasted.trim());
+    } catch {
+      return false;
+    }
+    const session = this.pendingLogins.get(loginId);
+    const address = session?.server?.address();
+    if (!session || !address || typeof address === "string") return false;
+    if (!isLoopbackHostname(url.hostname) || url.pathname !== "/callback") return false;
+    await new Promise<void>((resolve) => {
+      get({ host: "127.0.0.1", port: address.port, path: `/callback${url.search}` }, (response) => {
+        response.resume();
+        resolve();
+      }).on("error", () => resolve());
+    });
+    return session.answered === true;
   }
 
   /**
@@ -547,6 +578,7 @@ export class McpOAuthManager {
             }
 
             stateConsumed = true;
+            session.answered = true;
 
             if (error) {
               const displayErr = errorDescription ? `${error}: ${errorDescription}` : error;
@@ -736,12 +768,12 @@ export class McpOAuthManager {
               authUrl.searchParams.delete("scope");
             }
 
-            this.deps.log?.("info", "opening browser for mcp oauth", {
+            this.deps.log?.("info", "mcp oauth authorization ready", {
               serverId: session.serverId,
               authUrl: authUrl.toString(),
             });
 
-            const opened = await this.deps.openExternal(authUrl.toString()).then(
+            const opened = session.openBrowser && await this.deps.openExternal(authUrl.toString()).then(
               () => true,
               () => false,
             );

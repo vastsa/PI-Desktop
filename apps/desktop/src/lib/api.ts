@@ -3,6 +3,8 @@ type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
 };
+import type { BackgroundTaskOutput, BackgroundTaskSummary, BackgroundTasksListResult, ImportCandidate, ImportRunResult, ImportSource } from "@pi-desktop/shared";
+export type { BackgroundTaskOutput, BackgroundTaskSummary, BackgroundTasksListResult, ImportCandidate, ImportRunResult, ImportSource };
 import { parseSuggestionMessage } from "./composer-suggestion-message";
 import { createPluginViewApi } from "./plugin-view-api";
 import { projectPlanHistory } from "./plan-history";
@@ -123,6 +125,7 @@ import type {
   BuiltinSkillRecord,
   UserSkillInput,
   UserSkillRecord,
+  SubagentPrivateSkill,
   UserSubagentInput,
   UserSubagentRecord,
   SubagentDefinition,
@@ -200,7 +203,6 @@ import {
   JEV_API_KEY_SECRET_REF,
 } from "@pi-desktop/shared";
 
-export type ImportSource = "claude-code" | "opencode" | "codex" | "pi";
 // One definition, owned by the shared package (the host and sidecar use the
 // same shape); re-exported so existing renderer imports keep working.
 import type {
@@ -208,24 +210,6 @@ import type {
   ModelConfigImportSource,
 } from "@pi-desktop/shared";
 export type { ModelConfigImportCandidate, ModelConfigImportSource };
-
-export interface ImportCandidate {
-  source: ImportSource;
-  externalId: string;
-  title: string;
-  projectPath: string | null;
-  model: string | null;
-  createdAt: string;
-  updatedAt: string;
-  /** null when the source file was too large to scan without sampling. */
-  messageCount: number | null;
-}
-
-export interface ImportRunResult {
-  imported: number;
-  skipped: number;
-  failed: number;
-}
 
 // --- External skill / MCP scan-and-import ---------------------------------
 // Renderer-side mirrors of the electron-main scanner output so the panel does
@@ -362,6 +346,8 @@ declare global {
       onBrowserElement?: (listener: (attachment: unknown, save: (name: string) => Promise<ComposerPastedFile | null>) => Promise<boolean>) => () => void;
       channels: typeof IPC;
       platform: NodeJS.Platform;
+      /** Set in a browser on another device: this computer's file manager and dialogs are out of reach. */
+      remote?: boolean;
       /** Authoritative OS locale passed from the main process at window creation. */
       locale?: string;
       /**
@@ -392,39 +378,6 @@ export async function invoke<T>(channel: string, ...args: unknown[]): Promise<T>
   }
   return result.data;
 }
-
-/** One chat-started background command reported by host-core. */
-export type BackgroundTaskSummary = {
-  id: string;
-  sessionId: string;
-  command: string;
-  commandShellId: string;
-  kind?: "yielded" | "daemon";
-  state: "running" | "exited" | "failed" | "stopped";
-  elapsedMs: number;
-  exitCode?: number;
-  continuation?: "pending" | "started" | "consumed" | "cancelled" | "failed";
-};
-
-export type BackgroundTasksListResult = {
-  tasks: BackgroundTaskSummary[];
-  version: number;
-};
-
-export type BackgroundTaskOutput = {
-  id: string;
-  kind?: "yielded" | "daemon";
-  state: "running" | "exited" | "failed" | "stopped";
-  exitCode?: number;
-  stdout: string;
-  stderr: string;
-  stdoutOffset?: number;
-  stderrOffset?: number;
-  stdoutReset?: boolean;
-  stderrReset?: boolean;
-  reset?: boolean;
-  truncated: boolean;
-};
 
 /** `session.create` input: summary fields plus the isolation switch. */
 export type CreateSessionInput = Partial<SessionSummary> & {
@@ -1463,7 +1416,7 @@ export const api = {
       review?: PluginPermissionReview;
     }>(IPC.invoke.pluginCreateFromTemplate, { template }),
   installPluginFromPath: () => invoke(IPC.invoke.pluginInstallFromPath),
-  installPluginFromPackage: () => invoke(IPC.invoke.pluginInstallFromPackage),
+  installPluginFromPackage: () => invoke<{ canceled?: boolean }>(IPC.invoke.pluginInstallFromPackage),
   enablePlugin: (id: string) => invoke(IPC.invoke.pluginEnable, id),
   disablePlugin: (id: string) => invoke(IPC.invoke.pluginDisable, id),
   uninstallPlugin: (id: string) => invoke(IPC.invoke.pluginUninstall, id),
@@ -1490,7 +1443,7 @@ export const api = {
     invoke<{ plugin?: PluginSummary }>(IPC.invoke.pluginSetScope, { id, scope }),
 
   // --- MCP servers the user owns -------------------------------------------
-  listMcpServers: (query?: AgentCapabilityQuery) =>
+  listMcpServers: (query?: AgentCapabilityQuery & { catalogOnly?: boolean }) =>
     invoke<{ servers: McpServerRecord[]; statuses: McpServerStatus[] }>(
       IPC.invoke.mcpList,
       query,
@@ -1522,6 +1475,9 @@ export const api = {
   /** Launch browser-based OAuth 2.1 authorization flow for an HTTP MCP server. */
   startMcpOAuth: (id: string, query?: Partial<AgentCapabilityQuery>) =>
     invoke<{ ok: boolean; loginId: string }>(IPC.invoke.mcpOauthStart, { id, ...query }),
+  /** The address the browser ended on, from a device that could not open it. */
+  respondMcpOAuth: (payload: { loginId: string; url: string }) =>
+    invoke<{ ok: boolean }>(IPC.invoke.mcpOauthRespond, payload),
   cancelMcpOAuth: (payload: { loginId?: string; id?: string }) =>
     invoke<{ ok: boolean }>(IPC.invoke.mcpOauthCancel, payload),
   /** Accept a pasted `mcpServers` block; bad entries are reported, not fatal. */
@@ -1664,6 +1620,8 @@ export const api = {
       diagnostics: string[];
       projectPath: string | null;
     }>(IPC.invoke.subagentCatalog, query),
+  previewSubagentSkill: (sourceKind: "file" | "dir") =>
+    invoke<{ canceled: true } | { skill: SubagentPrivateSkill }>(IPC.invoke.subagentSkillPreview, { sourceKind }),
   createUserSubagent: (subagent: UserSubagentInput) =>
     invoke<{ subagent: UserSubagentRecord }>(IPC.invoke.subagentCreate, subagent),
   updateUserSubagent: (id: string, subagent: Omit<UserSubagentInput, "id">) =>
@@ -1906,7 +1864,7 @@ export const api = {
    * The merged `/` source. `mode` asks for that mode's private skills too, so a
    * mode switch in the composer shows the skills the new mode actually offers.
    */
-  composerCommands: (query?: { mode?: string; sessionId?: string }) =>
+  composerCommands: (query?: { mode?: string; sessionId?: string; skillsOnly?: boolean }) =>
     invoke<{ commands: ComposerCommand[] }>(
       IPC.invoke.composerCommands,
       query,

@@ -4,6 +4,12 @@
 - Date: 2026-12-20
 - Related: [LAN pairing](lan-webui-code-pairing.md), [ADR 0205](0205-remote-agent-control-boundary.md), [WebUI spec](../spec/01-product/03-lan-webui-mvp.md)
 
+> [Unified control](racp-unified-control.md) replaces the "no RACP role" and "no new Host
+> transport" clauses when the WebUI migrates: a password sign-in then creates an
+> `owner` device over `RACP-WS` by default. The loopback bind, dynamic
+> authority, proxy trust, password and retry rules here stay in force. Until that
+> migration ships, this record describes current behavior.
+
 ## Context
 
 An operator may have a changing HTTPS address and want to reach a running

@@ -53,9 +53,11 @@ export { IPC } from "@pi-desktop/shared";
   };
   registerComputerIpc({
     registrar: {
-      handleWithEvent(channel, callback) { callbacks.set(channel, callback); },
-      assertMainWindowSender(event) {
-        if (!event.trusted) throw new Error("Untrusted sender");
+      handleMainWindow(channel, callback) {
+        callbacks.set(channel, async (event, ...args) => {
+          if (!event.trusted) throw new Error("Untrusted sender");
+          return callback(...args);
+        });
       },
     },
     getHost: () => missingHost ? null : {

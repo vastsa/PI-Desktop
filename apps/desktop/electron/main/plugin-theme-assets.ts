@@ -126,6 +126,18 @@ export function readThemeAssetBytes(assetPath: string): Uint8Array | null {
   }
 }
 
+/** A theme registration is not consent to return its pixels to the plugin. */
+export function canPreviewThemeAsset(canonicalFile: string, roots: readonly string[]): boolean {
+  return roots.some(root => {
+    try {
+      return !isOutsideRoot(realpathSync(root), canonicalFile);
+    } catch {
+      // An absent or inaccessible root cannot authorize the file.
+      return false;
+    }
+  });
+}
+
 function isOutsideRoot(root: string, target: string): boolean {
   const relativeTarget = relative(root, target);
   return (

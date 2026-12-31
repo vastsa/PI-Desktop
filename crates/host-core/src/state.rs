@@ -59,6 +59,8 @@ pub struct AppState {
     /// Process-local status for the single active sync worker. It is never
     /// persisted and only drives the renderer's transient "syncing" state.
     pub config_sync_in_progress: Arc<AtomicBool>,
+    /// The decoded staged import; see `config_sync::engine::PendingCache`.
+    pub(crate) config_sync_pending: std::sync::Mutex<crate::config_sync::engine::PendingCache>,
     pub started_at: Instant,
     pub handshook: bool,
     pub shutting_down: bool,
@@ -214,6 +216,7 @@ impl AppState {
             user_subagents,
             config_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_sync_in_progress: Arc::new(AtomicBool::new(false)),
+            config_sync_pending: Default::default(),
             background_tasks: crate::background_tasks::BackgroundTaskRegistry::default(),
             started_at: Instant::now(),
             handshook: false,

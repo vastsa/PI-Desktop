@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ReviewContextLines } from "@pi-desktop/shared";
 import { reviewFilePathLabel, type ReviewFileGroup } from "../../lib/review-history";
+import { reviewChangeAbsolutePath } from "../../lib/review-path";
 import { ReviewChangeDetails } from "../ReviewChangeCard";
 import { Button, TooltipButton, cx } from "../ui";
 import { ContextMenu, useContextMenu } from "../ContextMenu";
@@ -25,7 +26,7 @@ export function ReviewHistoryFile({ file, sessionId, context, highlightCode, foc
   }, [focusSeq, expandFocus, file, focusSnapshots]);
   return <section className={cx("review-history-file", open && "open")} data-review-snapshots={file.entries.map(entry => entry.change.snapshotId).join(" ")}>
     <div className="review-history-file-heading">
-    <Button variant="ghost" className="review-history-file-header" aria-expanded={open} aria-controls={detailsId} disabled={disabled} title={/^(?:[a-z]:[\\/]|[\\/])/i.test(file.path) || !file.root ? file.path : `${file.root}/${file.path}`} onClick={() => setOpen(value => !value)}>
+    <Button variant="ghost" className="review-history-file-header" aria-expanded={open} aria-controls={detailsId} disabled={disabled} title={reviewChangeAbsolutePath(file)} onClick={() => setOpen(value => !value)}>
       <ReviewFileIcon path={file.path} /><span className="review-file-label">
         <span className="review-change-card-path" data-outside-path={reviewFilePathLabel(file.path) !== file.path || undefined}>{reviewFilePathLabel(file.path)}</span>
         <span className="review-file-disclosure"><IconChevronRight size={11} /></span>

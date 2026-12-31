@@ -876,7 +876,10 @@ system while preserving their different data ownership:
   a valid save; a conflict in the target project still blocks it. Host upsert
   retains its authoritative destination validation for concurrent writes.
 - Inside the panel, each level is a group header row — level name, resolved
-  `.agents` path in mono, localized count — followed by its rows. Lists flow
+  `.agents` path in mono, localized count — followed by its rows. Project path
+  labels and tooltips use the selected directory's separator throughout, even
+  for read-only remote Skills. Display formatting never changes the project
+  identity passed to the host. Lists flow
   at natural page height like every other Settings surface; the page scrolls
   as one document instead of nesting fixed-height scroll wells.
 - Rows follow the provider-row rhythm: a quiet muted icon, name, a level badge
