@@ -54,8 +54,8 @@
     "@types/react-dom": "^19.2.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.6.0",
-    "dompurify": "^3.4.17",
-    "electron": "^43.4.1",
+    "dompurify": "^3.5.2",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^4.0.0",
     "i18next": "^26.3.6",
@@ -79,8 +79,8 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "unified": "^11.0.5",
-    "vite": "^7.3.6",
-    "ws": "8.21.1",
+    "vite": "^7.3.8",
+    "ws": "8.23.4",
     "zustand": "^5.0.15"
   },
   "build": {

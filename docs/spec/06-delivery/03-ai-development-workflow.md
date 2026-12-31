@@ -321,6 +321,17 @@ Every change follows this sequence. Steps may be iterated if the implementation 
   content differs from the commit the gate ran on. Otherwise the recorded
   result stands.
 
+### Dependency audit
+
+`.github/workflows/dependency-audit.yml` runs daily, on manual dispatch,
+and on PRs changing either lockfile, `pnpm-workspace.yaml`, the audit script,
+its tests or the workflow. Run `pnpm check:advisories` and `cargo audit` to
+reproduce the checks. The npm check uses the public npm registry, not a mirror.
+High and critical npm advisories fail the check unless explicitly reviewed.
+Only high-severity, development-only findings matching the reviewed package,
+version and advisory ID may be exempted. Remove exceptions as soon as the
+finding disappears. New advisories do not block unrelated pull requests.
+
 ### Marketplace/update diagnosis gate
 
 Plugin update incidents require an evidence-first prompt flow before code

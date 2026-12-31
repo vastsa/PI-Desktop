@@ -108,6 +108,10 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
+| Script | Alias | Purpose |
+|---|---|---|
+| `check-dependency-advisories.mjs` | `pnpm check:advisories` | Check high and critical npm advisories against reviewed development-only exceptions, and reject stale exceptions. The separate Dependency audit workflow also runs `cargo audit`. |
+
 `.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual
 dispatch. Pushes and PRs that change only `docs/**` or `**/*.md` are excluded.
 Independent jobs test the same revision:
