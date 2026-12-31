@@ -125,7 +125,7 @@ Independent jobs test the same revision:
 - **Desktop unit tests** run both Node test globs in three Linux shards. Each
   shard uses one virtual display and runs files serially for focus and clipboard
   isolation. After building, reproduce a shard from `apps/desktop` with
-  `LC_ALL=C xvfb-run -a -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh node --test --test-concurrency=1 --test-shard=1/3 test/*.test.mjs electron/test/*.test.mjs`.
+  `LC_ALL=C PI_TEST_XVFB=1 xvfb-run -a -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh node --test --test-concurrency=1 --test-shard=1/3 test/*.test.mjs electron/test/*.test.mjs`.
   On a workstation with a display, `pnpm --filter @pi-desktop/desktop test`
   runs both Desktop runners without sharding.
 - **Desktop macOS native tests** cover Finder metadata, app branding, signing

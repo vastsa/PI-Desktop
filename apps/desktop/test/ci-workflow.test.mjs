@@ -77,6 +77,7 @@ test("CI runs Desktop Vitest once and both Node globs on independent display-bac
   const tests = desktop.steps.filter(({ run }) => run?.includes("node --test"));
   assert.equal(tests.length, 1);
   assert.equal(tests[0]["working-directory"], "apps/desktop");
+  assert.equal(tests[0].env.PI_TEST_XVFB, "1", "frame-driven fixtures need a mapped X11 window");
   assert.ok(desktop.steps.some(({ run }) => run?.includes("exec install-electron")));
   const command = tests[0].run.trim();
   assert.match(command, /^xvfb-run .*with-openbox\.sh node --test /);

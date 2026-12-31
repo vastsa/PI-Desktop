@@ -94,6 +94,9 @@ levels does not waive the relevant E2E gate.
 - Desktop's Node shards run both `test/*.test.mjs` and `electron/test/*.test.mjs`
   from `apps/desktop` under Xvfb and Openbox with the Electron sandbox enabled.
   Files run serially per display so focus and clipboard state cannot race.
+  `PI_TEST_XVFB=1` maps frame-driven fixture windows on this virtual display
+  so hidden-window throttling cannot stall animation-frame synchronization.
+  The fixtures stay hidden by default outside this lane.
   A local Linux run without `DISPLAY` skips renderer probes and is not equivalent.
 - The macOS job covers Finder metadata, development branding, release and signing
   fixtures, and reviewed-file paths. Windows exercises storage migration link

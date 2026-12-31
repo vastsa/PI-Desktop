@@ -109,6 +109,7 @@ jobs:
         timeout-minutes: 20
         env:
           LC_ALL: C
+          PI_TEST_XVFB: '1'
         # One file at a time per display: focus and clipboard belong to the X server.
         run: >-
           xvfb-run --auto-servernum -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh
