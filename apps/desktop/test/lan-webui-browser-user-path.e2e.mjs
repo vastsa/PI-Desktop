@@ -1557,9 +1557,10 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
 
     // A secondary click on a rail row opens the same organize menu beside that row.
     const panel = document.querySelector(".sheet-panel");
-    const near = async (control) => {
+    // Find the control after the entrance: a live update may repaint the rail meanwhile.
+    const near = async (find) => {
       await Promise.all(panel.getAnimations().map((animation) => animation.finished));
-      const [box, from] = [panel.getBoundingClientRect(), control.getBoundingClientRect()];
+      const [box, from] = [panel.getBoundingClientRect(), find().getBoundingClientRect()];
       const gap = Math.max(box.top - from.bottom, from.top - box.bottom);
       return gap >= 0 && gap < 16 && box.left < from.right && box.right > from.left
         && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
@@ -1568,7 +1569,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     railItem("Fix login").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     await wait(() => !document.getElementById("sheet").hidden, "rail menu");
     result.menu = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].length;
-    result.menuNear = await near(railItem("Fix login"));
+    result.menuNear = await near(() => railItem("Fix login"));
     // The arrow keys and Tab stay among the menu's own choices.
     const choices = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")];
     const at = () => choices.indexOf(document.activeElement);
@@ -1581,10 +1582,11 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     await wait(() => document.getElementById("sheet").hidden, "menu closed");
 
     // The conversation's own menu hangs from its button; Escape returns there.
-    const more = await wait(() => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "conversation menu");
+    const moreButton = () => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1);
+    const more = await wait(moreButton, "conversation menu");
     tap(more);
     await wait(() => !document.getElementById("sheet").hidden, "conversation menu open");
-    result.moreNear = await near(more);
+    result.moreNear = await near(moreButton);
     result.archiveQuiet = !document.querySelector("#sheet-actions .danger");
     press("Escape");
     result.moreClosed = document.getElementById("sheet").hidden && document.activeElement === more;
@@ -1599,7 +1601,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     result.together = prompt.top - greeted.bottom < 80 && prompt.bottom < innerHeight * 0.8;
     tap(document.getElementById("compose-project"));
     await wait(() => !document.getElementById("sheet").hidden, "project picker");
-    result.pickerNear = await near(document.getElementById("compose-project"));
+    result.pickerNear = await near(() => document.getElementById("compose-project"));
     tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
     await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
     const draft = document.getElementById("compose-input");
