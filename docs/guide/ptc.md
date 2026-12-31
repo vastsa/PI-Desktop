@@ -54,8 +54,8 @@ script. A task does not inherit PTC from the conversation that created it:
 new tasks default to Agent. A task explicitly saved as PTC runs ordinary work
 through scripts even when it starts automatically.
 
-The LAN WebUI shows PTC history read-only. Send messages, approve tool calls
-and change the model on the desktop.
+You can continue a PTC conversation and approve its tool calls from the
+[phone or browser](phone-and-browser.md). Change its model on the desktop.
 
 ## Upgrading and going back
 

@@ -626,6 +626,10 @@ visually distinct from list content.
   reflows continuously, the press position remains anchored, and the final
   width is saved on release. Focus the edge handle and use ArrowLeft/Right,
   Home, or End for keyboard resizing; Escape cancels an active pointer resize.
+  During a drag, the frame and separator preview the width without updating
+  the entire shell on every move. Only a maximized panel or one lending space
+  to the sidebar needs live shared geometry. Cancelling restores both columns
+  to their press-time widths, including borrowed space.
   Double-click the handle to restore the default 275px width, clamped by the
   live three-column budget so the reset never breaches the MainChat floor.
 - Click the viewport-fixed work-panel toggle to reveal or hide the panel
@@ -5331,7 +5335,9 @@ carry their originating session; switching back to another conversation cannot
 replay that request there or empty its file list beneath a populated history option.
 Rounds without changes do not
 replace Latest. Main and delegated Write/Edit evidence share a file list; actual
-execution roots distinguish identically named files. The file header opens all
+execution roots distinguish identically named files. Inline absolute labels and
+Review file tooltips join relative paths using the recorded root's separator,
+without rewriting snapshot paths or file-open requests. The file header opens all
 of that file's recorded operations in order, without claiming a net diff.
 The toolbar counts visible distinct root/path file groups, not operation records.
 A file group appears only when its recorded additions or deletions are greater

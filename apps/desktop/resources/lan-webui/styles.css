@@ -39,6 +39,8 @@
   --ds-on-accent: #181818;
   --ds-field-inset-bg: color-mix(in oklab, #ffffff 5%, transparent);
   --ds-field-inset-focus-bg: color-mix(in oklab, #ffffff 7%, transparent);
+  /* A field on a raised card needs a tone of its own: light pages make fields white. */
+  --ds-decision-field: var(--ds-field-inset-bg);
   --ds-placeholder-ink: color-mix(in oklab, #ffffff 42%, transparent);
   --ds-tool-row-bg: var(--ds-tile);
   --ds-stop-bg: color-mix(in oklab, #ffffff 16%, transparent);
@@ -158,6 +160,7 @@
     --ds-on-accent: #ffffff;
     --ds-field-inset-bg: #f3f3f3;
     --ds-field-inset-focus-bg: #ffffff;
+    --ds-decision-field: #f3f3f3;
     --ds-placeholder-ink: #8e8e90;
     --ds-tool-row-bg: color-mix(in oklab, #1a1c1f 3.5%, transparent);
     --ds-stop-bg: color-mix(in oklab, #1a1c1f 10%, transparent);
@@ -763,8 +766,8 @@ label {
 .footer {
   display: flex;
   flex-direction: column;
-  margin-top: auto;
-  padding: 28px 0 8px;
+  /* The archive closes the list it belongs to, rather than floating at the window's foot. */
+  padding: 14px 0 8px;
 }
 .footer-link {
   justify-content: flex-start;
@@ -884,12 +887,6 @@ main:has(> .fab)::after {
 }
 .msg.tool .icon {
   color: var(--ds-text-muted);
-}
-.msg.tool > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Content that arrives while the reader watches settles in; nothing else moves. */
 .messages > .enter {
@@ -1178,6 +1175,34 @@ main:has(> .fab)::after {
 .steps[open] .steps-list {
   animation: fade-in var(--motion-duration-normal) var(--motion-ease-out);
 }
+.tool-name {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm-plus);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-failed {
+  flex: none;
+  color: var(--ds-error);
+}
+.steps[open]:has(.msg.assistant) {
+  align-self: stretch;
+}
+.steps-list .msg.assistant {
+  margin: 6px 12px;
+  color: var(--ds-text-primary);
+}
 .steps-list .msg.tool {
   min-height: 30px;
   padding: 4px 12px;
@@ -1185,7 +1210,8 @@ main:has(> .fab)::after {
 }
 .msg-actions {
   display: flex;
-  margin: -12px 0 0 calc(-1 * var(--optical));
+  /* The 44px target reaches into the gaps, so the glyph stays with its answer. */
+  margin: -12px 0 -14px calc(-1 * var(--optical));
 }
 .msg-actions .icon-btn {
   color: var(--ds-text-muted);
@@ -1210,29 +1236,26 @@ main:has(> .fab)::after {
   -webkit-text-fill-color: transparent;
   animation: shimmer-sweep 1.2s linear infinite;
 }
+/* An empty conversation greets as the new-conversation page does, so choosing a
+   model there and landing here reads as one page. */
 .chat-empty {
   display: flex;
   flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 56px 24px;
+  gap: 18px;
+  padding: 24px 4px;
   text-align: center;
 }
-.chat-empty .icon {
-  margin-bottom: 10px;
-  color: var(--ds-text-faint);
-}
 .chat-empty-title {
-  font-size: var(--text-lg-plus);
+  max-width: 14em;
+  font-size: var(--text-2xl);
   font-weight: var(--font-weight-semibold);
-  letter-spacing: var(--tracking-snug);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-tight);
+  overflow-wrap: anywhere;
   text-wrap: balance;
-}
-.chat-empty-sub {
-  color: var(--ds-text-muted);
-  font-size: var(--text-md-plus);
 }
 .jump {
   position: absolute;
@@ -1299,36 +1322,203 @@ main:has(> .fab)::after {
   background-clip: padding-box;
   font-size: var(--text-md-plus);
 }
-.approval-card {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-}
-.approval-copy {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-.approval-copy h2 {
-  margin: 0;
-  color: var(--ds-text-primary);
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-.approval-copy p {
-  margin: 4px 0 0;
-  font-size: var(--text-md-plus);
-}
-.approval-actions {
+/* What the agent waits for. The body scrolls, so the buttons stay in reach. */
+.decision {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-inline-start: auto;
+  flex-direction: column;
+  max-height: calc(var(--viewport-h, 100dvh) * 0.62);
+  border-radius: var(--radius-xl);
+  background: var(--ds-bg-elevated-opaque);
+  box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-composer);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
 }
-.approval-actions button {
-  min-width: var(--tap);
+/* While it waits, the card is what to act on: the choosers beneath are locked
+   anyway, so the prompt folds to one line. */
+.chat-dock:has(> .decision) .composer-pickers {
+  display: none;
+}
+.chat-dock:has(> .decision) .composer.has-model-picker textarea {
+  grid-column: 1;
   min-height: var(--tap);
+  padding: 11px 10px;
+}
+.decision-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+.decision-head h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.decision-badge {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-badge.risk-medium {
+  color: var(--ds-warning);
+}
+.decision-badge.risk-high {
+  color: var(--ds-error);
+}
+.decision-intro {
+  margin: 4px 0 0;
+  padding: 0 16px;
+  color: var(--ds-text-secondary);
+}
+.decision-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 16px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.decision-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.decision-label {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-detail pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.decision-detail pre.removed {
+  background: color-mix(in oklab, var(--ds-error) 12%, transparent);
+}
+.decision-detail pre.added {
+  background: color-mix(in oklab, var(--ds-success) 12%, transparent);
+}
+.decision-question {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
+}
+.decision-question legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+label.decision-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+  font-size: var(--text-base-plus);
+  font-weight: var(--font-weight-normal);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+label.decision-option + label.decision-option {
+  margin-top: 6px;
+}
+@media (hover: hover) {
+  label.decision-option:hover {
+    background: var(--ds-tile-hover);
+  }
+}
+label.decision-option:has(input:checked) {
+  background: var(--ds-tile-deep);
+  box-shadow: inset 0 0 0 1.5px var(--ds-accent);
+}
+label.decision-option:has(input:focus-visible) {
+  outline: 2px solid color-mix(in oklab, var(--ds-accent) 80%, transparent);
+  outline-offset: 2px;
+}
+.decision-option input {
+  display: grid;
+  flex: none;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 1.5px solid var(--ds-text-faint);
+  border-radius: var(--radius-round);
+  background: transparent;
+  box-shadow: none;
+  cursor: inherit;
+}
+.decision-option input[type="checkbox"] {
+  border-radius: var(--radius-2xs);
+}
+.decision-option input:focus {
+  background: transparent;
+  box-shadow: none;
+}
+.decision-option input:checked {
+  border-color: var(--ds-accent);
+  background: var(--ds-accent);
+}
+.decision-option input:checked::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--ds-on-accent);
+}
+.decision-option input[type="checkbox"]:checked::after {
+  width: 10px;
+  height: 5px;
+  border: solid var(--ds-on-accent);
+  border-width: 0 0 2px 2px;
+  border-radius: 0;
+  background: none;
+  rotate: -45deg;
+  translate: 0 -1px;
+}
+.decision-option small {
+  display: block;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.decision-text {
+  min-height: var(--tap);
+  margin-top: 8px;
+  background: var(--ds-decision-field);
+}
+.decision-text:focus {
+  background: var(--ds-decision-field);
+}
+.decision-actions {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+.decision-actions button {
+  flex: 1;
+  min-height: var(--tap);
 }
 .queue {
   display: flex;
@@ -1534,14 +1724,49 @@ main:has(> .fab)::after {
   min-width: 0;
   align-items: center;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.composer-pickers::-webkit-scrollbar {
+  display: none;
+}
+/* The model gives way first, but never past a readable name; then the row scrolls. */
 .composer-pickers .model-trigger {
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 84px;
 }
-.thinking-trigger {
+.composer-pickers :is(.thinking-trigger, .task-trigger) {
+  flex: none;
+  min-width: var(--tap);
+}
+@media (max-width: 480px) {
+  .composer-pickers :is(.thinking-trigger, .task-trigger) .icon:last-child {
+    display: none;
+  }
+}
+/* Before a conversation has a level to name, a phone shows the glyph alone. */
+@media (max-width: 480px) {
+  .compose-dock .thinking-trigger.unset {
+    padding: 0;
+  }
+  .compose-dock .thinking-trigger.unset > span {
+    display: none;
+  }
+}
+/* On the narrowest phones a chooser nothing was chosen in keeps only its glyph. */
+@media (max-width: 360px) {
+  .composer-pickers .unset {
+    padding: 0;
+  }
+  .composer-pickers .unset > span {
+    display: none;
+  }
+}
+.thinking-trigger,
+.task-trigger {
   flex: none;
 }
-.thinking-trigger .icon:first-child {
+:is(.thinking-trigger, .task-trigger) .icon:first-child {
   rotate: none;
 }
 
@@ -1705,6 +1930,65 @@ main:has(> .fab)::after {
   margin-top: 6px;
   background-color: var(--ds-tile-hover);
   font-weight: var(--font-weight-medium);
+}
+.sheet-actions > button > .sheet-label + .icon {
+  margin-left: auto;
+}
+.sheet-actions > button.divided {
+  position: relative;
+  margin-top: 13px;
+}
+.sheet-actions > button.divided::before {
+  content: "";
+  position: absolute;
+  right: 14px;
+  left: 14px;
+  top: -8px;
+  height: 1px;
+  background: var(--ds-hairline);
+}
+/* With a mouse a list of choices hangs from its control, as a Desktop menu does. */
+.sheet.menu {
+  background: transparent;
+}
+.sheet.menu .sheet-panel {
+  position: fixed;
+  width: max-content;
+  min-width: 220px;
+  max-width: 340px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--ds-elevation-stroke), var(--ds-shadow-float);
+}
+.sheet.menu .sheet-title {
+  -webkit-line-clamp: 1;
+  padding: 6px 10px 4px;
+  font-size: var(--text-sm);
+  text-align: start;
+}
+.sheet.menu .sheet-actions > button {
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-base);
+}
+.sheet.menu .sheet-actions > button .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.sheet.menu .sheet-actions > button.divided {
+  margin-top: 9px;
+}
+.sheet.menu .sheet-actions > button.divided::before {
+  right: 10px;
+  top: -6px;
+  left: 10px;
+}
+/* A press outside or Escape closes a menu. */
+.sheet.menu .sheet-actions > button.cancel {
+  display: none;
 }
 .sheet-form {
   display: flex;
@@ -1961,47 +2245,28 @@ main:has(> .fab)::after {
 }
 
 /* ---------- new conversation ----------
-   The page every visit starts on: the app and the conversation's project in
-   the bar, the Desktop mascot with a greeting, and one composer pill. */
+   The page every visit starts on: the Desktop mascot with a greeting, then
+   where the conversation runs and its prompt, together. */
 .compose-bar {
   display: grid;
   grid-template-columns: var(--tap) minmax(0, 1fr) var(--tap);
-}
-.header-title.center {
-  align-items: center;
-  padding: 0;
-}
-/* App name over the project it will run in; the whole block switches it. */
-.compose-switch {
-  flex-direction: column;
-  gap: 1px;
-  max-width: 100%;
-  padding: 3px 12px;
-  border-radius: var(--radius-md);
-  font-weight: var(--font-weight-normal);
 }
 .compose-brand {
   font-size: var(--text-lg);
   font-weight: var(--font-weight-semibold);
   letter-spacing: var(--tracking-snug);
+  text-align: center;
 }
-.compose-scope {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  color: var(--ds-text-muted);
-  font-size: var(--text-md);
-  line-height: var(--leading-compact);
+/* The project the prompt applies to, on the edge of its card. */
+.chat-dock > .compose-switch {
+  align-self: flex-start;
+  gap: 6px;
+  margin: 0 0 -4px;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base);
 }
-.compose-scope > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.compose-scope .icon {
-  color: var(--ds-text-faint);
+.compose-switch .icon:first-child {
+  rotate: none;
 }
 .compose-hero {
   display: flex;
@@ -2019,7 +2284,12 @@ main:has(> .fab)::after {
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-heading);
   letter-spacing: var(--tracking-tight);
+  overflow-wrap: anywhere;
   text-wrap: balance;
+}
+.greeting-name {
+  display: inline-block;
+  max-width: 100%;
 }
 /* The Desktop home mascot: animated, still when motion is reduced. */
 .mascot {
@@ -2044,33 +2314,9 @@ main:has(> .fab)::after {
     background-image: url("/mascot-still-light.png");
   }
 }
-.compose-meta {
-  display: flex;
-  gap: 2px;
-  padding-left: 6px;
-}
-.compose-meta .model-trigger {
-  font-size: var(--text-md);
-}
-/* One pill: add, the prompt, send. Chosen files take a row above. */
-.composer.compose-pill {
-  flex-wrap: wrap;
-  align-items: flex-end;
-  padding: 4px;
-  border-radius: 26px;
-}
-.compose-pill textarea {
-  flex: 1;
-  min-width: 0;
-  padding: 11px 4px;
-}
-.compose-pill .draft-attachments {
-  flex-basis: 100%;
-  margin: 6px 8px 2px;
-}
-.compose-pill .attach .icon {
-  width: 22px;
-  height: 22px;
+.skeleton.composer-shape {
+  height: 98px;
+  border-radius: var(--radius-2xl);
 }
 .skeleton.avatar {
   width: 104px;
@@ -2297,6 +2543,9 @@ main:has(> .fab)::after {
   width: 10px;
   height: 10px;
   stroke-width: 2.6;
+}
+.context-todo-node.is-cancelled {
+  color: var(--ds-text-muted);
 }
 .context-todo-dash {
   font-family: var(--font-mono);
@@ -2550,6 +2799,9 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
   .fab-spacer {
     height: 24px;
   }
+  .skeleton-page .compose-dock {
+    padding-bottom: 12vh;
+  }
   .header-compact {
     right: auto;
     left: 50%;
@@ -2561,6 +2813,38 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
   }
   .empty {
     padding: 112px 24px;
+  }
+  /* Before the first message the greeting and the prompt are one block in the
+     middle of the window; a sent message returns the prompt to the bottom. */
+  .compose-hero,
+  main:has(> .messages > .chat-empty) > .messages {
+    flex: none;
+    margin-top: auto;
+    padding: 24px 0 20px;
+  }
+  .chat-empty {
+    padding: 0;
+  }
+  .compose-dock,
+  main:has(> .messages > .chat-empty) > .chat-dock {
+    position: relative;
+    bottom: auto;
+    margin-bottom: auto;
+    padding-top: 8px;
+    /* The block sits a little above the middle, where the eye rests. */
+    padding-bottom: 12vh;
+    background: none;
+  }
+  body:has(> main > .compose-dock) .toast,
+  body:has(> main > .messages > .chat-empty) .toast {
+    bottom: 32px;
+  }
+  .decision-actions {
+    justify-content: flex-end;
+  }
+  .decision-actions button {
+    flex: 0 1 auto;
+    min-width: 112px;
   }
   /* Sheets become compact centred dialogs; there is nothing to pull. */
   .sheet {
@@ -2582,6 +2866,15 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     margin: auto;
     width: min(460px, calc(100% - 48px));
     height: max-content;
+  }
+  .model-picker.anchored {
+    inset: auto;
+    width: 340px;
+    margin: 0;
+    border-radius: var(--radius-lg-plus);
+  }
+  .model-picker.anchored::backdrop {
+    background: transparent;
   }
   /* Pairing reads as a card centred in the window. */
   .pair {
@@ -2622,31 +2915,12 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
     min-height: 60px;
     padding: 10px 10px 4px;
   }
-  .chat-empty {
-    gap: 8px;
-  }
-  .compose-hero {
+  :is(.compose-hero, .chat-empty) {
     gap: 22px;
   }
-  .compose-greeting {
+  :is(.compose-greeting, .chat-empty-title) {
     max-width: none;
     font-weight: var(--font-weight-normal);
-  }
-  .compose-meta {
-    justify-content: flex-start;
-  }
-  .chat-empty .icon.lg {
-    width: 44px;
-    height: 44px;
-  }
-  .chat-empty-title {
-    font-size: var(--text-2xl);
-    font-weight: var(--font-weight-strong);
-    line-height: var(--leading-heading);
-    letter-spacing: var(--tracking-tight);
-  }
-  .chat-empty-sub {
-    font-size: var(--text-base);
   }
 }
 
@@ -2676,10 +2950,8 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
 .has-rail .header > :is(.back, .menu) + .header-title {
   padding-left: var(--optical);
 }
+/* The rail already carries the name and the way around. */
 .has-rail .compose-bar {
-  grid-template-columns: minmax(0, 1fr);
-}
-.has-rail .compose-bar > .header-spacer {
   display: none;
 }
 .has-rail .toast,
@@ -2741,6 +3013,22 @@ main.enter-pop > :not(.header, .chat-dock, .fab) {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--ds-text-primary) 18%, transparent) transparent;
+  /* Rows fade out above the fixed entries instead of being cut by them. */
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 20px);
+  mask-image: linear-gradient(to top, transparent, #000 20px);
+}
+.rail-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 44px 10px 0 34px;
+}
+.rail-loading > .skeleton {
+  width: 78%;
+  height: 12px;
+}
+.rail-loading > .skeleton:nth-child(3n + 2) {
+  width: 54%;
 }
 .rail-section + .rail-section {
   margin-top: 14px;
@@ -2822,6 +3110,25 @@ button.rail-item[hidden] {
 }
 .rail-aside .icon {
   color: inherit;
+}
+.rail-scope {
+  display: block;
+}
+/* A docked rail is narrow: titles take it all, the scope waits in the tooltip. */
+.has-rail .rail-scope {
+  display: none;
+}
+/* Unread failures are the one thing in the rail that asks for attention. */
+.rail-notifications .rail-aside:not(:empty) {
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-error) 16%, transparent);
+  color: var(--ds-error);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
 }
 /* Status dots share the width of the folder glyphs, so every title aligns. */
 .rail-lead {
@@ -2978,8 +3285,8 @@ button.rail-item[hidden] {
   }
 }
 
-/* The computer's embedded browser: a picture of the page between two bars. */
-.browser {
+/* A page of the computer, the browser's or a plugin's: its picture between two bars. */
+.page-panel {
   position: fixed;
   z-index: 6;
   inset: 0;
@@ -2990,17 +3297,17 @@ button.rail-item[hidden] {
   padding: calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 4px) calc(env(safe-area-inset-left) + 8px);
   background: var(--ds-bg-primary);
 }
-.browser[hidden],
-.browser [hidden] {
+.page-panel[hidden],
+.page-panel [hidden] {
   display: none;
 }
-.browser-bar {
+.page-bar {
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
 }
-.browser-bar :is(input, select) {
+.page-bar :is(input, select) {
   flex: 1;
   min-width: 0;
   height: 44px;
@@ -3012,13 +3319,13 @@ button.rail-item[hidden] {
   font: inherit;
   font-size: 16px;
 }
-.browser-bar :is(input, select):focus {
+.page-bar :is(input, select):focus {
   background: var(--ds-field-inset-focus-bg);
 }
-.browser-bar > .icon-btn:last-child {
+.page-bar > .icon-btn:last-child {
   margin-left: auto;
 }
-.browser-stage {
+.page-stage {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -3026,7 +3333,7 @@ button.rail-item[hidden] {
   justify-content: center;
   min-height: 0;
 }
-.browser-stage img {
+.page-stage img {
   max-width: 100%;
   min-height: 0;
   max-height: 100%;
@@ -3036,10 +3343,149 @@ button.rail-item[hidden] {
   -webkit-user-select: none;
   user-select: none;
 }
-.browser-note {
+.page-note {
   margin: 0;
   padding: 8px 16px;
   color: var(--ds-text-secondary);
   overflow-wrap: anywhere;
   text-align: center;
+}
+.page-panel > .secondary {
+  align-self: center;
+}
+.page-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- changes and background work ---------- */
+#changes-turns {
+  flex: none;
+  width: 100%;
+  height: var(--tap);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--ds-field-inset-bg);
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--text-lg);
+}
+.work-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: var(--column);
+  min-height: 0;
+  margin: 0 auto;
+  padding: 8px 0 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.work-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: auto;
+  padding: 24px;
+  color: var(--ds-text-muted);
+  text-align: center;
+}
+.work-item {
+  flex: none;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+}
+.work-item summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 12px;
+  border-radius: inherit;
+  list-style: none;
+  cursor: pointer;
+}
+.work-item summary::-webkit-details-marker {
+  display: none;
+}
+.work-item summary > .icon {
+  color: var(--ds-text-muted);
+  transition: rotate var(--motion-duration-normal) var(--motion-ease-out);
+}
+.work-item[open] summary > .icon {
+  rotate: 90deg;
+}
+.work-item.undone .work-name {
+  text-decoration: line-through;
+}
+.work-item > :is(p, .secondary) {
+  margin: 0 12px 12px;
+}
+.work-item > .danger {
+  color: var(--ds-error);
+}
+.work-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.work-name,
+.work-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-md-plus);
+}
+.work-meta {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm-plus);
+}
+.dot.failed {
+  background: var(--ds-error);
+}
+.diff,
+.work-output {
+  margin: 0 0 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm-plus);
+  line-height: var(--leading-chat);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.work-output {
+  max-height: 50vh;
+  padding: 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-line {
+  width: max-content;
+  min-width: 100%;
+  padding: 0 12px;
+  white-space: pre;
+  tab-size: 2;
+}
+.diff-line.hunk {
+  color: var(--ds-text-muted);
+}
+.diff-line.add {
+  background: color-mix(in oklab, var(--ds-success) 14%, transparent);
+}
+.diff-line.del {
+  background: color-mix(in oklab, var(--ds-error) 14%, transparent);
 }

@@ -2,7 +2,8 @@
  * Desktop's Settings pages for a paired browser, served at `/settings.html`.
  * The components are the Desktop ones; only the bridge differs.
  */
-import { StrictMode, useEffect, useState } from "react";
+import "./lan-uuid";
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
@@ -15,20 +16,22 @@ import { Button } from "../components/ui";
 import { RemoteFolderDialog } from "../components/remote/RemoteFolderDialog";
 import { ComputerUseIndicator } from "../features/computer-use/ComputerUseIndicator";
 import { ErrorBoundary } from "../features/app/chrome";
-import { PluginsPage } from "../pages/PluginsPage";
-import { ScheduledPage } from "../pages/ScheduledPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
-import { settingsWritePayload } from "../lib/api";
+import { api, settingsWritePayload } from "../lib/api";
 import { initLanguageSync } from "../lib/app-language";
 import type { SettingsTabId } from "../lib/settings-search";
 import { lanEn, lanZh } from "../locales/lan";
 import { remoteEn, remoteZh } from "../locales/remote";
 import { useAppStore } from "../stores/app-store";
 import { ProjectsPanel } from "./ProjectsPanel";
-import { VoicePage } from "./VoicePage";
 import { createRacpBridge } from "./racp-bridge";
 import "../styles/globals.css";
 import "./settings.css";
+
+// Pages of their own: Settings does not wait for their code.
+const PluginsPage = lazy(async () => ({ default: (await import("../pages/PluginsPage")).PluginsPage }));
+const ScheduledPage = lazy(async () => ({ default: (await import("../pages/ScheduledPage")).ScheduledPage }));
+const VoicePage = lazy(async () => ({ default: (await import("./VoicePage")).VoicePage }));
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
 const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "remoteHosts", "about"];
@@ -96,11 +99,22 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
           <p>{t("lan:web.ownerOnly")}</p>
           <Button variant="secondary" onClick={() => location.assign("/")}>{t("lan:web.back")}</Button>
         </div>
-      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : page === "voice" ? <VoicePage sessionId={voiceSession()} /> : <SettingsPage tabs={TABS} projects={<ProjectsPanel />} />}</ErrorBoundary>}
+      ) : state === "loading" ? <div className="webui-settings-notice" role="status">{t("common.loading")}</div> : <ErrorBoundary key={page}><Suspense fallback={<div className="webui-settings-notice" role="status">{t("common.loading")}</div>}>{page === "plugins" ? <PluginsPage /> : page === "scheduled" ? <ScheduledPage /> : page === "voice" ? <VoicePage sessionId={voiceSession()} /> : <SettingsPage tabs={TABS} projects={<ProjectsPanel />} />}</Suspense></ErrorBoundary>}
       {choosing ? <RemoteFolderDialog hostKey="" hostLabel={t("project.createComputer")} initialPath="" onChoose={chosen} onClose={() => chosen(null)} /> : null}
       <ToastHost />
     </div>
   );
+}
+
+/**
+ * The shared store reads every conversation with the services. No page here
+ * shows that list from the store, and it can hold thousands.
+ */
+let catalogRead = 0;
+async function refreshProviders(): Promise<void> {
+  const mine = ++catalogRead;
+  const [{ providers }, settings] = await Promise.all([api.listProviders(), api.getSettings()]);
+  if (mine === catalogRead) useAppStore.setState({ providers, providerModels: {}, liveContextWindows: {}, settings });
 }
 
 async function start() {
@@ -125,6 +139,7 @@ async function start() {
   let ready = false;
   let restarting = false;
   let lost = false;
+  let failed = false;
   const interrupt = async (sessionId: string) => {
     const { activeTurnId } = await link.call("session/conversation", { sessionId });
     if (activeTurnId) await link.call("turn/interrupt", { turnId: activeTurnId });
@@ -138,8 +153,8 @@ async function start() {
     },
     onState: (state) => {
       if (state !== "connected") lost = true;
-      // The Host is back from a restart this page asked for.
-      else if (restarting && lost) return location.reload();
+      // The Host is back from a restart this page asked for, or was away when the page opened.
+      else if (failed || (restarting && lost)) return location.reload();
       if (ready) render(state === "connected" ? "ready" : "offline");
     },
   });
@@ -159,17 +174,17 @@ async function start() {
   });
   window.piDesktop = host.bridge;
   render("loading");
-  await link.open();
+  await link.open().catch((error: unknown) => { failed = true; throw error; });
   if (!link.supports("setting/set")) return render("denied");
   useAppStore.setState({
-    settingsTab: TABS[0], ready: true,
+    settingsTab: TABS[0], ready: true, refreshProviders,
     // A call may move to another conversation; this page only has to follow it.
     selectSession: async (sessionId: string) => { useAppStore.setState({ activeSessionId: sessionId }); },
   });
-  await useAppStore.getState().refreshProviders();
-  const update = await window.piDesktop.invoke<UpdateState>(IPC.invoke.updatesGetState);
-  if (update.ok) useAppStore.setState({ version: { name: "PI-Desktop", version: update.data.currentVersion, protocolVersion: 0, platform: "", arch: "" } });
-  await Promise.all([initLanguageSync(), useAppStore.getState().refreshPlugins()]);
+  void window.piDesktop.invoke<UpdateState>(IPC.invoke.updatesGetState).then((update) => {
+    if (update.ok) useAppStore.setState({ version: { name: "PI-Desktop", version: update.data.currentVersion, protocolVersion: 0, platform: "", arch: "" } });
+  });
+  await Promise.all([refreshProviders().then(initLanguageSync), useAppStore.getState().refreshPlugins()]);
   ready = true;
   render("ready");
 }

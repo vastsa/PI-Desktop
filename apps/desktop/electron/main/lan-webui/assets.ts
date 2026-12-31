@@ -10,8 +10,14 @@ import modelPickerJs from "../../../resources/lan-webui/model-picker.js?raw";
 import thinkingPickerJs from "../../../resources/lan-webui/thinking-picker.js?raw";
 import attachmentsJs from "../../../resources/lan-webui/attachments.js?raw";
 import notificationsJs from "../../../resources/lan-webui/notifications.js?raw";
+import pagePictureJs from "../../../resources/lan-webui/page-picture.js?raw";
+import pluginPageJs from "../../../resources/lan-webui/plugin-page.js?raw";
 import browserJs from "../../../resources/lan-webui/browser.js?raw";
+import changesJs from "../../../resources/lan-webui/changes.js?raw";
+import workJs from "../../../resources/lan-webui/work.js?raw";
+import taskPickerJs from "../../../resources/lan-webui/task-picker.js?raw";
 import sessionActionsJs from "../../../resources/lan-webui/session-actions.js?raw";
+import decisionsJs from "../../../resources/lan-webui/decisions.js?raw";
 import railJs from "../../../resources/lan-webui/rail.js?raw";
 import composeJs from "../../../resources/lan-webui/compose.js?raw";
 import racpJs from "virtual:lan-webui-client";
@@ -41,8 +47,14 @@ export function lanWebUiAssets(): ReadonlyMap<string, LanAsset> {
     ["/thinking-picker.js", { type: "text/javascript; charset=utf-8", body: thinkingPickerJs }],
     ["/attachments.js", { type: "text/javascript; charset=utf-8", body: attachmentsJs }],
     ["/notifications.js", { type: "text/javascript; charset=utf-8", body: notificationsJs }],
+    ["/page-picture.js", { type: "text/javascript; charset=utf-8", body: pagePictureJs }],
+    ["/plugin-page.js", { type: "text/javascript; charset=utf-8", body: pluginPageJs }],
     ["/browser.js", { type: "text/javascript; charset=utf-8", body: browserJs }],
+    ["/changes.js", { type: "text/javascript; charset=utf-8", body: changesJs }],
+    ["/work.js", { type: "text/javascript; charset=utf-8", body: workJs }],
+    ["/task-picker.js", { type: "text/javascript; charset=utf-8", body: taskPickerJs }],
     ["/session-actions.js", { type: "text/javascript; charset=utf-8", body: sessionActionsJs }],
+    ["/decisions.js", { type: "text/javascript; charset=utf-8", body: decisionsJs }],
     ["/rail.js", { type: "text/javascript; charset=utf-8", body: railJs }],
     ["/compose.js", { type: "text/javascript; charset=utf-8", body: composeJs }],
     ["/context.js", { type: "text/javascript; charset=utf-8", body: contextJs }],

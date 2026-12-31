@@ -30,6 +30,7 @@ import {
   CapabilityToggle,
   CapabilityToolbar,
   matchesCapabilitySearch,
+  projectCapabilityPath,
   projectDisplayName,
   useAgentProjects,
   useArmedDelete,
@@ -60,10 +61,6 @@ import {
 import { TooltipButton, cx } from "../ui";
 
 const GLOBAL_MCP_PATH = "~/.agents/servers";
-
-function projectMcpPath(projectPath: string | null): string {
-  return projectPath ? `${projectPath}/.agents/servers` : "<project-root>/.agents/servers";
-}
 
 /**
  * Runtime status comes from the effective session list: when the viewed
@@ -859,7 +856,7 @@ export function AgentMcpPage() {
               <>
                 <CapabilityGroupHeader
                   label={t("settings.projectLevel")}
-                  path={projectMcpPath(selectedProjectPath)}
+                  path={projectCapabilityPath(selectedProjectPath, "servers")}
                   count={visible.project.length}
                 />
                 {!selectedProjectPath ? (

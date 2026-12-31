@@ -91,6 +91,8 @@ export type RacpRemoteHostClient = {
   readonly state: () => RacpClientState;
   /** Open the transport and initialize the RACP session. */
   connect(): Promise<void>;
+  /** Verify the connection, or retry now, after sleep or a network change. */
+  wake?(): void;
   /** Close the transport; safe to call before {@link connect} and after failure. */
   /**
    * Workspace capabilities the live handshake advertised, or `undefined`
@@ -232,6 +234,7 @@ export function createRacpRemoteHostClient(
     client,
     state: () => visibleState,
     workspaceCapabilities,
+    wake: () => racp.wake(),
     async connect() {
       closed = false;
       await racp.connect();

@@ -2,9 +2,21 @@
 
 ## Unreleased
 
-- PTC scripts now get fields from Read, Grep, Bash and the other workspace
-  tools instead of one JSON string, and Read returns the file text without
-  line numbers. Copies keep the file's final newline.
+- Dragging the sidebar edge is smoother with many sessions. Pressing Escape
+  also restores both columns when the work panel lent space to the sidebar.
+
+- WebUI and remote host connections recover by themselves: a connection that
+  died silently after sleep or a network switch is noticed and replaced, coming
+  back to the page reconnects at once, a page opened before Desktop is reachable
+  keeps trying, and slow links are no longer dropped after one late heartbeat.
+
+- WebUI folds earlier progress notes and tool calls into one expandable row
+  per exchange, keeping the latest reply visible.
+
+- WebUI layout and controls: a new conversation keeps its greeting, project
+  and composer together, menus open beside the control you clicked and are
+  grouped, questions show their choices as full rows, and the sidebar no longer
+  stays empty for a moment after the page loads.
 
 - With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
   ordinary queued message, even right after Enter while it is still saving.
@@ -17,6 +29,10 @@
 - Fixed plugin agent runs stopping on correctable tool errors, losing track of
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.
+
+- PTC scripts now get fields from Read, Grep, Bash and the other workspace
+  tools instead of one JSON string, and Read returns the file text without
+  line numbers. Copies keep the file's final newline.
 
 - Each session can now run up to 64 subagents at once, up from 10.
 - Configure skills, MCP servers and plugins separately for a custom

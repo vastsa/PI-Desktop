@@ -243,16 +243,17 @@ commands from an unlinked chat have no effect; the Host has no new listener.
 ### R4 — Unified control from the user's own devices
 
 Scheduled by D696. Browser, app and Desktop clients share RACP `1.1`, and
-Desktop becomes a Host. Slices land in this order, each releasable on its own:
+Desktop is a Host. U1 to U6 have landed on `main`. The app itself, a physical phone, a
+real voice service and third-party plugins still need acceptance outside CI.
 
 | Slice | Delivers | Exit |
 |---|---|---|
 | U1 Protocol core | Live revocation, contract modules, portable client, idempotency ledger, backpressure, attachments | 1.0 and 1.1 peers interoperate in both directions |
 | U2 Desktop Host | Listener, device store and roles, Noise, session bindings, device settings | A phone pairs, starts a turn with an image, approves, loses the network and resumes without loss or repetition |
 | U3 WebUI | Session and workspace operations; the page moves to `RACP-WS`; private REST and SSE removed | E2E-269 to E2E-277 pass and paired browsers stay paired |
-| U4 Domains | Models and settings, capabilities, plugins, automation and system | No bound or upload channel remains on the pending list |
+| U4 Domains | Models and settings, capabilities, plugins, automation and system | Every IPC channel is bound or deliberately excluded |
 | U5 Media | Embedded browser, live voice, plugin UI, each after its own ADR | Each has its own acceptance scenario |
-| U6 `pi-host` | Shared operations and optional direct listening | The app completes a session against `pi-host` |
+| U6 `pi-host` | Shared operations and optional direct listening | A client completes a session against `pi-host` with the catalog Desktop offers |
 
 U5 depends only on U2 and may run beside U4. The listener stays off by default
 throughout.

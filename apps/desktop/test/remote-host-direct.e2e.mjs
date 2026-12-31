@@ -98,6 +98,29 @@ test("Desktop reaches a pi-host over the network without SSH", { timeout: 120_00
   assert.match((await client.call("workspace/read", { sessionId: session.id, path: "README.md" })).content, /remote project/);
   await assert.rejects(client.call("turn/start", { sessionId: session.id, input: { text: "x".repeat(150_000) }, context: { requestId: "r" } }), { code: "MODEL_NOT_CONFIGURED" });
 
+  // The views and settings a phone needs, without what a headless Host cannot do.
+  const { operations } = client.initialized;
+  for (const name of ["session/catalog", "session/selectModel", "provider/create", "skill/create", "device/setRoles"]) assert.ok(operations.includes(name), name);
+  for (const name of ["browser/getFrame", "plugin/list", "mcp/list", "goal/start", "voice/liveStatus", "setting/set"]) assert.ok(!operations.includes(name), name);
+  const [projectView] = (await client.call("project/catalog", {})).items;
+  const inProject = async (more = {}) => (await client.call("session/catalog", { projectId: projectView.id, ...more })).items;
+  assert.deepEqual((await inProject()).map(({ id, title }) => [id, title]), [[session.id, "Direct"]]);
+  await client.call("session/organize", { sessionId: session.id, revision: (await inProject())[0].revision, name: "Renamed" });
+  await client.call("session/organize", { sessionId: session.id, revision: (await inProject())[0].revision, pinned: true });
+  assert.deepEqual((await inProject()).map(({ title, pinned }) => [title, pinned]), [["Renamed", true]]);
+
+  const secret = "sk-direct-e2e-9f27";
+  const { provider } = await client.call("provider/create", { name: "Local", authKind: "api_key", baseUrl: "http://127.0.0.1:9/v1", secretValue: secret, models: [{ id: "steady" }, { id: "swift" }] });
+  const models = await client.call("session/models", { sessionId: session.id });
+  assert.deepEqual(models.items.map(({ modelId }) => modelId).sort(), ["steady", "swift"]);
+  await client.call("session/selectModel", { sessionId: session.id, providerId: provider.id, modelId: "swift", revision: models.revision });
+  const conversation = await client.call("session/conversation", { sessionId: session.id });
+  assert.equal(conversation.modelLabel, "swift");
+  await client.call("skill/create", { skill: { name: "Greeting", description: "Says hello", body: "Say hello." } });
+  const skills = await client.call("skill/list", {});
+  assert.ok(skills.skills.some(({ name }) => name === "Greeting"));
+  assert.doesNotMatch(JSON.stringify([provider, models, conversation, await client.call("provider/list", {})]), new RegExp(secret));
+
   // Nothing but the encrypted channel answers on this address.
   const plain = new WebSocket(record.url, ["pi-racp.v1.jsonrpc"], { headers: { Authorization: `Bearer ${record.deviceToken}` } });
   plain.on("error", () => {});
@@ -121,8 +144,18 @@ test("Desktop reaches a pi-host over the network without SSH", { timeout: 120_00
   const again = await connect();
   assert.ok((await again.call("session/list", {})).sessions.some(({ id }) => id === session.id));
 
-  // A removed device is refused for good.
+  assert.deepEqual((await again.call("session/catalog", {})).items.map(({ title, pinned }) => [title, pinned]), [["Renamed", true]], "names and pins survive a restart");
+
+  // A lowered device returns with less; a removed one is refused for good.
   const { principal } = again.initialized;
+  const issued = await promisify(execFile)(process.execPath, [cli, "pair", "--data-dir", dataDir], { env: { ...process.env, HOME: dataDir } });
+  const second = await pairDirectHost(parsePairingUri(issued.stdout.trim()), { label: "Phone", clientInfo });
+  const devices = (await again.call("device/list", {})).devices;
+  assert.deepEqual(devices.map(({ label, current }) => [label, current]).sort(), [["Build box", true], ["Phone", false]]);
+  await again.call("device/setRoles", { deviceId: devices.find(({ label }) => label === "Phone").id, roles: ["viewer"] });
+  const phone = await connect({ token: second.deviceToken });
+  await phone.call("session/catalog", {});
+  await assert.rejects(phone.call("provider/list", {}), { code: "FORBIDDEN" });
   await again.call("session/revoke", { deviceId: principal.subject });
   await assert.rejects(connect(), { code: "REMOTE_AUTH_FAILED" });
 });

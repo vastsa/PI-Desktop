@@ -85,7 +85,10 @@ pub(super) async fn sync_once(
                 // Keep an unresolved remote import staged without publishing
                 // a new identical revision on every scheduler tick. A local
                 // edit changes this digest and is still allowed to reconcile
-                // with unrelated remote edits.
+                // with unrelated remote edits. The check still counts as a
+                // run, or the scheduler would repeat it on every tick.
+                config.last_run_at = Some(Utc::now().to_rfc3339());
+                save_config(&st, &config)?;
                 return Ok(());
             }
             merge::snapshot_with_tombstones(base.as_ref(), &mut local, &selection(&config));
@@ -389,14 +392,22 @@ pub(crate) async fn sync_if_enabled(
             if config.local_change_seen_at.take().is_some() {
                 save_config(&st, &config)?;
             }
-            config
-                .last_success_at
-                .as_deref()
-                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                .map(|value| value.with_timezone(&Utc))
-                .is_none_or(|last| {
+            let time = |value: Option<&str>| {
+                value
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .map(|value| value.with_timezone(&Utc))
+            };
+            let is_old = |last: Option<chrono::DateTime<Utc>>| {
+                last.is_none_or(|last| {
                     now.signed_duration_since(last).num_seconds() >= REMOTE_POLL_SECONDS
                 })
+            };
+            let last_run = time(config.last_run_at.as_deref());
+            // A failed run is retried once its backoff has passed, not after a
+            // full poll interval.
+            let retry_due = retry_deadline(&config)
+                .is_some_and(|deadline| last_run.is_none_or(|last| last < deadline));
+            is_old(time(config.last_success_at.as_deref())) && (retry_due || is_old(last_run))
         }
     };
     if should_sync {

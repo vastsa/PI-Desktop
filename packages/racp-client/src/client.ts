@@ -26,6 +26,8 @@ import {
   type JsonRpcId,
 } from "@pi-desktop/shared/racp-jsonrpc";
 
+import { createKeepalive, type Keepalive } from "./keepalive.js";
+
 /** One client-side transport connection: the thing `ws` (or a test pair) provides. */
 export interface ClientTransport {
   send(frame: string): void;
@@ -80,6 +82,10 @@ type Pending = {
  */
 export class RacpClient {
   private transport: ClientTransport | null = null;
+  private keepalive: Keepalive | null = null;
+  private lastError: RacpError | undefined;
+  /** Ends the current backoff wait early. */
+  private skipBackoff: (() => void) | null = null;
   private pending = new Map<string, Pending>();
   private counter = 0;
   private stateValue: RacpClientState = "disconnected";
@@ -138,8 +144,7 @@ export class RacpClient {
     this.generation++;
     this.connecting = null;
     this.reconnecting = null;
-    const transport = this.transport;
-    this.transport = null;
+    const transport = this.detach();
     this.rejectPending(new RacpError("HOST_DISCONNECTED", "client closed"));
     transport?.close(1000, "client closed");
     this.setState("disconnected");
@@ -185,8 +190,7 @@ export class RacpClient {
     this.generation++;
     this.connecting = null;
     this.reconnecting = null;
-    const transport = this.transport;
-    this.transport = null;
+    const transport = this.detach();
     this.rejectPending(new RacpError("HOST_DISCONNECTED", "client suspended", { retriable: true }));
     transport?.close(1000, "client suspended");
     this.setState("reconnecting");
@@ -199,6 +203,26 @@ export class RacpClient {
     this.generation++;
     this.reconnectAttempt = 0;
     this.startReconnecting(true);
+  }
+
+  /**
+   * The device woke up, the network changed or the user came back. Verifies a
+   * live connection instead of replacing it, and otherwise retries now, also
+   * after a failed first connection or a spent retry budget.
+   */
+  wake(): void {
+    if (this.closedByUser || this.suspended) return;
+    if (this.stateValue === "connected") {
+      this.keepalive?.check();
+    } else if (this.stateValue === "reconnecting") {
+      this.reconnectAttempt = 0;
+      this.skipBackoff?.();
+    } else if (this.stateValue === "error" && this.lastError?.retriable && this.options.reconnect?.enabled) {
+      this.generation++;
+      this.reconnectAttempt = 0;
+      this.setState("reconnecting");
+      this.startReconnecting(true);
+    }
   }
 
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
@@ -230,6 +254,15 @@ export class RacpClient {
     });
   }
 
+  /** Let go of the current transport together with everything that watches it. */
+  private detach(): ClientTransport | null {
+    const transport = this.transport;
+    this.transport = null;
+    this.keepalive?.stop();
+    this.keepalive = null;
+    return transport;
+  }
+
   private assertCurrent(generation: number): void {
     if (this.closedByUser || generation !== this.generation) throw new RacpError("HOST_DISCONNECTED", "connection attempt canceled");
   }
@@ -256,9 +289,21 @@ export class RacpClient {
       if (transport !== this.transport) throw new RacpError("HOST_DISCONNECTED", "transport closed during initialization");
       transport.send(encodeFrame({ jsonrpc: "2.0", method: RACP_INITIALIZED_NOTIFICATION, params: {} }));
       this.initializeResult = result;
+      this.keepalive = createKeepalive({
+        // The answer needs no waiter: any frame counts, even an error.
+        ping: () => {
+          try { transport.send(encodeFrame({ jsonrpc: "2.0", id: "keepalive", method: "connection/ping", params: {} })); }
+          catch { /* A socket that cannot send never answers, and the deadline ends it. */ }
+        },
+        onDead: () => {
+          this.options.log?.("warn", "racp connection stopped answering");
+          this.handleClose(transport, { code: 1006, reason: "connection stopped answering" });
+          transport.close(1000, "connection stopped answering");
+        },
+      });
       return result;
     } catch (error) {
-      if (this.transport === transport) this.transport = null;
+      if (this.transport === transport) this.detach();
       transport.close(1000, "initialization failed");
       throw error;
     }
@@ -266,6 +311,7 @@ export class RacpClient {
 
   private handleFrame(transport: ClientTransport, frame: string): void {
     if (transport !== this.transport) return;
+    this.keepalive?.received();
     const message = parseFrame(frame);
     if (!message) return;
     if (isResponse(message)) {
@@ -320,7 +366,7 @@ export class RacpClient {
 
   private handleClose(transport: ClientTransport, info: { code: number; reason: string }): void {
     if (transport !== this.transport) return;
-    this.transport = null;
+    this.detach();
     this.rejectPending(new RacpError("HOST_DISCONNECTED", `connection closed (${info.code} ${info.reason})`, { retriable: true }));
     if (this.closedByUser) {
       this.setState("disconnected");
@@ -351,8 +397,13 @@ export class RacpClient {
         this.setState("error", new RacpError("HOST_DISCONNECTED", "reconnect attempts exhausted", { retriable: true }));
         return;
       }
-      const delay = Math.min((policy.baseDelayMs ?? 500) * 2 ** (this.reconnectAttempt - 1), policy.maxDelayMs ?? 15_000);
-      if (!immediate || this.reconnectAttempt > 1) await sleep(delay);
+      const ceiling = Math.min((policy.baseDelayMs ?? 500) * 2 ** (this.reconnectAttempt - 1), policy.maxDelayMs ?? 15_000);
+      if (!immediate || this.reconnectAttempt > 1) {
+        // Half of it is random, so clients do not all return at once when a Host restarts.
+        const skipped = new Promise<void>((resolve) => { this.skipBackoff = resolve; });
+        await Promise.race([sleep(ceiling / 2 + (ceiling / 2) * Math.random()), skipped]);
+        if (generation === this.generation) this.skipBackoff = null;
+      }
       if (this.closedByUser || generation !== this.generation) return;
       try {
         await this.open(generation);
@@ -366,8 +417,7 @@ export class RacpClient {
       } catch (error) {
         if (this.closedByUser || generation !== this.generation) return;
         this.options.log?.("warn", "racp reconnect failed", { attempt: this.reconnectAttempt, error: String(error) });
-        const transport = this.transport;
-        this.transport = null;
+        const transport = this.detach();
         this.rejectPending(new RacpError("HOST_DISCONNECTED", "reconnect failed", { retriable: true }));
         transport?.close(1000, "reconnect failed");
         const failure = toRacpError(error, "HOST_DISCONNECTED");
@@ -390,6 +440,7 @@ export class RacpClient {
 
   private setState(state: RacpClientState, error?: RacpError): void {
     this.stateValue = state;
+    this.lastError = error;
     try {
       this.options.onStateChange?.(state, error);
     } catch {

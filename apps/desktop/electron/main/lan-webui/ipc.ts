@@ -5,12 +5,13 @@ import type { EncryptionPort } from "../remote/remote-host-registry";
 import { onConfirmedQuit } from "../bootstrap/confirmed-quit";
 import type { IpcRegistrar } from "../ipc/types";
 import { createDesktopRacpHost } from "../racp-host";
+import type { RemotePluginUi } from "../plugin-remote-ui";
 import type { RemoteBrowser } from "../racp-host/browser";
 import type { RemoteLiveVoice } from "../racp-host/live-voice";
 import { setRacpObserver } from "../racp-host/tap";
 import { lanWebUiAssets } from "./assets";
 import { createLanWebUiService } from "./service";
-import type { LanWorkspaceDeps } from "./workspace";
+import type { LanWorkspaceDeps } from "@pi-desktop/host-runtime";
 
 const PICTURE_WIDTH = 1280;
 /** A picture from a high-density screen carries more pixels than a phone shows. */
@@ -27,6 +28,7 @@ export function registerLanWebUiIpc(options: {
   getAgentHost(): AgentHost | null;
   encryption: EncryptionPort;
   browser: RemoteBrowser;
+  pluginUi: RemotePluginUi;
   liveVoice?: RemoteLiveVoice;
   sendToRenderer(channel: string, payload: unknown): void;
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
@@ -44,7 +46,9 @@ export function registerLanWebUiIpc(options: {
         version: APP_VERSION,
         encryption: options.encryption,
         liveVoice: options.liveVoice,
-        browser: { pages: options.browser, shrink: shrinkPicture },
+        browser: options.browser,
+        pluginUi: options.pluginUi,
+        shrink: shrinkPicture,
         getAgentHost: options.getAgentHost,
         getHost: options.workspace.getHost,
         invoke: (channel, args) => options.workspace.invoke(channel, [...args]),

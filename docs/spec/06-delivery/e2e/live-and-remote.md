@@ -848,7 +848,9 @@ fixtures; do not use a user's running instance.
 - **Steps:** Start on a private interface. Open **Add device**, copy the address
   and code, then try pasting six digits with spaces or full-width digits. Scan
   a fresh QR with the phone camera and submit the prefilled code. Open a project
-  and a temporary conversation; add project C on Desktop. Repeat with cookies
+  and a temporary conversation; add project C on Desktop. With Full control,
+  open Settings over LAN HTTP without native `crypto.randomUUID` and verify
+  that the service list loads and a skill file uploads. Repeat with cookies
   blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
   and launch it again; reopen the same address in the paired browser. Repeat
   with the saved port in use. Turn off the service in Settings and relaunch.
@@ -898,6 +900,8 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
+  Check that alternating notes and tools fold by exchange, the latest reply
+  stays visible, and expanding the summary preserves order across refreshes.
   Create a temporary conversation from its own entry, and one in B by switching
   the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.
@@ -953,24 +957,28 @@ fixtures; do not use a user's running instance.
 
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
-  keep a Plan/Goal session for the Desktop-only case.
+  prepare a Plan waiting for approval, a question and an Expert confirmation.
 - **Steps:** Pair the first browser, send a prompt under Ask, allow one request
   and deny the next with a follow-up draft present. Race a Desktop answer,
   retry the same request, open the session on a
   second browser, and lower the device below **Operate and approve**. Check
-  the saved preference with a Desktop restart. Start a Desktop turn and view a
-  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  the saved preference with a Desktop restart. Start a Desktop turn and
+  decide its request from the browser. Read a long Plan, pick a permission mode
+  and approve it. Repeat the phone send under Accept Edits, Auto,
   and Inherit with Auto as the Desktop default. Check queued delivery after a
   mode change, delegated work, and a decision after its originating turn ends.
-  Where ordinary browser input is supported, answer a typed choice question
-  and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing enables one-time decisions for supported requests in
-  the device's own live turns. The card shows the operation label. Allow runs
+  Send one message as **Plan first** and one as **Work on a goal**. Read an
+  exchange's changes and undo one; undo it again after editing the file. Read
+  and stop a background command.
+  Answer a question with a choice and an own text while a refresh arrives, and
+  race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** A device with the approver role sees every pending request with
+  its tool, risk, reason and arguments, whoever started the turn. Allow runs
   the fixture once, and Deny prevents it from running. The first valid
   decision wins. Drafts and Desktop navigation stay intact. A revoked or
-  lowered device and a settled request cannot run anything. Plan/Goal,
-  Desktop-originated requests, and requests from a device without the approver
-  role show no card in the browser. The page has no control for remembered grants or
+  lowered device and a settled request cannot run anything. A
+  device without the role sees that the conversation waits, and no content. A
+  refresh keeps the half-written answer, focus and reading position. The page has no control for remembered grants or
   changing the permission mode. Accept Edits allows in-workspace writes and
   prompts for Bash. Explicit or inherited Auto lets both run. Queued work
   follows the live Desktop policy within its recorded ceiling. A Host that
@@ -991,7 +999,9 @@ fixtures; do not use a user's running instance.
   a stale cursor/new epoch and slow-client overflow. Switch sessions while an
   old history page is outstanding. Separately restart Desktop and reconnect
   the same paired browser without re-enabling or submitting another code.
-- **Expected:** One original admission per intent, no automatic draft or tool
+  Drop packets without closing the socket; open the page while Desktop is down.
+- **Expected:** A silent connection is replaced within 30 seconds, or 8 after
+  foregrounding, and a page opened too early recovers by itself. One original admission per intent, no automatic draft or tool
   replay. A transient disconnect does not stop the turn. Cursor replay or a
   replacement snapshot restores committed and partial content, queue and
   pending input without gaps or duplicates. Late results do not repaint another
@@ -1081,8 +1091,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   Chinese IME, keyboard-only navigation and a screen reader. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
-  a project and a conversation, organize a row with a secondary click, start a
-  new conversation, open the session context card, fold and expand its groups,
+  a project and a conversation, organize a row with a secondary click, move
+  through its menu with the arrow keys and Tab, open the conversation's menu,
+  search, start a new conversation, open the session context card, fold and expand its groups,
   dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
@@ -1091,7 +1102,10 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
-  covers the page, and is absent on phones, narrower windows and pairing.
+  covers the page, and is absent on phones, narrower windows and pairing. Its
+  lists appear with the connection. Menus open beside their control and inside
+  the window, keep keyboard focus and return it on Escape. The new-conversation
+  and search pages are ready to type in there, never on a phone.
   The session context card stays inside the viewport with ≥44 CSS px controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
@@ -1265,6 +1279,21 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Automation:** `racp-admin-operations.test.mjs` for operations,
   `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
   `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
+- **Acceptance:** C, E.
+
+### E2E-RACP-plugin-ui: Use a plugin from a phone
+
+- **Preconditions:** A paired phone with Full control; one plugin with a view and one
+  with a panel, one of them limited to another project.
+- **Steps:** Open **Plugins** from a conversation and each entry. Tap, type and scroll.
+  Open the same view on the computer. Disable the plugin while its page is open. Leave
+  the phone unattended for three minutes. Remove the phone with a page open.
+- **Expected:** Only plugins of this project are offered. The page fits the phone, and
+  the computer's own page and selection do not change. A disabled plugin or an
+  unattended page says it was closed and can be opened again. Removal closes it.
+- **Automation:** `racp-plugin-ui.test.mjs` for the rules,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:plugin-remote` for a sandboxed page in real Electron.
 - **Acceptance:** C, E.
 
 ### E2E-RACP-live-voice: Call from a phone

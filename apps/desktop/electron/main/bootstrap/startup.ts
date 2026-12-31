@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, Menu, safeStorage } from "electron";
+import { app, BrowserWindow, crashReporter, Menu, powerMonitor, safeStorage } from "electron";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
 import { onConfirmedQuit } from "./confirmed-quit";
 import {
@@ -283,6 +283,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         logger.app("runtime", level, message, { data: formatRemoteLogData(data) }),
     });
     setActiveRemoteHostsBoot(remoteHostsBoot);
+    // Sleep kills sockets without a close event; check them before the user does.
+    const wakeRemoteHosts = () => remoteHostsBoot.wake();
+    powerMonitor.on("resume", wakeRemoteHosts);
+    app.once("will-quit", () => powerMonitor.off("resume", wakeRemoteHosts));
     // Boot in the background: a slow or unreachable host must not delay the
     // first window. Failures for individual hosts are logged inside `open()`.
     void remoteHostsBoot.open().then((opened) => {
