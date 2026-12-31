@@ -579,7 +579,7 @@ export const de = {
     "retryingEdit": "Erneuter Versuch…",
     "deleteMessage": "Nachricht löschen",
     "resendConfirmTitle": "Aktuelle Antwort ersetzen?",
-    "resendConfirmBody": "Die aktuelle Antwort, alle nachfolgenden Nachrichten und die für diese Sitzung gespeicherten Dateikopien (Sitzungsartefakte) werden dauerhaft entfernt. Dies kann nicht rückgängig gemacht werden. Dateien in Ihrem Arbeitsbereich werden nicht zurückgesetzt und bleiben im aktuellen Zustand.",
+    "resendConfirmBody": "Die aktuelle Antwort, alle nachfolgenden Nachrichten und ihre Dateikopien (Sitzungsartefakte) werden dauerhaft entfernt. Dies kann nicht rückgängig gemacht werden. Dateien in Ihrem Arbeitsbereich werden nicht zurückgesetzt und bleiben im aktuellen Zustand.",
     "resendConfirmAction": "Ersetzen und fortfahren",
     "usageContextLabel": "Kontext",
     "usageContextLeft": "{{count}} Token übrig",

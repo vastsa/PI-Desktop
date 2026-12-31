@@ -580,7 +580,7 @@ export const ptBR = {
     retryingEdit: "Tentando novamente…",
     deleteMessage: "Excluir mensagem",
     resendConfirmTitle: "Substituir a resposta atual?",
-    resendConfirmBody: "A resposta atual, todas as mensagens seguintes e as cópias de arquivo salvas para esta sessão (artefatos da sessão) serão removidas permanentemente. Isso não pode ser desfeito. Os arquivos do espaço de trabalho não são revertidos e permanecem como estão agora.",
+    resendConfirmBody: "A resposta atual, todas as mensagens seguintes e as cópias de arquivo dessas mensagens (artefatos da sessão) serão removidas permanentemente. Isso não pode ser desfeito. Os arquivos do espaço de trabalho não são revertidos e permanecem como estão agora.",
     resendConfirmAction: "Substituir e continuar",
     usageContextLabel: "Contexto",
     usageContextLeft: "{{count}} tokens restantes",

@@ -578,7 +578,7 @@ export const es = {
     "retryingEdit": "Reintentar…",
     "deleteMessage": "Eliminar mensaje",
     "resendConfirmTitle": "¿Reemplazar la respuesta actual?",
-    "resendConfirmBody": "La respuesta actual, todos los mensajes posteriores y las copias de archivos guardadas para esta sesión (artefactos de la sesión) se eliminarán permanentemente. Esto no se puede deshacer. Los archivos del espacio de trabajo no se revierten y permanecen tal como están ahora.",
+    "resendConfirmBody": "La respuesta actual, todos los mensajes posteriores y sus copias de archivos (artefactos de la sesión) se eliminarán permanentemente. Esto no se puede deshacer. Los archivos del espacio de trabajo no se revierten y permanecen tal como están ahora.",
     "resendConfirmAction": "Reemplazar y continuar",
     "usageContextLabel": "Contexto",
     "usageContextLeft": "Quedan {{count}} tokens",

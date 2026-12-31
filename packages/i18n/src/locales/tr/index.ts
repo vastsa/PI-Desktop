@@ -589,7 +589,7 @@ export const tr = {
     retryingEdit: "Yeniden deneniyor…",
     deleteMessage: "İletiyi sil",
     resendConfirmTitle: "Geçerli yanıt değiştirilsin mi?",
-    resendConfirmBody: "Geçerli yanıt, onu izleyen tüm mesajlar ve bu oturum için kaydedilen dosya kopyaları (oturum çıktıları) kalıcı olarak kaldırılır. Bu işlem geri alınamaz. Çalışma alanındaki dosyalar geri alınmaz ve şu anki halleriyle kalır.",
+    resendConfirmBody: "Geçerli yanıt, onu izleyen tüm mesajlar ve bu mesajların dosya kopyaları (oturum çıktıları) kalıcı olarak kaldırılır. Bu işlem geri alınamaz. Çalışma alanındaki dosyalar geri alınmaz ve şu anki halleriyle kalır.",
     resendConfirmAction: "Değiştir ve devam et",
     usageContextLabel: "Bağlam",
     usageContextLeft: "{{count}} token kaldı",

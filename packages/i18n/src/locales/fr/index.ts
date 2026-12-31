@@ -579,7 +579,7 @@ export const fr = {
     "retryingEdit": "Réessayer…",
     "deleteMessage": "Supprimer le message",
     "resendConfirmTitle": "Remplacer la réponse actuelle ?",
-    "resendConfirmBody": "La réponse actuelle, tous les messages suivants et les copies de fichiers enregistrées pour cette session (artefacts de session) seront définitivement supprimés. Cette action est irréversible. Les fichiers de l'espace de travail ne sont pas restaurés et restent dans leur état actuel.",
+    "resendConfirmBody": "La réponse actuelle, tous les messages suivants et leurs copies de fichiers (artefacts de session) seront définitivement supprimés. Cette action est irréversible. Les fichiers de l'espace de travail ne sont pas restaurés et restent dans leur état actuel.",
     "resendConfirmAction": "Remplacer et continuer",
     "usageContextLabel": "Contexte",
     "usageContextLeft": "{{count}} jetons restants",

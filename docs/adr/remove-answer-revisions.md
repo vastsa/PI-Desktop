@@ -19,7 +19,7 @@ browser.
 ## Decision
 
 Answer versions are removed. Regenerate, retry, edit-resend, and truncate are
-in-place rewrites: the discarded answer, following messages, and retained
+in-place rewrites: the discarded answer, following messages, and their session
 artifacts are removed and are not archived or restorable. `session.truncateFrom`
 returns counts and the aborted turn id only.
 
@@ -32,8 +32,8 @@ returns counts and the aborted turn id only.
   surfaces, renderer pager/menu controls, and the related locale keys.
 - Before any renderer-triggered action that rewrites the tail (assistant
   Regenerate, edit-resend, error-banner retry), show a confirmation dialog that
-  names the current answer, following messages, and the session artifacts
-  (saved file copies) as permanently removed, and states that workspace files
+  names the current answer, following messages, and their file copies (session
+  artifacts) as permanently removed, and states that workspace files
   are not reverted. Cancel leaves the transcript untouched.
 
 Fork/branch behavior is unchanged.

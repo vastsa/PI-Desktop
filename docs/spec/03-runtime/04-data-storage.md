@@ -1429,7 +1429,7 @@ rows; they are left inert rather than dropped by a destructive migration,
 because there is no schema version bump; deleting a session removes its
 legacy rows through the existing foreign-key cascade. Regenerate, retry,
 edit-resend, and truncate simply rewrite the transcript tail and discard the
-old answer, its following messages, and retained artifacts permanently.
+old answer, its following messages, and their session artifacts permanently.
 
 
 ### 4.10 artifacts — files a session produced

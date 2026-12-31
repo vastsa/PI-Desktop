@@ -2837,14 +2837,14 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 ## E2E-062: Regenerate and resend confirm before discarding the answer
 
 - **Preconditions**: A session with at least one completed assistant turn and
-  retained artifacts attached to that turn.
+  session artifacts attached to that turn.
 - **Steps**: 1) Click Retry/Regenerate on a completed assistant turn. 2) Cancel
   the confirmation. 3) Trigger it again and confirm Replace and continue. 4)
   Edit and resend a user prompt, cancel once, then confirm. 5) Reload the
   session.
 - **Expected**: Every destructive trigger opens a modal confirmation naming
-  the permanent removal of the current answer, following messages, and the
-  session artifacts (file copies saved for this session), and stating that
+  the permanent removal of the current answer, following messages, and their
+  file copies (session artifacts), and stating that
   workspace files are not reverted and stay as they are now. Cancel leaves the
   transcript, edit draft, and artifacts untouched. Confirm rewrites the
   transcript tail once; no answer-version pager, revision metadata, or archive

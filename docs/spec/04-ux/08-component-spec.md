@@ -2350,8 +2350,8 @@ Single message render — either user (plaintext) or assistant (markdown streami
   for user turns, left-aligned for
   assistant turns; visible on hover/focus-within. Regenerate truncates the
   durable transcript to the nearest preceding user prompt and re-runs that turn
-  in place; the discarded answer, following messages, and the session artifacts
-  (file copies saved for this session) are removed and cannot be restored.
+  in place; the discarded answer, following messages, and their file copies
+  (session artifacts) are removed and cannot be restored.
   Before the action runs, a confirmation dialog names that permanent loss,
   states that workspace files are not reverted and stay as they are now, and
   offers Cancel and Replace and continue.
