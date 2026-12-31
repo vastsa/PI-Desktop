@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import { sessionWorkspaceIdentity } from "@pi-desktop/host-runtime";
 
 async function loadScope(t) {
   const server = await createServer({
@@ -15,80 +16,47 @@ async function loadScope(t) {
   return server.ssrLoadModule("/electron/main/live-voice/work-scope.ts");
 }
 
-test("work scope requires the still-active call binding and a supported local session", async (t) => {
-  const { requireSupportedWorkSession } = await loadScope(t);
-  const bindings = new Map([["call-a", { workSessionId: "session-a" }]]);
-  let lookups = 0;
-  const host = {
-    call: async () => {
-      lookups += 1;
-      return { sessions: [{ id: "session-a", source: "desktop" }] };
-    },
-  };
+const desktopSession = { id: "session-a", source: "desktop", projectId: "project-a", projectPath: "/workspace/a" };
+const desktopGrant = { source: "desktop", workspaceIdentity: sessionWorkspaceIdentity(desktopSession) };
+const grantsFor = (grant) => new Map([["session-a", grant]]);
 
-  assert.deepEqual(await requireSupportedWorkSession({ host, bindings, sessionId: "session-a", callId: "call-a" }), {
-    id: "session-a",
-    source: "desktop",
-  });
-  await assert.rejects(
-    requireSupportedWorkSession({ host, bindings, sessionId: "session-a", callId: "call-b" }),
-    { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" },
-  );
-  await assert.rejects(
-    requireSupportedWorkSession({
-      host: { call: async () => ({ sessions: [{ id: "session-a", source: "pi-native" }] }) },
-      bindings,
-      sessionId: "session-a",
-      callId: "call-a",
-    }),
-    { errorCode: "LIVE_WORK_BACKEND_UNSUPPORTED" },
-  );
-  await assert.rejects(
-    requireSupportedWorkSession({
-      host: { call: async () => ({ sessions: [{ id: "session-a", source: "remote" }] }) },
-      bindings,
-      sessionId: "session-a",
-      callId: "call-a",
-    }),
-    { errorCode: "LIVE_WORK_BACKEND_UNSUPPORTED" },
-  );
+test("the live bridge resolves only the authorized backend and rejects conflicting snapshots", async (t) => {
+  const { createWorkSessionResolver } = await loadScope(t);
+  const authorizations = new Map([["call-a", grantsFor(desktopGrant)]]);
+  let lookups = 0;
+  const sessions = [desktopSession, { id: "session-a", source: "remote" }, { id: "session-a", source: "pi-native" }];
+  const resolve = createWorkSessionResolver(authorizations, async () => { lookups++; return sessions; });
+  assert.equal(await resolve("session-a", "call-a"), desktopSession);
+  await assert.rejects(resolve("session-a", "unknown"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
   assert.equal(lookups, 1, "an invalid call binding is rejected before Host access");
+  sessions.shift();
+  await assert.rejects(resolve("session-a", "call-a"), { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" });
+  for (const session of sessions) {
+    authorizations.set("call-b", grantsFor({ source: session.source, workspaceIdentity: null }));
+    assert.equal(await resolve("session-a", "call-b"), session);
+    await assert.rejects(resolve("session-a"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
+  }
 });
 
 test("work scope rejects a bound session after its workspace identity changes", async (t) => {
-  const { requireSupportedWorkSession } = await loadScope(t);
-  const bindings = new Map([[
-    "call-a",
-    { workSessionId: "session-a", workspaceIdentity: JSON.stringify(["project-a", "/workspace/a"]) },
-  ]]);
-  const host = {
-    call: async () => ({ sessions: [{ id: "session-a", source: "desktop", projectId: "project-b", projectPath: "/workspace/b" }] }),
-  };
-
-  await assert.rejects(
-    requireSupportedWorkSession({ host, bindings, sessionId: "session-a", callId: "call-a" }),
-    { errorCode: "LIVE_WORK_SCOPE_CHANGED" },
-  );
+  const { createWorkSessionResolver } = await loadScope(t);
+  const authorizations = new Map([["call-a", grantsFor(desktopGrant)]]);
+  const resolve = createWorkSessionResolver(authorizations, async () => [{ ...desktopSession, projectPath: "/workspace/b" }]);
+  await assert.rejects(resolve("session-a", "call-a"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
 });
 
-test("a work session removed while Host metadata is being read cannot pass revalidation", async (t) => {
-  const { requireSupportedWorkSession } = await loadScope(t);
-  const bindings = new Map([["call-a", { workSessionId: "session-a" }]]);
-  let finishLookup;
-  let lookupStarted;
-  const started = new Promise((resolve) => { lookupStarted = resolve; });
-  const host = {
-    call: () => new Promise((resolve) => {
-      finishLookup = resolve;
-      lookupStarted();
-    }),
-  };
-
-  const validation = requireSupportedWorkSession({ host, bindings, sessionId: "session-a", callId: "call-a" });
-  await started;
-  bindings.delete("call-a");
-  finishLookup({ sessions: [{ id: "session-a", source: "desktop" }] });
-  await assert.rejects(validation, { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" });
+test("a call closed or replaced during catalog lookup cannot authorize a late result", async (t) => {
+  const { createWorkSessionResolver } = await loadScope(t);
+  for (const reopen of [false, true]) {
+    const authorizations = new Map([["call-a", grantsFor(desktopGrant)]]);
+    const lookup = Promise.withResolvers();
+    const resolve = createWorkSessionResolver(authorizations, () => lookup.promise);
+    const pending = resolve("session-a", "call-a");
+    authorizations.delete("call-a");
+    if (reopen) authorizations.set("call-a", grantsFor({ ...desktopGrant }));
+    lookup.resolve([desktopSession]);
+    await assert.rejects(pending, { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" });
+  }
 });
 
 test("selection references are opaque, call-scoped, short-lived, and removed with the call", async (t) => {

@@ -14,11 +14,11 @@ const output = join(temp, "fixture.mjs");
 await build({
   stdin: { contents: `
     export { api } from './apps/desktop/src/lib/api';
-    export { createRemoteHostWorkflow } from './apps/desktop/src/lib/remote-host-workflow';
+    export { createRemoteHostWorkflow } from './apps/desktop/test/fixtures/remote-host-workflow';
     export { subscribeRemoteInteractions } from './apps/desktop/src/lib/remote-interactions';
     import { useAppStore } from './apps/desktop/src/stores/app-store';
     export { useAppStore };
-    export { selectRemoteSession as selectRemote } from './apps/desktop/src/components/settings/RemoteHostSessions';
+    export { selectRemoteSession as selectRemote } from './apps/desktop/test/fixtures/RemoteHostSessions';
     export { sessionAllows, safeSessionSummary } from './apps/desktop/src/lib/remote-session-safety';
     export { sessionMatchesProject, projectPathsForNewSessions } from './apps/desktop/src/lib/sidebar-session-groups';
     export { visibleSettingsNav } from './apps/desktop/src/lib/settings-search';
@@ -28,7 +28,7 @@ await build({
     import i18n from 'i18next';
     import { initReactI18next } from 'react-i18next';
     import { remoteEn } from './apps/desktop/src/locales/remote';
-    import { RemoteHostSessions } from './apps/desktop/src/components/settings/RemoteHostSessions';
+    import { RemoteHostSessions } from './apps/desktop/test/fixtures/RemoteHostSessions';
     import { ChatSurface } from './apps/desktop/src/components/ChatSurface';
     import { catalogs } from '@pi-desktop/i18n';
     export async function render(kind, props) {

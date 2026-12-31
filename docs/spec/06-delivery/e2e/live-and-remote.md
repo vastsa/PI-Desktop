@@ -218,7 +218,9 @@
   are reported honestly. Duplicate provider IDs do not dispatch twice,
   terminal state comes from authoritative backend events, result queries project
   only the exact operation summary, and ending Live does not cancel accepted
-  work. Selection references expose no raw paths or IDs and remain call-scoped.
+  work. Closing or replacing a call while its session lookup is pending must
+  reject the late result, even with identical call and session IDs. Selection
+  references expose no raw paths or IDs and remain call-scoped.
   Automatic feedback and task execution remain separate; a renderer signal is
   not evidence that a person heard the result.
 - **Coverage:** `apps/desktop/test/live-work-scope.test.mjs` covers the fresh

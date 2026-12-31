@@ -60,12 +60,16 @@ const waitIdle = () => waitFor(async () => {
 }, 12_000, "Live call media and Composer controls released");
 const navVoice = () => desktop.clickText("Live voice", ".settings-nav-label");
 const openSettings = async () => {
+  await waitFor(() => desktop.evaluate("!!window.__PI_DESKTOP__?.skipStartupOverlays"), 10_000, "app shell ready");
+  await desktop.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await waitFor(() => desktop.evaluate("!document.querySelector('.startup-guide-overlay, .update-cards-layer')"),
+    10_000, "startup overlays closed");
   await desktop.clickSelector('[data-nav="settings"]');
   await waitFor(() => desktop.evaluate("!!document.querySelector('.settings-nav')"), 10_000, "Settings navigation");
   await navVoice();
   await waitFor(() => desktop.evaluate("!!document.querySelector('.live-voice-settings')"), 10_000, "Live Voice settings");
 };
-const backToChat = () => desktop.clickSelector('[data-nav="back-to-app"]');
+const backToChat = () => desktop.clickSelector('[data-nav="close-settings"]');
 const startCall = async () => {
   const previousCallId = (await status()).call?.callId;
   await desktop.clickSelector(".live-voice-control button");

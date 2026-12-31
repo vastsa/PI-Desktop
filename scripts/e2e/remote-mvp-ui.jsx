@@ -5,7 +5,7 @@ import { initReactI18next } from "react-i18next";
 import { IPC } from "@pi-desktop/shared";
 import { remoteEn, remoteZh } from "../../apps/desktop/src/locales/remote";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
-import { RemoteHostSessions } from "../../apps/desktop/src/components/settings/RemoteHostSessions";
+import { RemoteHostSessions } from "../../apps/desktop/test/fixtures/RemoteHostSessions";
 import { AgentSkillsPage } from "../../apps/desktop/src/components/settings/AgentSkillsPage";
 import { RemoteHostsPage } from "../../apps/desktop/src/components/settings/RemoteHostsPage";
 import { ChatSurface } from "../../apps/desktop/src/components/ChatSurface";

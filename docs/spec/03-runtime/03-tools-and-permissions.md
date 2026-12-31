@@ -767,9 +767,10 @@ Host execution baseline:
 - For a parent Agent's ordinary local Bash call at the end of a tool batch,
   wait up to 10s for the first response. If the command is still running and the
   session has background capacity, return a `running` snapshot with bounded
-  output and a Bash job reference. Host keeps the same process and its original
-  timeout, and the agent can use `TaskWait` before consuming its results or
-  `TaskStop` after handoff to stop it. No continuation is registered. Gates,
+  output and a Bash job reference. The same process keeps an explicit timeout;
+  the default budget extends to 30 minutes on yield. `delivery=on_settle` sends
+  the terminal result back after the turn ends. `BashOutput` reads a snapshot
+  and `BashStop` requests cancellation. Gates,
   patch commands, delegated calls, earlier calls in a batch, and native remote
   workspaces keep waiting for completion.
 - `runInBackground: true` detaches the command from the turn: the call returns
@@ -1129,9 +1130,10 @@ Host rejects a gate call whose command, run, gate index or claim does not match.
 ### 10.2 Delegation and subagent tool scope (D201, ADR 0062)
 
 `Task` and `TaskSend` require an agent-level turn and at least one subagent
-definition. `TaskWait`, `TaskList` and `TaskStop` also manage jobs without
-a catalog. PTC keeps all five as direct controls. Delegates use their own tool policy and do
-not inherit the parent's script routing. Contract turns cannot delegate.
+definition. `TaskList` and `TaskStop` manage delegations even without a catalog.
+PTC keeps the available controls direct. Completed reports are delivered without
+a blocking `TaskWait`. Delegates use their own tool policy and do not inherit
+the parent's script routing. Contract turns cannot delegate.
 
 A definition declares the tools its delegate may call. By default those names
 are drawn only from the seven working tools `Read`, `Glob`, `Grep`,
@@ -1234,16 +1236,16 @@ limits and result semantics.
 
 ### Model access to background commands
 
-In Agent mode the model can list, wait for and stop its session's background
-Bash jobs through TaskList, TaskWait and TaskStop. The job's Host record is the
+In Agent mode the model lists, inspects and stops its session's background
+Bash jobs through `BashList`, `BashOutput` and `BashStop`. The Host record is the
 same record read by the desktop. Runtime supplies its bound session identity;
 model arguments cannot select a different session. Host requires an existing
 local Agent-mode session and resolves both read and stop by (sessionId, id).
 Unknown and foreign IDs return the same NOT_FOUND error.
 
-Waiting never kills a process. A one-second bounded Host observation can be
-abandoned on input or cancellation, and no global AppState lock is held during
-the wait. Terminal notification follows output draining. Explicit stop reuses
+`BashOutput` returns a non-blocking snapshot. The bounded Host wait is not a
+model tool and does not hold the global AppState lock. Terminal notification
+follows output draining. Explicit stop reuses
 the supervisor's process-tree cleanup and reports its actual settled outcome
 or a still-running snapshot with stopRequested. The model's reads and desktop
 reads do not consume each other's logs. Retention and Host restart still bound
