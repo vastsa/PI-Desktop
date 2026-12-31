@@ -3778,8 +3778,9 @@ PowerShell-launched fixture; activation must not restore the native outline.
   project title and an unselected conversation, then hover the selected row.
   Check that a project session date is visible at rest and replaced by its
   action in the same trailing slot on hover and focus; verify no divider appears
-  before the date, dates through seven calendar days are relative, and older
-  dates show month and day without a year. Exercise the window-blur handler,
+  before the date, ages within a day show "just now", minutes, or hours and
+  calendar days through seven show a calendar-day label, and older dates show
+  month and day without a year. Exercise the window-blur handler,
   drop-target styling, project action hover and keyboard Tab/Shift+Tab focus. Fold and
   reopen its group. Select pinned and
   standalone conversations. Open Settings and return. Enable reduced motion and
@@ -3796,8 +3797,9 @@ PowerShell-launched fixture; activation must not restore the native outline.
   replaces sidebar navigation, and returning restores conversation and workspace
   context without a second selected row. Project session rows show dates at rest
   in the same trailing slot used for session actions, with no divider. Hover and
-  focus replace the date with the action in that slot. Dates through seven
-  calendar days are relative and older dates show month and day without a year.
+  focus replace the date with the action in that slot. Ages within a day show
+  "just now", minutes, or hours; calendar days through seven show a
+  calendar-day label; older dates show month and day without a year.
   Loading more sessions
   reveals all twelve; folding and reopening restores the initial ten and the
   two-session remainder control. Rendered component tests additionally cover no

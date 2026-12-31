@@ -93,7 +93,11 @@ export const SidebarSessionRow = memo(function SidebarSessionRow({
   const statusLabel = visibleStatus ? t(statusLabels[visibleStatus]) : undefined;
   const menuLabel = t("nav.sessionActions", { defaultValue: "Session actions" });
   const lastReplyDate = updatedAt && today !== undefined
-    ? formatSessionLastReplyDate(updatedAt, new Date(today), i18n.resolvedLanguage ?? i18n.language) : "";
+    ? formatSessionLastReplyDate(
+        // `today` only gates the date slot; ages format against the live clock
+        // so minute- and hour-level tiers stay accurate (#3230).
+        updatedAt, new Date(), i18n.resolvedLanguage ?? i18n.language, t("notifications.justNow"),
+      ) : "";
   return (
     <div
       className={`thread-item ${active ? "active" : ""} ${archived ? "archived" : ""} ${dragging ? "is-dragging" : ""} ${selected ? "selected" : ""} ${recentProject ? "recent-project-session" : ""}`}

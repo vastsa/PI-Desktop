@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sidebar sessions show fine-grained ages — just now, minutes, or hours —
+  instead of "0 days ago" for today's activity, and "yesterday" once a day has
+  passed (#3230).
 - WebUI and remote host connections recover by themselves: a connection that
   died silently after sleep or a network switch is noticed and replaced, coming
   back to the page reconnects at once, a page opened before Desktop is reachable

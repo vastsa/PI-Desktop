@@ -46,7 +46,13 @@ test("sidebar renders global pins once, outside project folding and history limi
     const meta = Object.fromEntries(pins.map(({ id }) => [id, { pinned: true }]));
     meta["archived-pin"].archived = true;
     const seed = {
-      sessions: [...pins, ...normal, session("date-row", "/dated"), session("temporary-normal", null)],
+      sessions: [
+        ...pins,
+        ...normal,
+        session("minutes-row", "/dated", new Date(now - 5 * 60_000).toISOString()),
+        session("date-row", "/dated"),
+        session("temporary-normal", null),
+      ],
       sessionMeta: meta,
       projectMeta: {
         "/closed": { name: "Closed project" },
@@ -148,10 +154,11 @@ test("sidebar renders global pins once, outside project folding and history limi
     const openProject =
       html.match(/data-sidebar-project-group="\/open"[\s\S]*?<\/section>/)?.[0] ?? "";
     assert.equal(rows(openProject).filter((id) => id.startsWith("normal-")).length, 10);
-    // 11 normal + date-row + temporary-normal: three wait behind Load more.
+    // 11 normal + minutes-row + date-row + temporary-normal: four wait behind
+    // Load more.
     assert.ok(!recentRows.includes("temporary-normal"));
     assert.ok(recentSection(html).includes(
-      catalogs.en.nav.loadMoreCount.replace("{{count}}", "3"),
+      catalogs.en.nav.loadMoreCount.replace("{{count}}", "4"),
     ));
     assert.ok(!rows(html).includes("archived-pin"));
     const temporaryOnly = render({
@@ -207,8 +214,12 @@ test("sidebar renders global pins once, outside project folding and history limi
 
     const datedGroup =
       unpinned.match(/data-sidebar-project-group="\/dated"[\s\S]*?<\/section>/)?.[0] ?? "";
-    assert.deepEqual(rows(datedGroup), ["date-row"]);
+    assert.deepEqual(rows(datedGroup), ["minutes-row", "date-row"]);
     assert.match(datedGroup, /class="thread-item-meta(?: is-menu-open)?"[\s\S]*?class="thread-item-last-reply">Jan 1<\/span>/);
+    // A session updated minutes ago renders the minute tier through the real
+    // row wiring. With the old midnight-clock wiring this showed "Just now",
+    // so the assertion fails on the pre-fix code (#3230).
+    assert.match(datedGroup, /class="thread-item-last-reply">5 minutes ago</);
 
     // A retained project with no sessions is the empty state, and it has to sit
     // in the same list layer so the fold animates it away too.
