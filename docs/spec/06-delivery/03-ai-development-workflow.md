@@ -637,9 +637,11 @@ This workflow spec itself is accepted when:
 
 ## 9. Issue and PR automation (`@pi`)
 
-The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
-at the `v1` tag for mentions and review. Triage pins the action and its
-configuration checker to the same revision; update both together.
+The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action).
+Mentions, review and triage pin it to one commit, and triage pins its
+configuration checker to the same one; update them together. Every workflow that
+holds secrets or write access pins its third-party actions to a commit, with the
+release in a trailing comment so Dependabot can move both.
 Change provider, model and thinking level independently for
 each stage in `.github/pi-models.json`. The endpoint and API style are shared.
 `pricing` lists USD per million tokens per model id from public models.dev

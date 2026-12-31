@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -142,6 +142,23 @@ test("release builds are gated on the CI checks and least-privilege permissions"
   const publishJob = releaseWorkflowSource.match(/^  publish:\n[\s\S]*$/m)?.[0];
   assert.ok(publishJob, "release publish job is missing");
   assert.match(publishJob, /^    permissions:\n      contents: write$/m);
+});
+
+test("workflows with secrets or write access pin each third-party action to one commit", async () => {
+  const directory = new URL("../../../.github/workflows/", import.meta.url);
+  const revisions = new Map();
+  for (const name of await readdir(directory)) {
+    const source = await readFile(new URL(name, directory), "utf8");
+    if (!/\$\{\{ *secrets\.|^ +[a-z-]+: write$/m.test(source)) continue;
+    for (const [, action] of source.matchAll(/^ +(?:- )?uses: (\S+)/gm)) {
+      if (/^(?:actions\/|\.\/)/.test(action)) continue;
+      const [, repository, revision] = action.match(/^([^/]+\/[^/@]+)[^@]*@(.+)$/);
+      assert.match(revision, /^[0-9a-f]{40}$/, `${name}: ${action}`);
+      revisions.set(repository, (revisions.get(repository) ?? new Set()).add(revision));
+    }
+  }
+  assert.ok(revisions.size > 0, "no privileged workflow uses a third-party action");
+  for (const [repository, pinned] of revisions) assert.equal(pinned.size, 1, `${repository} has one revision`);
 });
 
 test("release artifacts bypass redundant Actions compression", () => {
