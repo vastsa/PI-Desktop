@@ -1579,7 +1579,7 @@ export const ptBR = {
     importSkillFromTools: "Examinar outras ferramentas",
     importMcpFromTools: "Examinar outras ferramentas",
     importAgentSkillsTitle: "Examinar habilidades de outras ferramentas",
-    importAgentSkillsDesc: "Encontre pastas de habilidades mantidas pelo Claude, WorkBuddy, DeepSeek Harness e outros agentes neste computador e importe as que quiser para o nível selecionado.",
+    importAgentSkillsDesc: "Encontre pastas de habilidades mantidas pelo Claude, Codex e outros agentes neste computador e importe as que quiser para o nível selecionado.",
     importAgentMcpTitle: "Examinar servidores MCP de outras ferramentas",
     importAgentMcpDesc: "Encontre configurações de MCP do Claude Desktop, Cursor, Codex, Claude Code, opencode, WorkBuddy e DeepSeek Harness nesta máquina e adicione as que desejar a esta lista de MCP.",
     importAgentScanNone: "Nada para importar foi encontrado nesta máquina.",

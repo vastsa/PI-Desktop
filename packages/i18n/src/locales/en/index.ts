@@ -1610,7 +1610,7 @@ sklm: {
     importMcpFromTools: "Scan other tools",
     importAgentSkillsTitle: "Scan skills from other tools",
     importAgentSkillsDesc:
-      "Find skill folders that Claude, WorkBuddy, DeepSeek Harness and other agents keep on this machine, then import the ones you want into the selected level.",
+      "Find skill folders that Claude, Codex and other agents keep on this machine, then import the ones you want into the selected level.",
     importAgentMcpTitle: "Scan MCP servers from other tools",
     importAgentMcpDesc:
       "Find MCP configuration from Claude Desktop, Cursor, Codex, Claude Code, opencode, WorkBuddy and DeepSeek Harness on this machine, then add the ones you want to this MCP list.",

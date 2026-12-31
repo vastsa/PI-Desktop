@@ -1744,7 +1744,7 @@ sklm: {
     importMcpFromTools: "从其他工具扫描",
     importAgentSkillsTitle: "从其他工具扫描技能",
     importAgentSkillsDesc:
-      "查找本机 Claude、WorkBuddy、DeepSeek Harness 等工具的 skill 目录，勾选后导入到当前级别。",
+      "查找本机 Claude、Codex 等工具的 skill 目录，勾选后导入到当前级别。",
     importAgentMcpTitle: "从其他工具扫描 MCP",
     importAgentMcpDesc:
       "查找 Claude Desktop、Cursor、Codex、Claude Code、opencode、WorkBuddy、DeepSeek Harness 的 MCP 配置，勾选后写入本机 MCP 列表。",
