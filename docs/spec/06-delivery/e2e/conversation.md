@@ -552,13 +552,22 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   default silently. Persisted bindings retain their existing behavior.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
 - **Milestone:** Maintenance. **Status:** Automated by
+
 ## E2E-IMAGES-output-controls
 
 - **Steps:** Run `scripts/e2e-image-generation.mjs` against its isolated host.
-  Request two high-quality 2160x3840 covers and one default icon in one batch.
+  Request two high-quality 2160x3840 covers, a default icon and a rejected icon.
 - **Expected:** The HTTP fixture receives size and quality only for the covers.
   Its 1x1 result reports 1x1, with no resize or retry. The saved original can
   be used for a subsequent edit.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
+## E2E-IMAGES-provider-error
+
+- **Steps:** Render a mixed batch with a preview, a timeout and a provider
+  rejection in `scripts/e2e-image-generation-ui.mjs`.
+- **Expected:** The rejection shows the stable code, provider code and message
+  as plain text. The timeout remains code-only and the preview stays usable.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
 
 ## E2E-IMAGES-remove-configured-model

@@ -132,6 +132,9 @@ export type GeneratedImageResult = {
   width?: number;
   height?: number;
   errorCode?: string;
+  /** Bounded, redacted provider diagnostics; untrusted plain text. */
+  providerCode?: string;
+  errorMessage?: string;
 };
 
 function invalid(message: string): never {

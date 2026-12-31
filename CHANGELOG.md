@@ -6,6 +6,9 @@
   generating or editing images on supported models. The agent can check the
   actual dimensions returned by the provider.
 
+- Failed image generations and edits now show the provider's error message
+  alongside the error code when available, with sensitive details redacted.
+
 - WebUI in a desktop browser is as compact as the Desktop app: menus, the
   project and model pickers, buttons, lists, dialogs and the composer no longer
   use phone sizes under a mouse. Touch screens keep their large targets.

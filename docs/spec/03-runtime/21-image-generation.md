@@ -170,7 +170,12 @@ embed those same result paths as Markdown images; doing so duplicates the
 renderer preview.
 
 Each result records index, status (`succeeded`, `failed`, `cancelled`), successful
-path/MIME type or a safe error code. New files get unique names in session scratch;
+path/MIME type or a safe error code. For HTTP failures, bounded JSON responses
+(up to 16 KiB) can supply optional `providerCode` and `errorMessage` fields.
+Only retain the redacted diagnostic text (up to 1024 characters), never the raw
+body or headers. Display it as untrusted plain text next to the stable code.
+Missing or malformed diagnostics leave the code-only behavior unchanged.
+New files get unique names in session scratch;
 editing never overwrites its source. The tool result and transcript retain file
 references, not Base64. Existing bounded image reads and file viewers serve previews.
 Thrown local-tool errors preserve stable `errorCode` values across the real

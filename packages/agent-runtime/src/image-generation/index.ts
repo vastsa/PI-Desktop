@@ -1,5 +1,6 @@
 import { imageRequestOptions } from "./output-options.js";
 import { usageFromPi } from "../agent-messages.js";
+import { imageProviderError } from "./provider-error.js";
 import { nativeCostStatus, requestUsageIdentity } from "../request-usage.js";
 import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, probeImageDimensions, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
 import { boundedBytes, generatedImageType, imageError, MAX_IMAGE_BYTES, type ImageDownloadOptions } from "./download.js";
@@ -56,6 +57,7 @@ export async function generateImageBatch(options: {
       const signal = AbortSignal.any([options.signal, controller.signal]);
       const timer = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
       let transportError: string | undefined;
+      let diagnostic: Awaited<ReturnType<typeof imageProviderError>> | undefined;
       try {
         const item = prompts[index];
         if (item.images && !options.loadImages) throw imageError("IMAGE_EDIT_UNAVAILABLE");
@@ -76,7 +78,7 @@ export async function generateImageBatch(options: {
               const response = await (options.fetchImpl ?? fetch)(url, { ...init, signal, redirect: "error" });
               if (!response.ok) {
                 transportError = response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`;
-                await response.body?.cancel();
+                diagnostic = await imageProviderError(response, init?.headers);
                 throw imageError(transportError);
               }
               const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
@@ -121,7 +123,8 @@ export async function generateImageBatch(options: {
       } catch (error) {
         const code = options.signal.aborted ? "IMAGE_CANCELLED" : controller.signal.aborted ? "IMAGE_TIMEOUT" : safeImageError(error);
         if (code === "IMAGE_AUTH_FAILED") authFailed = true;
-        output.push({ index, status: code === "IMAGE_CANCELLED" ? "cancelled" : "failed", errorCode: code });
+        output.push({ index, status: code === "IMAGE_CANCELLED" ? "cancelled" : "failed", errorCode: code,
+          ...(code === transportError ? diagnostic : undefined) });
       } finally {
         clearTimeout(timer);
       }
