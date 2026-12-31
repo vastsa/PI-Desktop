@@ -1744,10 +1744,10 @@ sklm: {
     importMcpFromTools: "从其他工具扫描",
     importAgentSkillsTitle: "从其他工具扫描技能",
     importAgentSkillsDesc:
-      "查找本机 Claude、Codex 等工具的 skill 目录，勾选后导入到当前级别。",
+      "查找本机 Claude、WorkBuddy、DeepSeek Harness 等工具的 skill 目录，勾选后导入到当前级别。",
     importAgentMcpTitle: "从其他工具扫描 MCP",
     importAgentMcpDesc:
-      "查找 Claude Desktop、Cursor、Codex、Claude Code、opencode 的 MCP 配置，勾选后写入本机 MCP 列表。",
+      "查找 Claude Desktop、Cursor、Codex、Claude Code、opencode、WorkBuddy、DeepSeek Harness 的 MCP 配置，勾选后写入本机 MCP 列表。",
     importAgentScanNone: "未在本机发现可导入的条目。",
     importAgentScanFoundSkills: "发现 {{count}} 个技能",
     importAgentScanFoundSkills_one: "发现 1 个技能",
@@ -1772,6 +1772,10 @@ sklm: {
     importAgentScanSourceCursorProject: "Cursor 项目",
     importAgentScanSourceCodex: "Codex",
     importAgentScanSourceOpenCode: "opencode",
+    importAgentScanSourceWorkBuddyUser: "WorkBuddy 全局",
+    importAgentScanSourceWorkBuddyGlobal: "WorkBuddy 全局",
+    importAgentScanSourceWorkBuddyProject: "WorkBuddy 项目",
+    importAgentScanSourceDeepSeekHarness: "DeepSeek Harness",
     importAgentScanSourceChatgpt: "ChatGPT 桌面版",
     importAgentScanSourcePiUser: "PI 全局（已导入）",
     importAgentScanSourcePiProject: "PI 项目（已导入）",
@@ -1954,6 +1958,8 @@ sklm: {
     importSourceCodex: "Codex",
     importSourcePi: "Pi",
     importSourceCcSwitch: "CC Switch",
+    importSourceWorkBuddy: "WorkBuddy",
+    importSourceDeepSeekHarness: "DeepSeek Harness",
     importModelsTitle: "模型配置",
     importModelsScanDesc:
       "查找本机的提供商和模型设置。会复制已保存在配置中的 API 密钥，不会复制订阅登录。",

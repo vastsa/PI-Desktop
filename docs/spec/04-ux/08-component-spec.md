@@ -4739,7 +4739,8 @@ CLAUDE CODE                                                            1
 ### 18.5 ModelConfigImportPanel
 
 Models exposes model configuration scanning from the Providers section. Scan
-candidates from Claude Code, Codex, OpenCode, Pi, and CC Switch. Rows show the
+candidates from Claude Code, Codex, OpenCode, Pi, CC Switch, WorkBuddy, and
+DeepSeek Harness. Rows show the
 provider name, model count, host, source, and an API key / No API key badge; no
 raw secret reaches the renderer. Stored API keys are saved through the host
 secret store. OAuth and subscription logins are not copied. Re-importing an
@@ -4750,7 +4751,8 @@ model exists after import, the first created provider becomes the default.
 ### 18.6 External skill import
 
 Skills exposes its external scan from the page toolbar, alongside New and
-Market. The scanner covers supported Claude and Pi skill stores. Candidate
+Market. The scanner covers supported Claude, WorkBuddy, DeepSeek Harness, and
+Pi skill stores. Candidate
 rows show the name, description or source path, and file / folder shape. The
 copy / link option stays in the workbench. Imported skills follow the selected
 Global / Project scope and project path, then the list and scan results refresh.
@@ -4760,7 +4762,8 @@ The native file and folder import actions in the level groups remain available.
 
 MCP exposes its external scan from the page toolbar, alongside Add and Market.
 The scanner covers supported Claude Desktop, Claude Code, Cursor, Codex,
-OpenCode, and ChatGPT Desktop stores. Candidate rows show a label, safe
+OpenCode, WorkBuddy, DeepSeek Harness, and ChatGPT Desktop stores. Candidate
+rows show a label, safe
 metadata, source, and transport. URL metadata is reduced to its host so
 userinfo, paths, and query credentials never render; environment and header
 values are not shown. Imported servers follow the selected Global / Project

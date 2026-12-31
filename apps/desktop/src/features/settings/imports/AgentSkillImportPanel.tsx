@@ -24,6 +24,9 @@ import {
 const SKILL_SOURCE_KEY: Record<ExternalSkillSourceKind, string> = {
   "claude-user": "settings.importAgentScanSourceClaudeUser",
   "claude-project": "settings.importAgentScanSourceClaudeProject",
+  "workbuddy-user": "settings.importAgentScanSourceWorkBuddyUser",
+  "workbuddy-project": "settings.importAgentScanSourceWorkBuddyProject",
+  "deepseek-harness": "settings.importAgentScanSourceDeepSeekHarness",
   "pi-user": "settings.importAgentScanSourcePiUser",
   "pi-project": "settings.importAgentScanSourcePiProject",
 };

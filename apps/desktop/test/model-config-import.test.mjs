@@ -362,3 +362,96 @@ test("scanModelConfigs reads Pi fallback files directly under ~/.pi", async () =
     "sk-auth-only",
   );
 });
+
+test("scanModelConfigs reads WorkBuddy (~/.workbuddy & ~/.workbuddy-ai) and DeepSeek Harness root files", async () => {
+  const home = await mkdtemp(join(tmpdir(), "pi-wb-dsh-model-import-"));
+  const customDsh = join(home, "custom-dsh");
+  await mkdir(join(home, ".workbuddy"), { recursive: true });
+  await mkdir(join(home, ".workbuddy-ai"), { recursive: true });
+  await mkdir(join(customDsh, "profiles", "web"), { recursive: true });
+
+  await writeFile(
+    join(home, ".workbuddy", "models.json"),
+    JSON.stringify({
+      models: [
+        {
+          id: "wb-cn-model",
+          vendor: "CN Gateway",
+          url: "https://cn.example.com/v1/chat/completions",
+          apiKey: "sk-wb-cn",
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    join(home, ".workbuddy-ai", "models.json"),
+    JSON.stringify({
+      models: [
+        {
+          id: "wb-intl-model",
+          vendor: "Intl Gateway",
+          url: "https://intl.example.com/v1/responses",
+          apiKey: "sk-wb-intl",
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    join(customDsh, "settings.yaml"),
+    [
+      "llm-pi-ai:",
+      "  providers:",
+      "    dsh-gw:",
+      "      api: openai-completions",
+      "      baseURL: https://dsh-gw.example.com/v1",
+      "      apiKeyEnv: DSH_GW_KEY",
+      "      models:",
+      "        - id: deepseek-v4",
+      "",
+    ].join("\n"),
+  );
+  await writeFile(join(customDsh, ".credentials.yaml"), "DEEPSEEK_API_KEY: sk-dsh-official\n");
+  // Profiles subdirectory must NOT be scanned (root-only policy).
+  await writeFile(
+    join(customDsh, "profiles", "web", "cordis.patch.yml"),
+    [
+      "- insert:",
+      "    - id: llm-pi-ai",
+      '      name: "@deepseek-ai/dsh-llm-pi-ai"',
+      "      config:",
+      "        providers:",
+      "          profile-only:",
+      "            baseURL: https://profile.example.com/v1",
+      "            models:",
+      "              - id: ignored-model",
+      "",
+    ].join("\n"),
+  );
+
+  const drafts = await scanModelConfigs({
+    homeDir: home,
+    env: { DSH_HOME: customDsh, DSH_GW_KEY: "sk-dsh-gw" },
+  });
+  const wbDrafts = drafts.filter((d) => d.source === "workbuddy");
+  const dshDrafts = drafts.filter((d) => d.source === "deepseek-harness");
+
+  assert.equal(wbDrafts.length, 2);
+  assert.ok(wbDrafts.some((d) => d.baseUrl === "https://cn.example.com/v1" && d.secretValue === "sk-wb-cn"));
+  assert.ok(
+    wbDrafts.some(
+      (d) =>
+        d.baseUrl === "https://intl.example.com/v1" &&
+        d.apiStyle === "responses" &&
+        d.secretValue === "sk-wb-intl",
+    ),
+  );
+  assert.deepEqual(
+    dshDrafts.map((d) => d.externalId).sort(),
+    ["deepseek-official", "dsh-gw"],
+  );
+  assert.equal(dshDrafts.find((d) => d.externalId === "dsh-gw")?.secretValue, "sk-dsh-gw");
+  assert.equal(
+    dshDrafts.find((d) => d.externalId === "deepseek-official")?.secretValue,
+    "sk-dsh-official",
+  );
+});

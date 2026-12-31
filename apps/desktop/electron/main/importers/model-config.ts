@@ -7,10 +7,12 @@ import {
   parseCcSwitchProviders,
   parseClaudeCodeModelConfig,
   parseCodexModelConfig,
+  parseDeepSeekHarnessModelConfig,
   parseJsonDocument,
   parseOpenCodeModelConfig,
   parsePiAuthModelConfig,
   parsePiModelConfig,
+  parseWorkBuddyModelConfig,
   type CcSwitchProviderRow,
   type ModelConfigImportDraft,
   type ModelConfigImportEnv,
@@ -21,8 +23,12 @@ export type ModelConfigScanOptions = {
   env?: ModelConfigImportEnv;
 };
 
+const MAX_MODEL_CONFIG_BYTES = 2 * 1024 * 1024;
+
 async function readText(filePath: string): Promise<string | null> {
   try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile() || stat.size > MAX_MODEL_CONFIG_BYTES) return null;
     return await fs.readFile(filePath, "utf8");
   } catch {
     return null;
@@ -33,6 +39,14 @@ async function readJson(filePath: string): Promise<unknown | null> {
   const text = await readText(filePath);
   if (text == null) return null;
   return parseJsonDocument(text);
+}
+
+async function readFirstText(...filePaths: string[]): Promise<string | null> {
+  for (const filePath of filePaths) {
+    const text = await readText(filePath);
+    if (text != null) return text;
+  }
+  return null;
 }
 
 async function readFirstJson(...filePaths: string[]): Promise<unknown | null> {
@@ -48,14 +62,24 @@ export async function scanModelConfigs(
 ): Promise<ModelConfigImportDraft[]> {
   const home = options.homeDir ?? os.homedir();
   const env = options.env ?? process.env;
-  const [ccSwitch, claude, opencode, codex, pi] = await Promise.all([
-    scanCcSwitch(home, env),
-    scanClaude(home),
-    scanOpenCode(home, env),
-    scanCodex(home, env),
-    scanPi(home, env),
-  ]);
-  const extra = [...claude, ...opencode, ...codex, ...pi].filter(
+  const [ccSwitch, claude, opencode, codex, pi, workbuddy, deepseekHarness] =
+    await Promise.all([
+      scanCcSwitch(home, env),
+      scanClaude(home),
+      scanOpenCode(home, env),
+      scanCodex(home, env),
+      scanPi(home, env),
+      scanWorkBuddy(home, env),
+      scanDeepSeekHarness(home, env),
+    ]);
+  const extra = [
+    ...claude,
+    ...opencode,
+    ...codex,
+    ...pi,
+    ...workbuddy,
+    ...deepseekHarness,
+  ].filter(
     (draft) => !ccSwitch.some((candidate) => draftMatchesExisting(draft, [candidate])),
   );
   return [...ccSwitch, ...extra];
@@ -88,6 +112,63 @@ async function scanCodex(
   const text = await readText(path.join(home, ".codex", "config.toml"));
   if (text == null) return [];
   return parseCodexModelConfig(text, env);
+}
+
+function workBuddyModelEntries(doc: unknown): unknown[] {
+  if (Array.isArray(doc)) return doc;
+  if (doc && typeof doc === "object" && Array.isArray((doc as { models?: unknown }).models)) {
+    return (doc as { models: unknown[] }).models;
+  }
+  return [];
+}
+
+async function scanWorkBuddy(
+  home: string,
+  env: ModelConfigImportEnv,
+): Promise<ModelConfigImportDraft[]> {
+  const [cnDoc, intlDoc] = await Promise.all([
+    readJson(path.join(home, ".workbuddy", "models.json")),
+    readJson(path.join(home, ".workbuddy-ai", "models.json")),
+  ]);
+  const entries = [
+    ...workBuddyModelEntries(cnDoc),
+    ...workBuddyModelEntries(intlDoc),
+  ];
+  if (entries.length === 0) return [];
+  return parseWorkBuddyModelConfig(entries, env);
+}
+
+function dshHomeDir(home: string, env: ModelConfigImportEnv): string {
+  const override = env.DSH_HOME?.trim();
+  return override || path.join(home, ".dsh");
+}
+
+async function scanDeepSeekHarness(
+  home: string,
+  env: ModelConfigImportEnv,
+): Promise<ModelConfigImportDraft[]> {
+  const dshHome = dshHomeDir(home, env);
+  const [settingsYaml, credentialsYaml, patchYaml] = await Promise.all([
+    readFirstText(
+      path.join(dshHome, "settings.yaml"),
+      path.join(dshHome, "settings.yml"),
+    ),
+    readFirstText(
+      path.join(dshHome, ".credentials.yaml"),
+      path.join(dshHome, ".credentials.yml"),
+    ),
+    readFirstText(
+      path.join(dshHome, "cordis.patch.yml"),
+      path.join(dshHome, "cordis.patch.yaml"),
+    ),
+  ]);
+  if (settingsYaml == null && credentialsYaml == null && patchYaml == null) {
+    return [];
+  }
+  return parseDeepSeekHarnessModelConfig(
+    { settingsYaml, credentialsYaml, patchYaml },
+    env,
+  );
 }
 
 async function scanPi(

@@ -28,6 +28,9 @@ const MCP_SOURCE_KEY: Record<ExternalMcpSourceKind, string> = {
   "cursor-project": "settings.importAgentScanSourceCursorProject",
   codex: "settings.importAgentScanSourceCodex",
   opencode: "settings.importAgentScanSourceOpenCode",
+  "workbuddy-global": "settings.importAgentScanSourceWorkBuddyGlobal",
+  "workbuddy-project": "settings.importAgentScanSourceWorkBuddyProject",
+  "deepseek-harness": "settings.importAgentScanSourceDeepSeekHarness",
   "chatgpt-desktop": "settings.importAgentScanSourceChatgpt",
 };
 

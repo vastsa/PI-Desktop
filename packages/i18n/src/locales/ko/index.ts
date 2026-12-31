@@ -1760,10 +1760,10 @@ sklm: {
     importMcpFromTools: "Scan other tools",
     importAgentSkillsTitle: "Scan skills from other tools",
     importAgentSkillsDesc:
-      "Find skill folders that Claude, Codex and other agents keep on this machine, then import the ones you want into the selected level.",
+      "Find skill folders that Claude, WorkBuddy, DeepSeek Harness and other agents keep on this machine, then import the ones you want into the selected level.",
     importAgentMcpTitle: "Scan MCP servers from other tools",
     importAgentMcpDesc:
-      "Find MCP configuration from Claude Desktop, Cursor, Codex, Claude Code and opencode on this machine, then add the ones you want to this MCP list.",
+      "Find MCP configuration from Claude Desktop, Cursor, Codex, Claude Code, opencode, WorkBuddy and DeepSeek Harness on this machine, then add the ones you want to this MCP list.",
     importAgentScanNone: "Nothing to import was found on this machine.",
     importAgentScanFoundSkills: "Found {{count}} skills",
     importAgentScanFoundSkills_one: "Found 1 skill",
@@ -1788,6 +1788,10 @@ sklm: {
     importAgentScanSourceCursorProject: "Cursor project",
     importAgentScanSourceCodex: "Codex",
     importAgentScanSourceOpenCode: "opencode",
+    importAgentScanSourceWorkBuddyUser: "WorkBuddy global",
+    importAgentScanSourceWorkBuddyGlobal: "WorkBuddy global",
+    importAgentScanSourceWorkBuddyProject: "WorkBuddy project",
+    importAgentScanSourceDeepSeekHarness: "DeepSeek Harness",
     importAgentScanSourceChatgpt: "ChatGPT desktop",
     importAgentScanSourcePiUser: "PI global (already imported)",
     importAgentScanSourcePiProject: "PI project (already imported)",
@@ -1971,6 +1975,8 @@ sklm: {
     importSourceCodex: "Codex",
     importSourcePi: "Pi",
     importSourceCcSwitch: "CC Switch",
+    importSourceWorkBuddy: "WorkBuddy",
+    importSourceDeepSeekHarness: "DeepSeek Harness",
     importModelsTitle: "모델 구성",
     importModelsScanDesc:
       "로컬 프로바이더와 모델 설정을 찾습니다. 저장된 API 키는 복사하지만 구독 로그인은 복사하지 않습니다.",

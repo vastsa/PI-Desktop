@@ -1812,7 +1812,11 @@ Desktop-only channels scan configuration written by other agent tools on the
 same machine — Claude Desktop (`claude_desktop_config.json` on macOS, Windows
 and Linux), Claude Code (`~/.claude.json` and `~/.claude/settings.json` merged),
 Cursor global and per-project `mcp.json`, Codex (`~/.codex/config.toml`
-`[mcp_servers.*]`), opencode (`~/.config/opencode/opencode.json` `mcp` map) —
+`[mcp_servers.*]`), opencode (`~/.config/opencode/opencode.json` `mcp` map),
+WorkBuddy global (`~/.workbuddy/mcp.json` and `~/.workbuddy-ai/mcp.json`) and
+per-project (`<project>/.workbuddy/mcp.json`), and DeepSeek Harness
+(`$DSH_HOME/cordis.patch.yml` `@deepseek-ai/dsh-mcp-client` rows, with static
+`process.env.*` resolution for `!!js` values and no code execution) —
 so the user can review and batch-import into this app's MCP list. ChatGPT
 desktop is listed as a placeholder because it has no public configuration path
 yet.
@@ -1896,7 +1900,10 @@ directory picker opens there while that parent still exists. Cancellation and
 all-failed batches do not replace this preference.
 
 Desktop-only channels scan skill folders written by other agent tools on this
-machine — `~/.claude/skills/`, `<project>/.claude/skills/`, and the app's own
+machine — `~/.claude/skills/`, `<project>/.claude/skills/`, WorkBuddy global
+(`~/.workbuddy/skills/` and `~/.workbuddy-ai/skills/`) and project
+(`<project>/.workbuddy/skills/`), DeepSeek Harness (`$DSH_HOME/skills/`), and
+the app's own
 `~/.agents/skills/` (or `PI_DESKTOP_AGENTS_DIR/skills/`) plus its project
 equivalent — so the user can review candidates and batch-import them. Both the
 single-file (`<id>.md`) and Anthropic-style directory (`<name>/SKILL.md`)

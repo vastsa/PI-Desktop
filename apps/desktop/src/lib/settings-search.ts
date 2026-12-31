@@ -240,6 +240,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.importSourceCodex",
       "settings.importSourcePi",
       "settings.importSourceCcSwitch",
+      "settings.importSourceWorkBuddy",
+      "settings.importSourceDeepSeekHarness",
     ],
   },
   {

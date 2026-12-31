@@ -158,3 +158,80 @@ test("readFrontmatter strips quotes and inline comments", () => {
   assert.equal(data.name, "Boxed");
   assert.equal(data.description, "line");
 });
+
+test("WorkBuddy global/intl/project skills and DeepSeek Harness root skills are scanned", async () => {
+  const { root, home } = await makeHome();
+  const project = join(root, "project");
+  const dshHome = join(root, "dsh-home");
+  try {
+    // WorkBuddy CN global skill + builtin plugin skill (must be ignored)
+    await mkdir(join(home, ".workbuddy", "skills", "wb-cn"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy", "skills", "wb-cn", "SKILL.md"),
+      skillFile("WB CN Skill", "From ~/.workbuddy/skills"),
+    );
+    await mkdir(join(home, ".workbuddy", "plugins", "cache", "builtin-skill"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy", "plugins", "cache", "builtin-skill", "SKILL.md"),
+      skillFile("Builtin Ignored", "Should not be scanned"),
+    );
+    // WorkBuddy Intl global skill (duplicate id deduplicated in favor of ~/.workbuddy)
+    await mkdir(join(home, ".workbuddy-ai", "skills", "wb-intl"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy-ai", "skills", "wb-intl", "SKILL.md"),
+      skillFile("WB Intl Skill", "From ~/.workbuddy-ai/skills"),
+    );
+    await mkdir(join(home, ".workbuddy-ai", "skills", "wb-cn"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy-ai", "skills", "wb-cn", "SKILL.md"),
+      skillFile("WB CN Skill", "Duplicate from intl"),
+    );
+    // WorkBuddy project skill
+    await mkdir(join(project, ".workbuddy", "skills"), { recursive: true });
+    await writeFile(
+      join(project, ".workbuddy", "skills", "proj-helper.md"),
+      skillFile("WB Project", "Project helper"),
+    );
+    // DeepSeek Harness global skill via DSH_HOME; project .dsh/skills must NOT be scanned
+    await mkdir(join(dshHome, "skills", "dsh-audit"), { recursive: true });
+    await writeFile(
+      join(dshHome, "skills", "dsh-audit", "SKILL.md"),
+      skillFile("DSH Audit", "Audit harness runs"),
+    );
+    await mkdir(join(project, ".dsh", "skills", "ignored"), { recursive: true });
+    await writeFile(
+      join(project, ".dsh", "skills", "ignored", "SKILL.md"),
+      skillFile("Ignored Project DSH", "Should not be scanned"),
+    );
+
+    const result = await scanExternalSkills({
+      homeDir: home,
+      projectPath: project,
+      env: { DSH_HOME: dshHome },
+    });
+
+    const wbUser = result.candidates.filter((c) => c.source === "workbuddy-user");
+    assert.deepEqual(
+      wbUser.map((c) => c.id).sort(),
+      ["wb-cn-skill", "wb-intl-skill"],
+    );
+    assert.equal(
+      wbUser.find((c) => c.id === "wb-cn-skill")?.description,
+      "From ~/.workbuddy/skills",
+    );
+
+    const wbProj = result.candidates.filter((c) => c.source === "workbuddy-project");
+    assert.equal(wbProj.length, 1);
+    assert.equal(wbProj[0].id, "wb-project");
+
+    const dsh = result.candidates.filter((c) => c.source === "deepseek-harness");
+    assert.equal(dsh.length, 1);
+    assert.equal(dsh[0].id, "dsh-audit");
+    assert.equal(dsh[0].shape, "dir");
+
+    assert.ok(!result.candidates.some((c) => c.id === "builtin-ignored"));
+    assert.ok(!result.candidates.some((c) => c.id === "ignored-project-dsh"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
