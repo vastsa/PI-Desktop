@@ -3812,9 +3812,11 @@ PowerShell-launched fixture; activation must not restore the native outline.
   `scripts/e2e/sidebar-row-states.mjs`: real CDP pointer/keyboard input and
   computed-style assertions, plus the load-more / fold / reopen session-history
   flow. Window blur/focus events and the drop-target class are injected for those
-  styling checks; this is not a native focus/drag test. Unit coverage:
-  `sidebar-navigation.test.mjs`, `sidebar-pinned-rendering.test.mjs`, and
-  `sidebar-project-sessions.test.mjs`.
+  styling checks; this is not a native focus/drag test. The script's date
+  assertions cover the resting text and the hover/focus slot swap, not the age
+  tier values. Unit coverage: `sidebar-navigation.test.mjs`,
+  `sidebar-pinned-rendering.test.mjs`, `sidebar-project-sessions.test.mjs`, and
+  `sidebar-session-date.test.mjs` for the age tiers.
 
 ## E2E-SESSION-auto-archive
 
