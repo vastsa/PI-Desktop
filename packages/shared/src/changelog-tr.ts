@@ -9,6 +9,9 @@ export const trEntries: ChangelogEntry[] = [
       "Başka bir yerel projedeki oturumun bağlantısını mesajınıza yapıştırarak konuşmadan bir alıntı paylaşın.",
       "Bir beceriyi yalnızca bir özel alt aracı için içe aktarmadan önce önizleyin. Diğer roller bu beceriyi devralmaz.",
       "Tam denetim yetkisi olan eşleştirilmiş bir tarayıcıdan modelleri yönetin, konuşma ve davranış ayarlarını değiştirin.",
+      "Eşleştirilmiş bir tarayıcıdan daha fazlasını yapın: planları inceleyin, projeleri, zamanlanmış görevleri ve eklentileri yönetin, bilgisayarın yerleşik tarayıcısını kullanın.",
+      "Tarayıcı ve uzak ana bilgisayar bağlantıları, uyku veya ağ değişikliği sonrasında kendiliğinden yeniden kurulur.",
+      "Mesaj alanı boşken Alt+Enter (Mac'te Option+Enter) tuşlarına basarak kuyruktaki ilk normal mesajı gönderin.",
     ],
   },
   {
