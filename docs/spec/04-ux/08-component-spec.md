@@ -1067,8 +1067,12 @@ single collapsible process disclosure plus its trailing answer. Reasoning, tools
 hosted searches and intermediate assistant text keep their transcript order inside
 that disclosure. The trailing answer streams outside the process; later activity
 can reclassify provisional answer text into the process without changing the
-stored message. Assistant errors and stopped trailing partial answers also stay
-outside it. User/system messages and compaction boundaries are unchanged.
+stored message. A reply the turn outlived only through Host-synthesized automatic
+completions (`TaskReport`/`BashOutput` deliveries, #3102) is not provisional: an
+automatic report can reopen a finished turn, and every reply it already delivered
+stays outside the process (#3225). Assistant errors and stopped trailing partial
+answers also stay outside it. User/system messages and compaction boundaries are
+unchanged.
 
 An explicitly signed Responses `commentary` text is progress from its first
 identified chunk. The answer and its Copy action exclude it; unmarked text

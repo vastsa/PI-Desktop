@@ -55,6 +55,24 @@ const messages = [
   message("main-answer", "assistant", "Main answer."),
 ];
 const entry = buildTranscriptEntries(messages).entries.find((item) => item.kind === "assistant-turn");
+// #3225: the main agent answered, an automatic TaskReport reopened the turn,
+// and the continuation only added a supplement. The delivered answer must
+// stay outside the folded process, while narration followed by tool work folds.
+const report = message("subagent-completion-d", "tool", "", {
+  turnId: "report", toolName: "TaskReport", toolCallId: "subagent-completion-d", toolStatus: "success",
+  toolResult: { details: { automaticSubagentCompletion: true,
+    delegations: [{ delegationId: "d", originTurnId: "root", report: "review done" }] } },
+});
+const continuationMessages = [
+  message("c-user", "user", "Review the project", { turnId: "root" }),
+  message("c-narration", "assistant", "Inspecting the tree first.", { turnId: "root" }),
+  tool("c-read", "Read", "config read", { turnId: "root" }),
+  message("formal-answer", "assistant", "Full project analysis report.", { turnId: "root" }),
+  report,
+  message("c-thinking", "assistant", "", { turnId: "report", thinking: "Summarizing the report" }),
+  message("supplement", "assistant", "Brief review summary.", { turnId: "report" }),
+];
+const continuation = buildTranscriptEntries(continuationMessages).entries.find((item) => item.kind === "assistant-turn");
 const sixLines = message("six-lines", "user", Array(6).fill("Line").join("\\n"));
 const sevenLines = message("seven-lines", "user", Array(7).fill("Line").join("\\n"));
 const requests = [];
@@ -85,6 +103,7 @@ function Harness() {
         <MessageRow message={sixLines} isRunning={false} />
         <MessageRow message={sevenLines} isRunning={false} />
         <AssistantTurn entry={entry} isActive={false} delegationsLive />
+        <AssistantTurn entry={continuation} isActive={false} />
         </TranscriptSearchContext.Provider>
       </TranscriptDisclosureProvider>
     </SlotSessionProvider></section>
@@ -132,6 +151,11 @@ window.probe = async () => {
   check(open(longToggle) && height(preview) > collapsedHeight && getComputedStyle(preview).maskImage === "none", "expand should reveal the full message without a fade");
   click(longToggle);
   check(!open(longToggle) && Math.abs(height(preview) - collapsedHeight) < 1, "collapse should restore the six-line preview");
+  const continuationHeader = [...document.querySelectorAll("#main .turn-process")].at(-1)?.querySelector("button");
+  check(continuationHeader && !open(continuationHeader), "settled continuation process must default to closed");
+  check(!visible('#main [data-message-id="c-narration"]'), "narration followed by tool work must fold into the process");
+  check(visible('#main [data-message-id="formal-answer"]'), "a reply only an automatic completion followed must stay outside the folded process (#3225)");
+  check(visible('#main [data-message-id="supplement"]'), "the continuation supplement must stay visible");
   unfold(q("#main .turn-process > button"));
   const node = (id) => q('#main [data-message-id="' + id + '"] .subagent-topology-node-header');
   const update = (status, issue) => flushSync(() => useLiveSubagentsStore.getState().setSessionSubagents(sessionId, [{

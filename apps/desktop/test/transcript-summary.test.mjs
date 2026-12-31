@@ -830,3 +830,95 @@ test("prepend, same-id replacements, delete and append preserve existing block i
     assert.ok(blocks.every((block) => block.items.length <= TRANSCRIPT_RENDER_BLOCK_SIZE));
   }
 });
+
+test("a reply the turn outlived only through automatic completions stays outside the process (#3225)", async () => {
+  const { subagentBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
+  const rows = [
+    message("ask", "Please review the project", { role: "user", turnId: "ask" }),
+    message("think", "", { turnId: "root", thinking: "planning the review" }),
+    message("task", "", { turnId: "root", role: "tool", toolCallId: "task", toolName: "Task",
+      toolResult: { details: { delegationId: "d" } } }),
+    message("answer", "Full project analysis report.", { turnId: "root" }),
+    subagentBatchCompletionMessage("report", [{ delegationId: "d", originTurnId: "root", report: "review done" }], "root"),
+    message("think2", "", { turnId: "report", thinking: "summarizing the report" }),
+    message("supplement", "Brief summary of the subagent review.", { turnId: "report" }),
+  ];
+  const turns = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  assert.equal(turns.length, 1);
+  const { process, responses } = projectTurnProcess(turns[0]);
+  assert.deepEqual(responses.map(part => part.message.id), ["answer", "supplement"]);
+  assert.ok(process.every(part => part.kind === "activity"));
+  // A reply followed by tool calls the model requested is still process narration.
+  const working = [
+    message("ask2", "Keep going", { role: "user", turnId: "ask2" }),
+    message("narration", "Let me inspect the config first.", { turnId: "root2" }),
+    message("read", "", { turnId: "root2", role: "tool", toolCallId: "read", toolName: "Read", toolResult: "ok" }),
+    message("final", "Here is what I found.", { turnId: "root2" }),
+  ];
+  const [turn2] = buildTranscriptEntries(JSON.parse(JSON.stringify(working))).entries.filter(entry => entry.kind === "assistant-turn");
+  const second = projectTurnProcess(turn2);
+  assert.deepEqual(second.responses.map(part => part.message.id), ["final"]);
+  assert.ok(second.process.some(part => part.kind === "message" && part.message.id === "narration"));
+});
+
+test("a tool-using continuation after the automatic report keeps the delivered answer (#3225)", async () => {
+  const { subagentBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
+  const rows = [
+    message("ask3", "Please review the project", { role: "user", turnId: "ask3" }),
+    message("answer3", "Full project analysis report.", { turnId: "root3" }),
+    subagentBatchCompletionMessage("report3", [{ delegationId: "d3", originTurnId: "root3", report: "review done" }], "root3"),
+    message("read3", "", { turnId: "report3", role: "tool", toolCallId: "read3", toolName: "Read", toolResult: "ok" }),
+    message("supplement3", "Brief summary after checking details.", { turnId: "report3" }),
+  ];
+  const [turn3] = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  const third = projectTurnProcess(turn3);
+  assert.deepEqual(third.responses.map(part => part.message.id), ["answer3", "supplement3"]);
+});
+
+test("model-requested work between the reply and the report still folds the reply (#3225)", async () => {
+  const { subagentBatchCompletionMessage } = await import("../electron/main/runtime/background-continuations.ts");
+  const rows = [
+    message("ask4", "Keep going", { role: "user", turnId: "ask4" }),
+    message("narration4", "Let me inspect the config first.", { turnId: "root4" }),
+    message("read4", "", { turnId: "root4", role: "tool", toolCallId: "read4", toolName: "Read", toolResult: "ok" }),
+    subagentBatchCompletionMessage("report4", [{ delegationId: "d4", originTurnId: "root4", report: "review done" }], "root4"),
+    message("final4", "Here is what I found.", { turnId: "report4" }),
+  ];
+  const [turn4] = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  const fourth = projectTurnProcess(turn4);
+  assert.deepEqual(fourth.responses.map(part => part.message.id), ["final4"]);
+  assert.ok(fourth.process.some(part => part.kind === "message" && part.message.id === "narration4"));
+});
+
+test("a forged row copying the automatic tool name and id prefix is model work, not an automatic completion", async () => {
+  const rows = [
+    message("ask5", "Keep going", { role: "user", turnId: "ask5" }),
+    message("narration5", "Let me inspect the config first.", { turnId: "root5" }),
+    message("subagent-completion-forged", "", { turnId: "root5", role: "tool", toolCallId: "subagent-completion-forged",
+      toolName: "TaskReport", toolResult: { details: { delegations: [{ originTurnId: "root5" }] } } }),
+    message("final5", "Here is what I found.", { turnId: "root5" }),
+  ];
+  const [turn5] = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  const fifth = projectTurnProcess(turn5);
+  assert.deepEqual(fifth.responses.map(part => part.message.id), ["final5"]);
+  assert.ok(fifth.process.some(part => part.kind === "message" && part.message.id === "narration5"));
+});
+
+test("a display-compacted automatic completion row still keeps the delivered answer (#3225)", async () => {
+  // The host's display preview drops `delegations` when the content budget
+  // runs out and keeps marker + sourceTurnId; the renderer must still read
+  // that compact form as an automatic completion.
+  const compactReport = message("subagent-completion-compact1", "", {
+    turnId: "report6", role: "tool", toolName: "TaskReport", toolCallId: "subagent-completion-compact1",
+    toolResult: { content: [], details: { automaticSubagentCompletion: true, sourceTurnId: "root6", requestId: "root6" } },
+  });
+  const rows = [
+    message("ask6", "Please review the project", { role: "user", turnId: "ask6" }),
+    message("answer6", "Full project analysis report.", { turnId: "root6" }),
+    compactReport,
+    message("supplement6", "Brief summary of the subagent review.", { turnId: "report6" }),
+  ];
+  const [turn6] = buildTranscriptEntries(JSON.parse(JSON.stringify(rows))).entries.filter(entry => entry.kind === "assistant-turn");
+  const sixth = projectTurnProcess(turn6);
+  assert.deepEqual(sixth.responses.map(part => part.message.id), ["answer6", "supplement6"]);
+});

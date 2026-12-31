@@ -6,6 +6,7 @@ import {
   type AssistantTurnPart,
 } from "./assistant-turns";
 import { projectAssistantCommentary } from "./assistant-commentary";
+import { isAutomaticCompletionRow } from "./continuation-source";
 
 const contentFacts = new WeakMap<UiMessage, { trimmedContent: string; hasContent: boolean }>();
 
@@ -136,8 +137,44 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
       }
     }
   };
-  const last = entry.parts.at(-1);
-  const answer = last?.kind === "message" && messageContentFacts(last.message).hasContent ? last : undefined;
+  // The turn's answers are its final content-bearing reply plus any earlier
+  // reply the turn reopened with nothing but Host-synthesized automatic
+  // completions: an automatic TaskReport can arrive after the model already
+  // answered, and that reply is still the turn's answer, not process
+  // narration (#3225). A reply followed by tool calls the model requested
+  // stays in the process, and so does plain narration with no completion in
+  // between. Scanning backwards, the flags describe the span between a reply
+  // and the next one (or the end of the turn). Tool work recorded after an
+  // automatic completion belongs to the continuation that report reopened, so
+  // crossing one clears the model-work flag: only work between the reply and
+  // the report demotes the reply to narration.
+  const answerParts = new Set<Extract<AssistantTurnPart, { kind: "message" }>>();
+  let modelWork = false;
+  let automatic = false;
+  let lastReply = true;
+  for (let index = entry.parts.length - 1; index >= 0; index -= 1) {
+    const part = entry.parts[index];
+    if (part.kind === "activity") {
+      for (let itemIndex = part.items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+        const item = part.items[itemIndex];
+        if (item.kind !== "tool") continue;
+        if (isAutomaticCompletionRow(item.message)) {
+          automatic = true;
+          modelWork = false;
+        } else {
+          modelWork = true;
+        }
+      }
+      continue;
+    }
+    const message = part.message;
+    if (messageContentFacts(message).hasContent) {
+      if (!modelWork && (automatic || lastReply)) answerParts.add(part);
+      modelWork = false;
+      automatic = false;
+      lastReply = false;
+    }
+  }
   for (const part of entry.parts) {
     if (part.kind === "activity") {
       result.process.push(part);
@@ -165,7 +202,7 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
     // Only the marked prose moves. A notice/error still belongs to its row,
     // and usage and timing below count the source message, not display parts.
     if (!projection || hasReply || message.error || message.outputTruncated) {
-      if (part === answer || message.error) result.responses.push(reply);
+      if (answerParts.has(part) || message.error) result.responses.push(reply);
       else result.process.push(reply);
     }
     if (hasReply) {

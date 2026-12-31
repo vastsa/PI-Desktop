@@ -37,7 +37,9 @@ test("replay links CI failure and retry through their source turns across an ind
   assert.equal(assistantTurnContent(entries[1]), "waiting");
   const summary = getRequestSummary(entries.at(-1));
   assert.deepEqual(summary.tools.map(tool => tool.toolName), ["BashOutput", "TaskReport"]);
-  assert.deepEqual(summary.responses.map(part => part.message.content), ["merged"]);
+  // Replies that only automatic completions followed stay answers (#3225),
+  // so the request keeps every checkpoint reply it settled outside the process.
+  assert.deepEqual(summary.responses.map(part => part.message.content), ["waiting", "replay", "merged"]);
   assert.equal(summary.usage.inputTokens, 30);
   assert.equal(summary.usage.outputTokens, 6);
   assert.equal(summary.usage.totalTokens, 57);
@@ -110,7 +112,7 @@ test("a partial history page joins explicit sources before and after loading ear
     const { entries } = buildTranscriptEntries(structuredClone(rows.slice(offset)));
     const groups = entries.filter(entry => entry.kind === "assistant-turn");
     assert.equal(groups.length, 1, `page beginning at ${offset}`);
-    assert.equal(getAssistantTurnSummary(groups[0]).responses[0].message.content, "merged");
+    assert.equal(getAssistantTurnSummary(groups[0]).responses.at(-1).message.content, "merged");
     assert.equal(assistantTurnTools(groups[0]).length, offset > 2 ? 2 : 3);
   }
 });

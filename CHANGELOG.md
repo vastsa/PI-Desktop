@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A reply the agent already delivered stays visible when an automatic
+  subagent or background report later reopens the turn. Collapsing the
+  process no longer hides that reply behind the fold (#3225).
 - WebUI and remote host connections recover by themselves: a connection that
   died silently after sleep or a network switch is noticed and replaced, coming
   back to the page reconnects at once, a page opened before Desktop is reachable
