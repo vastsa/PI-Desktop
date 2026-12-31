@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In an empty WebUI chat, click the underlined project name or “temporarily”
+  in the greeting to search and switch projects, just like on Desktop.
+
 - Alt+Space finds Windows apps by their localized names, original shortcut
   names, pinyin, initials and executable names. The launcher loads sharper
   Windows icons on demand, supports 64 reorderable pins and uses a frosted
