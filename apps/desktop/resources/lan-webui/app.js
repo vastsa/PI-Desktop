@@ -61,6 +61,11 @@
     const range = keep && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
     app.replaceChildren(...nodes.flat().filter(Boolean));
     app.dataset.view = view;
+    if (!sheet.hidden && sheetReturn?.hasAttribute("aria-expanded") && !sheetReturn.isConnected) {
+      sheetReturn = same ? document.getElementById(sheetReturn.id) : null;
+      if (sheetReturn) sheetReturn.setAttribute("aria-expanded", "true");
+      else closeSheet(false);
+    }
     trackDock();
     if (!same && view !== "loading") enterPage();
     const next = keep ? document.getElementById(keep) : null;
@@ -312,11 +317,13 @@
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
-    t, state, temp: TEMP, enc, call, loadAll, newKey, fail,
+    t, state, temp: TEMP, call, loadAll, newKey, fail,
     show: (view, ...nodes) => show(view, ...nodes),
-    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    presentSheet, closeSheet,
     menuButton: () => menuButton(),
-    replaceRoute: (hash) => {
+    openDraft: (projectId) => {
+      const hash = `#/new/${enc(projectId)}`;
+      if (state.route.view !== "compose") return go(hash);
       history.replaceState(history.state, "", hash);
       state.route = parseRoute();
       void render();
@@ -451,13 +458,14 @@
   /** `menuFor` is the control a list of choices hangs from in a mouse-driven window. */
   function presentSheet(title, children, opener, menuFor = null) {
     if (opener) sheetReturn = opener;
+    if (opener?.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
     document.getElementById("sheet-title").textContent = title;
     document.getElementById("sheet-actions").replaceChildren(...children);
     sheetPanel.style.translate = "";
     sheet.hidden = false;
     // Measured in the menu's own size, then kept only if there is a control to hang from.
     sheet.classList.add("menu");
-    sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
+    return sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
   }
   function openSheet(title, actions, opener) {
     presentSheet(title, [
@@ -473,6 +481,7 @@
   }
   function closeSheet(restoreFocus = true) {
     sheet.hidden = true;
+    if (sheetReturn?.hasAttribute("aria-expanded")) sheetReturn.setAttribute("aria-expanded", "false");
     if (!restoreFocus) return;
     if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
     sheetReturn = null;
@@ -509,7 +518,7 @@
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) closeSheet(); });
   // A menu moves with the arrow keys, and Tab stays inside the open sheet.
   sheet.addEventListener("keydown", (event) => {
-    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled);
+    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled && node.tabIndex >= 0);
     const at = controls.indexOf(document.activeElement);
     const arrow = document.activeElement?.tagName === "INPUT" ? undefined
       : { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: controls.length - 1 }[event.key];
@@ -1008,10 +1017,13 @@
       messages.append(mark(el("div", { class: "working" }, el("span", { class: "shimmer", text: t("working") })), "working"));
     }
     Object.assign(chatState, { keys, pendingTexts: new Set(pending.map((entry) => entry.text)), hadLive: Boolean(conversation.liveText) });
+    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!items.length && !pending.length && !conversation.liveText && !running) {
       messages.append(el("div", { class: "chat-empty" }, [
         el("span", { class: "mascot", "aria-hidden": "true" }),
-        el("p", { class: "chat-empty-title" }, compose.greeting(session.projectId ? session.projectLabel || state.projects.get(session.projectId) || t("projects") : null)),
+        el("p", { class: "chat-empty-title" }, compose.greeting({
+          projectId: session.projectId ?? TEMP, label: session.projectLabel || state.projects.get(session.projectId) || t("projects"), editable: canChat,
+        })),
       ]));
     }
 
@@ -1049,7 +1061,6 @@
         ])))
       : null;
 
-    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!conversation.canSelectModel || !canChat) modelPicker.dismiss();
     if (!canChat) {
       state.syncComposer = null;

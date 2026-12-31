@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- In an empty WebUI chat, click the underlined project name or “temporarily”
+  in the greeting to search and switch projects, just like on Desktop.
+
 - Dragging the sidebar edge is smoother with many sessions. Pressing Escape
   also restores both columns when the work panel lent space to the sidebar.
 

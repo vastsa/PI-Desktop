@@ -460,7 +460,10 @@ truncate incoming files.
 
 - Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
   the same composer card a conversation has) in the most recent project. The
-  project name above the composer switches where it runs; the bar's menu opens recent conversations, projects, Search, the
+  underlined project name or “temporarily” in the greeting opens a searchable
+  picker, with Temporary first and the current scope checked. It uses the
+  active project catalog, not native paths. Switching keeps the new draft and
+  its files without creating a conversation. The bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
   with its first message, a model or a reasoning choice, takes the page's place
   in history and then sends that message or opens that chooser itself. A failed
@@ -525,7 +528,10 @@ truncate incoming files.
   disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
   in the composer (or the header when it is not editable). An empty one greets
-  as the new-conversation page does, naming where it will run. Answers render the safe Markdown subset
+  as the new-conversation page does. In an editable empty conversation the
+  same picker opens a new draft in another scope; it never moves the existing
+  conversation or takes its draft. Selecting the current scope only dismisses
+  the picker. Read-only greetings are plain text. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
   progress notes and tool calls before the latest reply in each exchange fold
   into one expandable summary with tool count, names and how many failed.

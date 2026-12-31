@@ -1088,7 +1088,11 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
 - **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
-  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  Chinese IME, keyboard-only navigation and a screen reader. With a draft and
+  file ready, switch to Temporary from the underlined project in the greeting,
+  then use the underlined scope word to search and choose another project.
+  Try Escape, arrow keys and Enter. Repeat from an editable empty conversation
+  after choosing a model, then go Back. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
   a project and a conversation, organize a row with a secondary click, move
@@ -1098,7 +1102,11 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
-  restores the prior list position. Screen readers announce important states
+  restores the prior list position. The picker checks the current scope, lists
+  Temporary first and ignores IME confirmation. A new draft keeps its text and
+  files across switches and creates only one conversation in the final project.
+  An existing conversation and its draft stay in their original project.
+  Screen readers announce important states
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never

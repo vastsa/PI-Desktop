@@ -97,7 +97,7 @@ const journey = String.raw`(async () => {
   await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page");
   result.landing = {
     greeting: document.getElementById("view-title").textContent,
-    project: document.querySelector(".compose-scope").textContent,
+    project: document.querySelector("#view-title #compose-project")?.textContent,
     sendDisabled: document.getElementById("compose-send").disabled,
     mascot: getComputedStyle(document.querySelector(".mascot")).backgroundImage.includes("/mascot-"),
   };
@@ -281,6 +281,14 @@ const journey = String.raw`(async () => {
   tap(matches[0]);
   await wait(() => !document.querySelector("dialog[open]") && document.getElementById("model-trigger").textContent.includes("steady-chat"), "model saved");
   result.draftAfterModelChange = document.getElementById("composer-input").value;
+  tap(document.querySelector(".chat-empty-title #compose-project"));
+  const otherProject = await wait(() => [...document.querySelectorAll("#sheet-actions button")].find((button) => button.textContent === "Beta"), "another project");
+  tap(otherProject);
+  await wait(() => view() === "compose" && document.querySelector("#view-title #compose-project")?.textContent === "Beta", "new draft in Beta");
+  result.otherDraft = document.getElementById("compose-input").value;
+  history.back();
+  await wait(() => view() === "chat:s-new-1" && document.getElementById("composer-input"), "back to the empty conversation");
+  result.originalDraft = document.getElementById("composer-input").value;
   tap(document.getElementById("model-trigger"));
   result.checkedModel = (await wait(() => document.querySelector('dialog[open] button[aria-current="true"] .model-option-name'), "selected model")).textContent;
   tap(document.querySelector("dialog[open] .model-picker-header button"));
@@ -327,18 +335,26 @@ const journey = String.raw`(async () => {
   history.back();
   await wait(() => view() === "home" && rowByTitle("Alpha"), "back to projects");
 
-  // From the list, New conversation opens the page; its bar chooses where it runs.
   tap(document.querySelector("main > button.primary"));
   await wait(() => view() === "compose" && document.getElementById("compose-project"), "new conversation page from the list");
-  tap(document.getElementById("compose-project"));
-  await wait(() => !document.getElementById("sheet").hidden, "project picker");
-  result.picker = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].map((b) => b.textContent);
-  tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
-  await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
-  result.pickedProject = { hash: location.hash, greeting: document.getElementById("view-title").textContent };
   const second = document.getElementById("compose-input");
   second.value = "hello beta";
   second.dispatchEvent(new Event("input"));
+  tap(document.getElementById("compose-project"));
+  await wait(() => !document.getElementById("sheet").hidden, "project picker");
+  result.picker = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].map((b) => b.textContent);
+  tap(document.querySelector("#sheet-actions button"));
+  const scopeWord = await wait(() => {
+    const trigger = document.querySelector("#view-title #compose-project");
+    return trigger && /^(temporarily|临时)$/.test(trigger.textContent) && trigger;
+  }, "temporary scope word");
+  result.temporaryTarget = scopeWord.offsetWidth >= 44 && scopeWord.offsetHeight >= 44;
+  tap(scopeWord);
+  result.temporaryChecked = document.querySelector('#sheet-actions button[aria-selected="true"]')?.textContent;
+  tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
+  await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
+  result.pickedProject = { hash: location.hash, greeting: document.getElementById("view-title").textContent };
+  result.switchedDraft = document.getElementById("compose-input").value;
   tap(document.getElementById("compose-send"));
   // The first message creates the conversation, which sends it at once.
   await wait(() => view() === "chat:s-new-2" && document.querySelector(".msg.user")?.textContent.includes("hello beta"), "sent from the new-conversation page");
@@ -517,6 +533,8 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.equal(result.composeHash, "#/new/g-a");
   assert.match(result.chatHash, /^#\/s\/s-new-1$/);
   assert.match(result.emptyChat, /Alpha/, "a new conversation shows where it will run");
+  assert.equal(result.otherDraft, "", "a different project does not see an existing conversation's draft");
+  assert.equal(result.originalDraft, "hello from phone");
   assert.equal(result.draftCarried, "hello from phone", "choosing a model carries the unsent draft into the conversation");
   assert.deepEqual(result.modelMatches, ["Steady"]);
   assert.equal(result.draftAfterModelChange, "hello from phone");
@@ -533,6 +551,9 @@ test("a phone pairs with a formatted paste, uses projects and conversations, and
   assert.equal(result.composerQueue, true, "typing while a reply runs offers to queue");
   assert.deepEqual(result.picker.slice(1), ["Alpha", "Beta"]);
   assert.match(result.picker[0], /Temporary conversations|临时会话/);
+  assert.equal(result.temporaryTarget, true);
+  assert.equal(result.temporaryChecked, result.picker[0]);
+  assert.equal(result.switchedDraft, "hello beta");
   assert.deepEqual(result.pickedProject.hash, "#/new/g-b");
   assert.match(result.pickedProject.greeting, /Beta/);
   assert.equal(result.pickedHash, "#/s/s-new-2");
@@ -1512,6 +1533,7 @@ test("a phone attaches and removes draft files, then retries a failed send", { t
 
 test("a desktop browser keeps projects and conversations in a rail beside the page", { timeout: 60_000 }, async (t) => {
   const script = String.raw`(async () => {
+    ${trackLinks}
     const wait = async (read, label) => {
       const deadline = performance.now() + 8000;
       while (true) {
@@ -1557,9 +1579,9 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
 
     // A secondary click on a rail row opens the same organize menu beside that row.
     const panel = document.querySelector(".sheet-panel");
-    const near = async (control) => {
+    const near = async (getControl) => {
       await Promise.all(panel.getAnimations().map((animation) => animation.finished));
-      const [box, from] = [panel.getBoundingClientRect(), control.getBoundingClientRect()];
+      const [box, from] = [panel.getBoundingClientRect(), getControl().getBoundingClientRect()];
       const gap = Math.max(box.top - from.bottom, from.top - box.bottom);
       return gap >= 0 && gap < 16 && box.left < from.right && box.right > from.left
         && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
@@ -1568,7 +1590,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     railItem("Fix login").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     await wait(() => !document.getElementById("sheet").hidden, "rail menu");
     result.menu = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")].length;
-    result.menuNear = await near(railItem("Fix login"));
+    result.menuNear = await near(() => railItem("Fix login"));
     // The arrow keys and Tab stay among the menu's own choices.
     const choices = [...document.querySelectorAll("#sheet-actions button:not(.cancel)")];
     const at = () => choices.indexOf(document.activeElement);
@@ -1584,7 +1606,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     const more = await wait(() => [...document.querySelectorAll(".header button[aria-haspopup]")].at(-1), "conversation menu");
     tap(more);
     await wait(() => !document.getElementById("sheet").hidden, "conversation menu open");
-    result.moreNear = await near(more);
+    result.moreNear = await near(() => more);
     result.archiveQuiet = !document.querySelector("#sheet-actions .danger");
     press("Escape");
     result.moreClosed = document.getElementById("sheet").hidden && document.activeElement === more;
@@ -1599,8 +1621,28 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     result.together = prompt.top - greeted.bottom < 80 && prompt.bottom < innerHeight * 0.8;
     tap(document.getElementById("compose-project"));
     await wait(() => !document.getElementById("sheet").hidden, "project picker");
-    result.pickerNear = await near(document.getElementById("compose-project"));
-    tap([...document.querySelectorAll("#sheet-actions button")].find((b) => b.textContent === "Beta"));
+    result.pickerNear = await near(() => document.getElementById("compose-project"));
+    const search = document.querySelector('#sheet-actions input[type="search"]');
+    result.searchFocused = document.activeElement === search;
+    search.value = "no such project";
+    search.dispatchEvent(new Event("input"));
+    result.noProjects = !panel.querySelector('[role="option"]') && Boolean(panel.querySelector('[role="status"]')?.textContent);
+    const previousTrigger = document.getElementById("compose-project");
+    links.at(-1).options.onChange({ topic: "project" });
+    await wait(() => !previousTrigger.isConnected, "project refresh");
+    result.refreshed = document.activeElement === search && document.getElementById("compose-project").getAttribute("aria-expanded") === "true";
+    press("Escape");
+    result.projectFocus = document.activeElement === document.getElementById("compose-project");
+    tap(document.getElementById("compose-project"));
+    const query = document.activeElement;
+    result.freshSearch = query.value;
+    query.value = " A ";
+    query.dispatchEvent(new Event("input"));
+    press("ArrowDown");
+    result.highlight = document.getElementById(query.getAttribute("aria-activedescendant"))?.textContent;
+    press("Enter", { isComposing: true });
+    result.imeOpen = !document.getElementById("sheet").hidden;
+    press("Enter");
     await wait(() => document.querySelector(".compose-scope")?.textContent === "Beta", "Beta chosen");
     const draft = document.getElementById("compose-input");
     draft.value = "from the desktop browser";
@@ -1636,6 +1678,13 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
   assert.equal(result.horizontalScroll, false);
   assert.equal(result.menu, 3);
   assert.deepEqual([result.menuNear, result.moreNear, result.pickerNear], [true, true, true], "each menu opens beside its control, inside the window");
+  assert.equal(result.searchFocused, true);
+  assert.equal(result.noProjects, true);
+  assert.equal(result.refreshed, true, "refresh keeps the search open on the current greeting");
+  assert.equal(result.projectFocus, true, "Escape returns to the refreshed trigger");
+  assert.equal(result.imeOpen, true);
+  assert.equal(result.freshSearch, "");
+  assert.equal(result.highlight, "Beta");
   assert.deepEqual(result.keys, [0, 1, 2, 0, 2], "arrow keys and Tab stay inside the menu");
   assert.equal(result.archiveQuiet, true, "archiving can be undone, so it is not marked as dangerous");
   assert.equal(result.moreClosed, true);
@@ -1947,6 +1996,9 @@ test("a first message with a file survives a failed start and makes one conversa
     const input = q("#compose-input");
     input.value = "Read this";
     input.dispatchEvent(new Event("input"));
+    tap(q("#view-title #compose-project"));
+    tap([...document.querySelectorAll('#sheet-actions [role="option"]')].find((option) => option.textContent === "Beta"));
+    await wait(() => q("#compose-project")?.textContent === "Beta", "project changed with file attached");
     tap(q("#compose-send"));
     await wait(() => attempts.length === 1 && !q("#compose-send").disabled, "failed start");
     const kept = { view: view(), text: q("#compose-input").value, files: names() };
@@ -1972,7 +2024,7 @@ test("a first message with a file survives a failed start and makes one conversa
   assert.equal(result.attempts[0], result.attempts[1], "a retried start reuses its key");
   assert.equal(result.hash, "#/s/s-new-1");
   assert.deepEqual(result.leftover, []);
-  assert.equal(fake.calls.filter(([channel]) => channel === "create").length, 1);
+  assert.deepEqual(fake.calls.filter(([channel]) => channel === "create").map(([, args]) => args[0]), [{ projectPath: "/work/b" }]);
   assert.deepEqual(fake.turns.map(({ params }) => [params.sessionId, params.input.text, params.input.attachments.map(({ name }) => name)]), [["s-new-1", "Read this", ["notes.txt"]]]);
 });
 
@@ -2007,6 +2059,40 @@ test("the rail fills as soon as the page connects", { timeout: 60_000 }, async (
 
 /** As `inConversation`, with the page's connection in `links`. */
 const onLink = (script) => inConversation(script).replace("(async () => {", () => `(async () => {\n${trackLinks}`);
+
+test("an empty conversation ignores a cancelled project lookup and can retry a failed one", { timeout: 30_000 }, async (t) => {
+  const { result, fake } = await runPhone(t, onLink(String.raw`
+    location.hash = "#/s/s-new-empty";
+    const trigger = () => document.querySelector(".chat-empty-title #compose-project");
+    await wait(trigger, "temporary conversation");
+    const link = links.at(-1);
+    const { call } = link;
+    const lookup = Promise.withResolvers();
+    link.call = (operation, ...args) => operation === "project/catalog" ? lookup.promise : call(operation, ...args);
+    tap(trigger());
+    tap(document.querySelector("#sheet-actions .cancel"));
+    link.call = call;
+    tap(trigger());
+    await wait(() => document.querySelector('#project-options [aria-selected="true"]'), "current scope");
+    lookup.reject(new Error("cancelled lookup"));
+    await new Promise(requestAnimationFrame);
+    const sheet = document.getElementById("sheet");
+    const toast = document.getElementById("toast");
+    const kept = !sheet.hidden && toast.hidden;
+    tap(document.querySelector('#project-options [aria-selected="true"]'));
+    const unchanged = sheet.hidden && document.activeElement === trigger();
+    link.call = (operation, ...args) => operation === "project/catalog" ? Promise.reject(new Error("offline")) : call(operation, ...args);
+    tap(trigger());
+    await wait(() => sheet.hidden && !toast.hidden, "catalog failure");
+    link.call = call;
+    tap(trigger());
+    await pick(/^Beta$/);
+    await wait(() => document.querySelector("#view-title #compose-project")?.textContent === "Beta", "retry");
+    return JSON.stringify({ kept, unchanged });
+  `), { scan: true, prepare: (fixture) => fixture.sessions.push({ id: "s-new-empty", title: "", projectPath: null, mode: "agent" }) });
+  assert.deepEqual(result, { kept: true, unchanged: true });
+  assert.equal(fake.calls.some(([channel]) => channel === "create"), false);
+});
 
 test("a slow link still shows a busy conversation, and quiet notices leave it alone", { timeout: 60_000 }, async (t) => {
   const { result } = await runPhone(t, onLink(String.raw`

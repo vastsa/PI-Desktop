@@ -11,13 +11,13 @@
 
   /**
    * deps: {
-   *   t, state, temp, enc, call, loadAll, show, fail, newKey, openSheet,
-   *   menuButton(), replaceRoute(hash), enter(sessionId, "send" | "model" | "thinking" | "task"),
+   *   t, state, temp, call, loadAll, show, fail, newKey, presentSheet, closeSheet,
+   *   menuButton(), openDraft(projectId), enter(sessionId, "send" | "model" | "thinking" | "task"),
    *   attachmentDraft, limits,
    * }
    */
   window.createLanCompose = (deps) => {
-    const { t, state, temp, enc } = deps;
+    const { t, state, temp } = deps;
     let busy = false;
     /** A retried create reuses its key, so one draft never makes two conversations. */
     let pendingCreate = null;
@@ -28,12 +28,88 @@
       for (const id of [routeProject, state.composeProject]) if (id && usable(projects, id)) return id;
       return projects[0]?.id ?? temp;
     }
-    /** `project` is null for a temporary conversation. */
-    function greeting(project) {
-      if (project === null) return [t("composeGreetingTemporary")];
-      const [before, after] = t("composeGreetingProject", { project: "\n" }).split("\n");
-      // A name moves to the next line whole instead of breaking at its hyphens.
-      return [before, el("span", { class: "greeting-name", text: project }), after];
+    function greeting({ projectId, label, projects, editable = true }) {
+      const temporary = projectId === temp;
+      const [before, after] = t(temporary ? "composeGreetingTemporary" : "composeGreetingProject", { project: "\n" }).split("\n");
+      const name = temporary ? t("temporaryScope") : label;
+      if (!editable) return [before, name, after];
+      const trigger = el("button", {
+        id: "compose-project", type: "button", class: "compose-scope", title: temporary ? t("temporary") : label,
+        "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "sheet",
+        "aria-label": t("chooseProject", { name: temporary ? t("temporary") : label }),
+        onclick: () => void chooseProject(trigger, projectId, projects),
+      }, el("span", { text: name }));
+      return [before, trigger, after];
+    }
+
+    async function chooseProject(opener, projectId, projects) {
+      const route = state.route;
+      const hint = t("searchProjects");
+      const list = el("div", { id: "project-options", class: "sheet-actions project-options", role: "listbox", "aria-label": t("switchProject") });
+      const search = el("input", {
+        type: "search", role: "combobox", placeholder: hint, "aria-label": hint, "aria-controls": list.id,
+        "aria-expanded": "true", "aria-autocomplete": "list", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+      });
+      const status = el("div", { class: "project-status", role: "status", text: t("loading") });
+      const cancel = el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => deps.closeSheet() });
+      const field = el("div", { class: "search project-search" }, [icon("search", "sm"), search]);
+      const anchored = deps.presentSheet(t("switchProject"), [field, list, status, cancel], opener, opener);
+      (anchored ? search : cancel).focus({ preventScroll: true });
+
+      const current = () => state.route === route && list.isConnected && !list.closest("[hidden]");
+      const select = (id) => {
+        if (!current()) return;
+        deps.closeSheet(id === projectId);
+        if (id !== projectId) deps.openDraft(id);
+      };
+      let active;
+      function highlight(option, scroll = true) {
+        active?.classList.remove("highlight");
+        active = option;
+        if (!active) return search.removeAttribute("aria-activedescendant");
+        active.classList.add("highlight");
+        search.setAttribute("aria-activedescendant", active.id);
+        if (scroll) active.scrollIntoView({ block: "nearest" });
+      }
+      search.addEventListener("keydown", (event) => {
+        if (!active || event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          active.click();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          highlight(event.key === "ArrowDown"
+            ? active.nextElementSibling || list.firstElementChild
+            : active.previousElementSibling || list.lastElementChild);
+        }
+      });
+      try {
+        projects ??= await deps.loadAll("project/catalog");
+      } catch (error) {
+        if (!current()) return;
+        deps.closeSheet();
+        deps.fail(error);
+        return;
+      }
+      if (!current()) return;
+      const choices = [{ id: temp, label: t("temporary") }, ...projects];
+      const filter = () => {
+        const query = search.value.trim().toLocaleLowerCase();
+        const matches = choices.filter(({ label }) => label.toLocaleLowerCase().includes(query));
+        list.replaceChildren(...matches.map(({ id, label }, index) => {
+          const selected = id === projectId;
+          return el("button", {
+            type: "button", role: "option", id: `project-option-${index}`, tabindex: "-1", title: label,
+            "aria-selected": String(selected), onclick: () => select(id),
+            onmouseenter: (event) => highlight(event.currentTarget, false),
+          }, [icon(id === temp ? "temporary" : "folder"), el("span", { class: "sheet-label", text: label }), selected ? icon("check", "sm") : null]);
+        }));
+        status.hidden = matches.length > 0;
+        status.textContent = status.hidden ? "" : t("noMatches");
+        highlight(list.querySelector('[aria-selected="true"]') ?? list.firstElementChild);
+      };
+      search.addEventListener("input", filter);
+      filter();
     }
     const draftText = () => state.drafts.get(DRAFT) ?? "";
     const ready = () => Boolean(draftText().trim()) || deps.attachmentDraft.list(DRAFT).length > 0;
@@ -53,24 +129,14 @@
       const label = projectId === temp ? t("temporary") : projects.find((project) => project.id === projectId).label;
       const route = state.route;
 
-      // Where the conversation will run sits on the prompt it applies to; one tap switches it.
-      const choose = (opener) => deps.openSheet(t("newIn"), [
-        { icon: "temporary", label: t("temporary"), current: projectId === temp, run: () => deps.replaceRoute(`#/new/${enc(temp)}`) },
-        ...projects.map((project) => ({ icon: "folder", label: project.label, current: projectId === project.id, run: () => deps.replaceRoute(`#/new/${enc(project.id)}`) })),
-      ], opener);
       const head = el("header", { class: "header compose-bar" }, [
         deps.menuButton(),
         el("span", { class: "compose-brand", text: t("appTitle") }),
         el("span", { class: "header-spacer" }),
       ]);
-      const where = el("button", {
-        id: "compose-project", type: "button", class: "model-trigger compose-switch", "aria-haspopup": "dialog",
-        "aria-label": t("chooseProject", { name: label }),
-        onclick: (event) => choose(event.currentTarget),
-      }, [icon(projectId === temp ? "temporary" : "folder", "sm"), el("span", { class: "compose-scope", text: label }), icon("chevron", "xs")]);
       const hero = el("section", { class: "compose-hero" }, [
         el("span", { class: "mascot", "aria-hidden": "true" }),
-        el("h1", { id: "view-title", tabindex: "-1", class: "compose-greeting" }, greeting(projectId === temp ? null : label)),
+        el("h1", { id: "view-title", tabindex: "-1", class: "compose-greeting" }, greeting({ projectId, label, projects })),
       ]);
 
       const input = el("textarea", {
@@ -152,7 +218,7 @@
       ]);
       setTimeout(fit, 0);
       sync();
-      return deps.show("compose", head, hero, el("div", { class: "chat-dock compose-dock" }, [where, composer]));
+      return deps.show("compose", head, hero, el("div", { class: "chat-dock compose-dock" }, composer));
     }
 
     return { render, greeting };
