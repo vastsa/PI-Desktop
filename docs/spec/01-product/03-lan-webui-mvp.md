@@ -492,8 +492,8 @@ truncate incoming files.
   without a pairing fragment, deep link or credentials. Home-screen launch
   uses normal authentication and needs a running Host. No offline cache.
 - Support 320 CSS px width, portrait/landscape, 200% zoom, visible keyboard
-  focus, 44 × 44 CSS px action targets (the wide-window rail under a mouse
-  excepted, see below), descriptive control names and status
+  focus, 44 × 44 CSS px action targets (mouse menus and wide windows with a
+  mouse excepted, see below), descriptive control names and status
   text independent of color. Announce actionable state changes, not every
   token. Preserve Chinese IME composition; Enter for candidate selection must
   not submit. Ship localized controls/errors via Desktop's catalog conventions,
@@ -531,8 +531,9 @@ truncate incoming files.
   new-conversation and search pages open with their field focused; elsewhere
   focus goes to the page title, so no keyboard opens unasked. The page drops
   its Back and menu controls, reads on Desktop's
-  760 px chat column and gives the composer more room. With a mouse, rail rows
-  and reading text use Desktop density (34 px rows, 15 px text); touch keeps
+  760 px chat column and gives the composer more room. With a mouse, the whole
+  page uses Desktop density (14 px text, 32 px controls and rail rows), and
+  menus hanging from a control use 30 px rows at any width; touch keeps
   44 × 44 px targets. Narrower windows and phones never show the rail.
 - The project and conversation list (`#/projects`, Search in the menu) leads
   with Recent conversations across projects (running work always listed), then

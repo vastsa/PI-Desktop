@@ -692,7 +692,7 @@ test("the session context card adapts from a tablet to a desktop window", { time
   assert.ok(desktop.box.left > desktop.viewport / 2, "desktop card anchors to the right side of the pane");
   assert.ok(desktop.box.right <= desktop.viewport - 8 && desktop.box.right >= desktop.viewport - 160, "desktop card hangs from the pane's right edge");
   assert.equal(desktop.horizontalScroll, false);
-  assert.equal(desktop.smallTargets, 0);
+  assert.ok(desktop.smallTargets > 0, "a mouse gets Desktop density instead of touch targets");
   assert.equal(desktop.todoCount, 5);
 });
 
@@ -1654,6 +1654,10 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
     result.pickerNear = await near(() => document.getElementById("compose-project"));
     const search = document.querySelector('#sheet-actions input[type="search"]');
     result.searchFocused = document.activeElement === search;
+    result.density = Object.fromEntries(Object.entries({
+      option: panel.querySelector('[role="option"]'), search,
+      send: document.getElementById("compose-send"), model: document.querySelector(".compose-dock .model-trigger"),
+    }).map(([name, node]) => [name, node.offsetHeight]));
     search.value = "no such project";
     search.dispatchEvent(new Event("input"));
     result.noProjects = !panel.querySelector('[role="option"]') && Boolean(panel.querySelector('[role="status"]')?.textContent);
@@ -1709,6 +1713,7 @@ test("a desktop browser keeps projects and conversations in a rail beside the pa
   assert.equal(result.menu, 3);
   assert.deepEqual([result.menuNear, result.moreNear, result.pickerNear], [true, true, true], "each menu opens beside its control, inside the window");
   assert.equal(result.searchFocused, true);
+  assert.deepEqual(result.density, { option: 30, search: 30, send: 32, model: 28 }, "a mouse gets Desktop-sized controls");
   assert.equal(result.noProjects, true);
   assert.equal(result.refreshed, true, "refresh keeps the search open on the current greeting");
   assert.equal(result.projectFocus, true, "Escape returns to the refreshed trigger");
