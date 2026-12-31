@@ -1091,8 +1091,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   Chinese IME, keyboard-only navigation and a screen reader. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
-  a project and a conversation, organize a row with a secondary click, start a
-  new conversation, open the session context card, fold and expand its groups,
+  a project and a conversation, organize a row with a secondary click, move
+  through its menu with the arrow keys and Tab, open the conversation's menu,
+  search, start a new conversation, open the session context card, fold and expand its groups,
   dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
@@ -1101,7 +1102,10 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
-  covers the page, and is absent on phones, narrower windows and pairing.
+  covers the page, and is absent on phones, narrower windows and pairing. Its
+  lists appear with the connection. Menus open beside their control and inside
+  the window, keep keyboard focus and return it on Escape. The new-conversation
+  and search pages are ready to type in there, never on a phone.
   The session context card stays inside the viewport with ≥44 CSS px controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`

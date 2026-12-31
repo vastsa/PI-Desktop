@@ -10,6 +10,11 @@
 - WebUI folds earlier progress notes and tool calls into one expandable row
   per exchange, keeping the latest reply visible.
 
+- WebUI layout and controls: a new conversation keeps its greeting, project
+  and composer together, menus open beside the control you clicked and are
+  grouped, questions show their choices as full rows, and the sidebar no longer
+  stays empty for a moment after the page loads.
+
 - With an empty composer, Alt+Enter (Option+Enter on macOS) sends the first
   ordinary queued message, even right after Enter while it is still saving.
   During context compaction, priority messages wait for the checkpoint to finish.

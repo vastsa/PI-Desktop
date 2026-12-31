@@ -230,11 +230,13 @@ invalidate stale rows and deep links; do not redirect to a different session.
     more wait, and the arguments with command and path first (each cut at
     16 KiB). **Allow once** or **Deny**, never a session grant.
   - **Question** (`controller`): choices with their descriptions, an own answer
-    for each question, **Answer** or **Skip**.
+    for each question, **Answer** or **Skip**. A single question is the card's
+    title.
   - **Plan or Goal** (`approver`): the full text, the permission mode to work
     under (Ask is preselected), **Approve and start** or **Reject**.
   - **Expert result** (`approver`): its summary, the actions the expert offers
     and an optional note.
+  While the card is open the composer folds to one line without its choosers.
   A refresh keeps the card, a half-written answer, focus and reading position.
   Native dialogs and credential prompts stay on Desktop. A reload, lost
   connection or dismissed page never consents or resubmits.
@@ -457,8 +459,8 @@ truncate incoming files.
 ## 7. Phone usability and service targets (W07)
 
 - Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
-  one composer pill) in the most recent project. The bar's title switches where
-  it runs; the bar's menu opens recent conversations, projects, Search, the
+  the same composer card a conversation has) in the most recent project. The
+  project name above the composer switches where it runs; the bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
   with its first message, a model or a reasoning choice, takes the page's place
   in history and then sends that message or opens that chooser itself. A failed
@@ -492,11 +494,22 @@ truncate incoming files.
   be pulled down to dismiss. A live refresh keeps the focused field, caret and
   draft; Back restores the list scroll position and closes any open menu.
   Wider windows keep one readable column under a full-width bar, move New
-  conversation into the bar, and show sheets as centred dialogs. Windows at
+  conversation into the bar, and show sheets as centred dialogs. With a mouse,
+  a list of choices and the model chooser hang from the control that opened
+  them, inside the window; a confirmation stays a centred dialog. Arrow keys
+  move through a sheet, Tab stays in it, and Escape or a press outside closes
+  it. A conversation's menu groups what it shows, what changes its course and
+  how it is organized; archiving can be undone, so it is not marked as
+  dangerous. Windows at
   least 1024 CSS px wide add a persistent rail beside the page, like the
   Desktop sidebar (the same contents as the phone drawer), with the open page
-  marked and a secondary click opening the row's organize menu. The
-  new-conversation page centres its greeting as Desktop does. The page drops
+  marked and a secondary click opening the row's organize menu. The rail
+  shows loading rows until its lists arrive, which it asks for again as soon as
+  the page connects. From 768 CSS px the greeting and the composer of a new or
+  empty conversation form one centred block; the first message returns the
+  composer to the bottom. At 1024 CSS px and with a mouse, the
+  new-conversation and search pages open with their field focused; elsewhere
+  focus goes to the page title, so no keyboard opens unasked. The page drops
   its Back and menu controls, reads on Desktop's
   760 px chat column and gives the composer more room. With a mouse, rail rows
   and reading text use Desktop density (34 px rows, 15 px text); touch keeps
@@ -511,11 +524,11 @@ truncate incoming files.
   project. The menu names the paired device beside Disconnect, and
   disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
-  in the composer (or the header when it is not editable). An empty one shows
-  where it will run. Answers render the safe Markdown subset
+  in the composer (or the header when it is not editable). An empty one greets
+  as the new-conversation page does, naming where it will run. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
   progress notes and tool calls before the latest reply in each exchange fold
-  into one expandable summary with tool count, names and any failure indicator.
+  into one expandable summary with tool count, names and how many failed.
   The latest update stays visible; consecutive trailing calls still group together.
   Code blocks and the last
   answer of each exchange offer Copy, confirmed on the control itself (with a
