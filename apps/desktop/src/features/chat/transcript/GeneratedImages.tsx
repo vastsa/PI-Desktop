@@ -162,6 +162,8 @@ export function GeneratedImages({ message }: { message: UiMessage }) {
           <p key={index} role="status">
             {t("settings.imageGenerationFailed", { index: index + 1 })}{" "}
             {typeof item.errorCode === "string" ? item.errorCode : ""}
+            {typeof item.providerCode === "string" && ` · ${item.providerCode}`}
+            {typeof item.errorMessage === "string" && <> — <bdi>{item.errorMessage}</bdi></>}
           </p>
         );
       })}

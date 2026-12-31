@@ -1,6 +1,8 @@
+import { imageRequestOptions } from "./output-options.js";
 import { usageFromPi } from "../agent-messages.js";
+import { imageProviderError } from "./provider-error.js";
 import { nativeCostStatus, requestUsageIdentity } from "../request-usage.js";
-import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
+import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, probeImageDimensions, type GeneratedImageResult, type MessageUsage } from "@pi-desktop/shared";
 import { boundedBytes, generatedImageType, imageError, MAX_IMAGE_BYTES, type ImageDownloadOptions } from "./download.js";
 import { decodeImageBase64, safeImageError } from "./openai-images.js";
 import { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
@@ -55,6 +57,7 @@ export async function generateImageBatch(options: {
       const signal = AbortSignal.any([options.signal, controller.signal]);
       const timer = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
       let transportError: string | undefined;
+      let diagnostic: Awaited<ReturnType<typeof imageProviderError>> | undefined;
       try {
         const item = prompts[index];
         if (item.images && !options.loadImages) throw imageError("IMAGE_EDIT_UNAVAILABLE");
@@ -66,6 +69,7 @@ export async function generateImageBatch(options: {
             type: "image" as const, data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
           }))],
         }, {
+          ...imageRequestOptions(binding, item),
           signal, maxRetries: 0, timeoutMs: IMAGE_GENERATION_TIMEOUT_MS,
           // Host request policy, not a competing implementation of the native wire protocol.
           fetch: async (url, init) => {
@@ -74,7 +78,7 @@ export async function generateImageBatch(options: {
               const response = await (options.fetchImpl ?? fetch)(url, { ...init, signal, redirect: "error" });
               if (!response.ok) {
                 transportError = response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`;
-                await response.body?.cancel();
+                diagnostic = await imageProviderError(response, init?.headers);
                 throw imageError(transportError);
               }
               const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
@@ -107,7 +111,7 @@ export async function generateImageBatch(options: {
             const bytes = decodeImageBase64(part.data);
             const image = { bytes, ...generatedImageType(bytes) };
             const path = await options.save(image, index);
-            output.push({ index, status: "succeeded", path, mimeType: image.mimeType });
+            output.push({ index, status: "succeeded", path, mimeType: image.mimeType, ...probeImageDimensions(bytes) });
           } catch (error) {
             output.push({ index, status: "failed", errorCode: safeImageError(error) });
           }
@@ -119,7 +123,8 @@ export async function generateImageBatch(options: {
       } catch (error) {
         const code = options.signal.aborted ? "IMAGE_CANCELLED" : controller.signal.aborted ? "IMAGE_TIMEOUT" : safeImageError(error);
         if (code === "IMAGE_AUTH_FAILED") authFailed = true;
-        output.push({ index, status: code === "IMAGE_CANCELLED" ? "cancelled" : "failed", errorCode: code });
+        output.push({ index, status: code === "IMAGE_CANCELLED" ? "cancelled" : "failed", errorCode: code,
+          ...(code === transportError ? diagnostic : undefined) });
       } finally {
         clearTimeout(timer);
       }
