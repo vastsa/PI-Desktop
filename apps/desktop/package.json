@@ -19,7 +19,8 @@
     "preview": "electron-vite preview",
     "postinstall": "electron-builder install-app-deps",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "pnpm test:vitest && node --test test/*.test.mjs electron/test/*.test.mjs",
+    "test:vitest": "vitest run --exclude \"**/*.mjs\"",
     "lint": "node ../../scripts/check-style-tokens.mjs",
     "clean": "node -e \"fs.rmSync('out',{recursive:true,force:true});fs.rmSync('dist',{recursive:true,force:true})\"",
     "build:host-release": "cargo build --release --manifest-path ../../Cargo.toml -p host-core",
@@ -80,6 +81,7 @@
     "typescript": "^5.9.3",
     "unified": "^11.0.5",
     "vite": "^7.3.8",
+    "vitest": "^4.1.11",
     "ws": "8.23.4",
     "zustand": "^5.0.15"
   },

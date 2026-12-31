@@ -287,6 +287,22 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Acceptance**: G (Extensions page) + Security
 - **Status**: Automated fixture (`node scripts/e2e-plugin-reviews-drawer.mjs`: three probes — full path with card chip, section order, paging/dedup, filter stale-drop, error+retry, link href/middle-click-only/failure toast, Tab trap + inert, Escape/focus/scroll restoration; stale-summary replacement; unavailable-summary drawer entry + retry + fallback link) plus unit-covered (`plugin-reviews-logic.test.mjs`, `plugin-reviews-surface.test.mjs`)
 
+## E2E-PLUGIN-market-browse: Page, sort and retry without stale answers
+
+- **Preconditions**: An isolated Extensions page with 60 plugins supplied by a
+  fixture at the `market.browse` IPC boundary; no network access.
+- **Steps**: Scroll through the recommended pages. Hold the second name-sorted
+  page, arrange a failure for Popular page two before switching to Popular,
+  then release the old page. Scroll away and back, retry, filter by category
+  and complete two searches out of order.
+- **Expected**: Pages append once in order. The failed page stays paused even
+  when the list end re-enters the viewport; Retry requests page two again.
+  Category counts match the results. Neither stale answer changes the new list.
+- **Specs linked**: `07-plugins/07-plugin-marketplace.md` §7
+- **Acceptance**: G (Extensions page), Quality
+- **Milestone**: M6+
+- **Status**: Automated (`apps/desktop/test/market-browse-user-path.test.mjs`).
+
 ## E2E-024F: Refresh the official marketplace catalog
 
 - **Preconditions**: Network available to `plugins.aiuo.net`.
