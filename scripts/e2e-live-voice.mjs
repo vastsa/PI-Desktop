@@ -60,18 +60,30 @@ const waitIdle = () => waitFor(async () => {
 }, 12_000, "Live call media and Composer controls released");
 const navVoice = () => desktop.clickText("Live voice", ".settings-nav-label");
 const openSettings = async () => {
+  await waitFor(() => desktop.evaluate("!!window.__PI_DESKTOP__?.skipStartupOverlays"), 10_000, "app shell ready");
+  await desktop.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await waitFor(() => desktop.evaluate("!document.querySelector('.startup-guide-overlay, .update-cards-layer')"),
+    10_000, "startup overlays closed");
   await desktop.clickSelector('[data-nav="settings"]');
   await waitFor(() => desktop.evaluate("!!document.querySelector('.settings-nav')"), 10_000, "Settings navigation");
   await navVoice();
   await waitFor(() => desktop.evaluate("!!document.querySelector('.live-voice-settings')"), 10_000, "Live Voice settings");
 };
-const backToChat = () => desktop.clickSelector('[data-nav="back-to-app"]');
-const startCall = async () => {
-  const previousCallId = (await status()).call?.callId;
+const backToChat = () => desktop.clickSelector('[data-nav="close-settings"]');
+const beginFromComposer = async () => {
+  // CDP can dispatch a click to an occluded window. A real call, however,
+  // releases the microphone when the owner window is hidden.
+  await desktop.bringToFront();
+  await waitFor(() => desktop.evaluate("document.visibilityState === 'visible' && document.hasFocus()"),
+    5_000, "visible Live Voice owner window");
   await desktop.clickSelector(".live-voice-control button");
   await waitFor(() => desktop.evaluate("!!document.querySelector('.live-voice-preparation .live-voice-start')"),
     5_000, "Live Voice preparation menu");
   await desktop.clickSelector(".live-voice-preparation .live-voice-start");
+};
+const startCall = async () => {
+  const previousCallId = (await status()).call?.callId;
+  await beginFromComposer();
   // Starting the call is what creates the widget window; the bar is asserted
   // there from now on.
   await useWidget();
@@ -182,8 +194,7 @@ try {
   pass(`real Realtime ${socketTransport} socket, synthetic capture, playback/transcript, mute and hangup`);
 
   fixture.holdNextSession();
-  await desktop.clickSelector(".live-voice-control button");
-  await desktop.clickSelector(".live-voice-preparation .live-voice-start");
+  await beginFromComposer();
   await waitFor(async () => (await status()).call?.phase === "connecting", 15_000, "delayed provider startup");
   // The widget window exists once the call view has been published; the bar is
   // the only place Cancel can be pressed.
@@ -231,11 +242,22 @@ try {
 } catch (error) {
   await desktop?.screenshot("live-voice-failure.png").catch(() => undefined);
   const current = await desktop?.invoke("liveVoiceStatus").catch(() => null);
+  // Renderer-owned audio failures are reported by the widget, not Host.
+  // Capture only the public code and state, never raw provider text.
+  const widgetFailure = await widget?.evaluate(`(() => {
+    const code = document.querySelector('.live-voice-error-code')?.textContent;
+    const mode = document.querySelector('.live-voice-call-bar')?.dataset.state;
+    return {
+      code: /^LIVE_[A-Z0-9_]{1,80}$/.test(code) ? code : null,
+      mode: ['idle', 'connecting', 'connected', 'reconnecting', 'stopping'].includes(mode) ? mode : null,
+    };
+  })()`).catch(() => null);
   const callFailure = current?.call
     ? {
       code: current.call.error?.code,
       stage: current.call.error?.stage,
       mediaRelease: current.call.mediaRelease,
+      widget: widgetFailure,
     }
     : null;
   console.error(`Live Voice E2E failed: ${error.message}; phase=${current?.call?.phase ?? "none"}; callFailure=${JSON.stringify(callFailure)}; fixture=${JSON.stringify({ ...fixture.stats, active: fixture.active(), errors: fixture.errors })}`);

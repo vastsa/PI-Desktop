@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { type RemoteHostSummary, type SessionSummary } from "@pi-desktop/shared";
-import { createRemoteHostWorkflow } from "../../lib/remote-host-workflow";
-import { api } from "../../lib/api";
-import { useAppStore } from "../../stores/app-store";
-import { Button } from "../ui";
+import { createRemoteHostWorkflow } from "./remote-host-workflow";
+import { api } from "../../src/lib/api";
+import { useAppStore } from "../../src/stores/app-store";
+import { Button } from "../../src/components/ui";
 
 export async function selectRemoteSession(session: SessionSummary) {
   useAppStore.setState((state) => ({ sessions: [session, ...state.sessions.filter((item) => item.id !== session.id)] }));

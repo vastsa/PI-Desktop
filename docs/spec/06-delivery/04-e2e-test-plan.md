@@ -75,7 +75,7 @@ levels does not waive the relevant E2E gate.
 
 | Tool | Purpose | Status |
 |---|---|---|
-| **Vitest** | Unit + integration (TS side) | Active (`pnpm test`, shared package) |
+| **Vitest** | Unit + integration (TS side) | Active (`pnpm test`; Desktop only: `pnpm --filter @pi-desktop/desktop test:vitest`) |
 | **Rust #[test]** | Host-core unit tests | Active (`cargo test -p host-core`) |
 | **Protocol smoke** | Host RPC + tools + plugins headless | Active (`test:e2e`, 22 checks) |
 | **Electron probes** | Boot bridge, session-list responsiveness, and crash supervision | Active (`test:e2e:boot`, `test:e2e:supervision`) |
@@ -84,6 +84,23 @@ levels does not waive the relevant E2E gate.
 > Decision: protocol smoke and Electron probes are active validation assets;
 > broader desktop journeys remain scenario-specific and must be recorded as
 > environment-limited when their required platform is unavailable.
+
+### CI test discovery
+
+- `pnpm test:repo` runs the top-level `scripts/*.test.mjs` and release-card
+  skill tests. CI requires `CHROME_BIN` to point to an executable Chrome for
+  the headless layout probe. The JS job also runs Desktop Vitest once. Shared
+  and Plugin SDK run their source suites without the generated `dist` copies.
+- Desktop's Node shards run both `test/*.test.mjs` and `electron/test/*.test.mjs`
+  from `apps/desktop` under Xvfb and Openbox with the Electron sandbox enabled.
+  Files run serially per display so focus and clipboard state cannot race.
+  `PI_TEST_XVFB=1` maps frame-driven fixture windows on this virtual display
+  so hidden-window throttling cannot stall animation-frame synchronization.
+  The fixtures stay hidden by default outside this lane.
+  A local Linux run without `DISPLAY` skips renderer probes and is not equivalent.
+- The macOS job covers Finder metadata, development branding, release and signing
+  fixtures, and reviewed-file paths. Windows exercises storage migration link
+  types. Platform-specific skips on other runners do not prove these paths.
 
 ---
 
@@ -339,6 +356,9 @@ are partially automated; each distinguishes desktop checks from the automated su
 | Quality (Skill residency and IME slash alias) | E2E-254, E2E-255 |
 | C / E / F / Quality — Built-in skill activation | E2E-SKILL-builtin-activation |
 | Quality — Market catalog retry recovery | E2E-MARKET-CATALOG-RETRY |
+| G / Quality — Marketplace paging, retry and stale answers | E2E-PLUGIN-market-browse |
+| C / G / Quality — Sidebar worker picker and plugin unload | E2E-SESSION-collaboration-sidebar |
+| C / D / G — Positioned conversation files in File Manager | E2E-262 |
 | C — Conversation & stream (plugin session import visibility) | E2E-257 |
 | F — Persistence (plugin session import visibility) | E2E-257 |
 | G — Plugins (session import visibility) | E2E-257 |
@@ -374,6 +394,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C — Conversation & stream (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | E — Tools & permissions (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | D (surfaces) / Quality — Remote-host Add and Pair form disclosure | E2E-REMOTE-HOST-settings-compact-inventory |
+| A / E — WebUI and remote host localization (M6+) | [E2E-RACP-renderer-locales](e2e/live-and-remote.md#e2e-racp-renderer-locales-webui-and-remote-controls-follow-the-app-language) |
 | E — Tools & permissions (capability level move) | E2E-CAPABILITY-move-across-levels |
 | F — Persistence (capability level move) | E2E-CAPABILITY-move-across-levels |
 | Quality (capability level move) | E2E-CAPABILITY-move-across-levels |
@@ -472,10 +493,12 @@ The session background jobs E2E (`scripts/e2e-session-background-jobs.mjs`)
 also covers ordinary Bash with a real Host and a deterministic local provider.
 A short command returns its original exit code. A longer command returns a
 running job, allows another tool call, and runs exactly once before
-`TaskWait` receives the terminal output and exit code. The original deadline
+`BashOutput` reads the terminal output and exit code. The original deadline
 and explicit stop are exercised after the initial return.
 
-The vendored File Manager journeys exercise the production view:
+The extensions lane runs `pnpm test:e2e:file-manager-directory`,
+`pnpm test:e2e:file-manager-theme` and `pnpm test:e2e:file-manager-position`
+under Xvfb against the vendored File Manager view:
 `file-manager-directory-location-user-path.e2e.mjs` opens primary and sibling
 project directories, unchanged file targets, and rejected external directories;
 `file-manager-theme-user-path.e2e.mjs` checks editor controls in both themes.

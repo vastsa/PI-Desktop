@@ -2,12 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
-import { en } from "@pi-desktop/i18n/locales/en";
-import { remoteEn, remoteZh } from "./locales/remote";
-import { lanEn, lanZh } from "./locales/lan";
 import { MAC_TRAFFIC_LIGHT_EDGE_DIP } from "@pi-desktop/shared";
 import { installDevReactMeasureGuard } from "./lib/dev-react-measure-guard";
+import { loadRendererResources } from "./lib/renderer-catalogs";
 import { installScrollbarReveal } from "./lib/scrollbar-reveal";
 import "./styles/globals.css";
 
@@ -82,17 +79,7 @@ async function startRenderer(): Promise<void> {
   await i18n.use(initReactI18next).init({
     lng: "en",
     fallbackLng: "en",
-    resources: {
-      en: {
-        remote: remoteEn,
-        lan: lanEn,
-        translation: flattenCatalog(
-          en as unknown as Record<string, unknown>,
-        ),
-      },
-      "zh-CN": { remote: remoteZh, lan: lanZh },
-      "zh-TW": { remote: remoteZh, lan: lanZh },
-    },
+    resources: await loadRendererResources("en"),
     interpolation: { escapeValue: false },
   });
   document.documentElement.lang = "en";

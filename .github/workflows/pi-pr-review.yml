@@ -101,7 +101,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: await require('./scripts/pi-review-report.cjs').prepareStage(core, process.env.STAGE, process.env.RUNNER_TEMP)
-      - uses: Tioit-Wang/pi-agent-action/base-action@v1
+      - uses: Tioit-Wang/pi-agent-action/base-action@b6b80e9b864c7c0108e2a741fd037fd9173791cc # v1
         id: pi
         timeout-minutes: 50
         env:
@@ -170,7 +170,7 @@ jobs:
             const path = require('node:path').join(process.env.RUNNER_TEMP, 'reports')
             await require('node:fs/promises').mkdir(path, { recursive: true })
             await require('./scripts/pi-review-report.cjs').prepareSummary(core, path)
-      - uses: Tioit-Wang/pi-agent-action/base-action@v1
+      - uses: Tioit-Wang/pi-agent-action/base-action@b6b80e9b864c7c0108e2a741fd037fd9173791cc # v1
         id: pi
         if: steps.model.outputs.has_reports == 'true'
         timeout-minutes: 12

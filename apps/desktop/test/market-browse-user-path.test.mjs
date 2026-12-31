@@ -125,7 +125,17 @@ const scrollEnd = async () => {
   await frame();
 };
 const loaded = () => document.querySelector(".plugins-load-more .plugins-result-count")?.textContent ?? "";
-const gate = (match) => { let release; hold = { match, promise: new Promise((r) => { release = r; }) }; return () => release(); };
+const gate = (match) => {
+  const { promise, resolve } = Promise.withResolvers();
+  hold = { match, promise };
+  return async () => {
+    check(hold === null, "held request never arrived");
+    resolve();
+    // Let the released IPC answer run through the renderer and paint.
+    await frame();
+    await frame();
+  };
+};
 const pages = (filter) => browseCalls.filter(filter).map((c) => c.page);
 
 window.marketProbe = async () => {
@@ -137,11 +147,11 @@ window.marketProbe = async () => {
   check(!document.querySelector(".plugins-pager"), "a pager must not render");
 
   // Scrolling to the end loads the remaining pages on its own, in order.
-  for (let i = 0; i < 4 && cards().length < 60; i++) {
-    await scrollEnd();
-    await until(() => !document.querySelector(".plugins-load-more button[disabled]"), "next page did not settle");
+  for (const target of [48, 60]) {
+    if (cards().length < target) await scrollEnd();
+    await until(() => cards().length >= target, "pages did not append to " + target);
   }
-  await until(() => cards().length === 60, "pages did not append: " + cards().length);
+  check(cards().length === 60, "unexpected card count: " + cards().length);
   check(new Set(cards()).size === 60, "a plugin appeared twice");
   check(pages((c) => c.sort === "recommended").join() === "1,2,3", "pages " + pages((c) => c.sort === "recommended"));
   check(browseCalls.every((c) => c.seed === first.seed), "seed changed while scrolling");
@@ -151,31 +161,44 @@ window.marketProbe = async () => {
   // A next page still loading when the sort changes must not join the new list.
   const releaseNamePage = gate((c) => c.sort === "name" && c.page === 2);
   await click(byText(".plugins-sort-btn", label("sortName")), "name sort missing");
-  await until(() => lastCall().sort === "name" && settled(), "name sort not requested");
+  await until(() => lastCall().sort === "name" && settled() && cards()[1] === "Plugin 10", "name sort did not render");
   await scrollEnd();
   await until(() => browseCalls.some((c) => c.sort === "name" && c.page === 2), "name page two not requested");
+  // The sentinel can stay in view across the sort and request page two as
+  // soon as page one lands. Arm the host failure before starting that sort.
+  const popular = (c) => c.sort === "popular";
+  failNext = (c) => popular(c) && c.page === 2;
   await click(byText(".plugins-sort-btn", label("sortPopular")), "popular sort missing");
-  await until(() => lastCall().sort === "popular" && lastCall().page === 1 && settled(), "popular not requested");
-  check(lastCall().page === 1 || browseCalls.at(-2)?.page === 1, "sorting must restart the list");
+  await until(() => pages(popular).length > 0 && settled() && cards()[1] === "Plugin 2", "popular not requested");
+  check(pages(popular)[0] === 1, "sorting must restart the list");
   // Popular is Plugin 1, 2, 3… in order; any name-sorted card from the stale
   // page would break that run.
   const popularRun = () => cards().every((name, i) => name === "Plugin " + (i + 1));
-  releaseNamePage();
-  await new Promise((r) => setTimeout(r, 150));
-  await frame();
-  check(popularRun(), "a stale next page joined the new list: " + cards().slice(0, 30).join(","));
+  await releaseNamePage();
+  check(cards().length === 24 && popularRun(), "a stale next page joined the new list: " + cards().slice(0, 30).join(","));
 
   // A failed page pauses automatic loading until the user retries.
-  failNext = (c) => c.sort === "popular" && c.page === 2;
   await scrollEnd();
   const retry = () => byText(".plugins-load-more button", label("loadMoreRetry"));
   await until(() => retry(), "retry did not appear");
+  check(pages(popular).join() === "1,2", "unexpected requests before retry: " + pages(popular));
   const before = browseCalls.length;
-  await scrollEnd();
-  await new Promise((r) => setTimeout(r, 100));
-  check(browseCalls.length === before, "a failed page must not be retried on its own");
+  // Move away and back, and observe an actual viewport transition before
+  // asserting the failed sentinel did not schedule another request.
+  const end = document.querySelector(".plugins-load-more");
+  let visible;
+  const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
+  observer.observe(end);
+  try {
+    document.querySelector(".plugins-card-name").scrollIntoView({ block: "start" });
+    await until(() => visible === false, "list end did not leave the viewport");
+    await scrollEnd();
+    await until(() => visible === true, "list end did not re-enter the viewport");
+  } finally { observer.disconnect(); }
+  check(browseCalls.length === before && retry(), "a failed page must not be retried on its own");
   await click(retry(), "retry unavailable");
   await until(() => cards().length >= 48, "retry did not load the page");
+  check(pages(popular).slice(0, 3).join() === "1,2,2" && popularRun(), "retry did not append the failed page in order");
 
   await click(byText(".plugins-sort-btn", label("sortRecommended")), "recommended missing");
   const writing = [...document.querySelectorAll(".plugins-filter")].find((n) => n.textContent.startsWith("Writing"));
@@ -185,18 +208,16 @@ window.marketProbe = async () => {
   // The chip shows "Writing"; the filter carries the id it stands for.
   await until(() => lastCall().category === "writing" && cards().length === 12 && settled(), "category not applied");
   await click([...document.querySelectorAll(".plugins-filter")].find((n) => n.textContent.trim() === label("categoryAll")), "all chip missing");
-  await until(() => lastCall().category === "" && settled(), "category not cleared");
+  await until(() => lastCall().category === "" && cards().length >= 24 && settled(), "category not cleared");
 
   // A slow first page for an earlier search must not land over the latest one.
   const releaseSearch = gate((c) => c.query === "plugin 1");
   await type("plugin 1");
   await until(() => lastCall().query === "plugin 1", "first search not sent");
   await type("plugin 2");
-  await until(() => lastCall().query === "plugin 2" && settled(), "second search did not settle");
-  const latest = cards().join(",");
-  releaseSearch();
-  await new Promise((r) => setTimeout(r, 100));
-  await frame();
+  const latest = catalog.map((p) => p.name).filter((name) => name.startsWith("Plugin 2")).join(",");
+  await until(() => lastCall().query === "plugin 2" && settled() && cards().join(",") === latest, "second search did not render");
+  await releaseSearch();
   check(cards().join(",") === latest, "stale search replaced the latest: " + cards().join(","));
   check(cards().includes("Plugin 2") && cards().includes("Plugin 20") && !cards().includes("Plugin 1"), "wrong results " + latest);
   return { passed: true, requests: browseCalls.length };

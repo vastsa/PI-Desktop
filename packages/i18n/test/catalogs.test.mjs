@@ -13,9 +13,11 @@ import {
   ptBR,
 } from "../src/index.ts";
 
+// Keep the braces: i18next fills only `{{name}}`, and a few native dialogs
+// replace a literal `{name}` themselves, so the two are not interchangeable.
 function placeholders(value) {
   return [...value.matchAll(/{{\s*([^},\s]+)[^}]*}}|{([A-Za-z_][A-Za-z0-9_]*)}/g)]
-    .map((match) => match[1] ?? match[2])
+    .map((match) => (match[1] ? `{{${match[1]}}}` : `{${match[2]}}`))
     .sort();
 }
 
@@ -46,6 +48,23 @@ test("every shipped catalog matches English keys and interpolation variables", (
     assert.deepEqual(Object.keys(flat).sort(), Object.keys(english).sort(), id);
     for (const key of Object.keys(english)) {
       assert.deepEqual(placeholders(flat[key]), placeholders(english[key]), `${id} ${key}`);
+    }
+  }
+});
+
+test("LAN pairing, public access and remote host guidance use each locale's own copy", () => {
+  const keys = [
+    "lan.enable", "lan.pairDescription", "lan.appDescription", "lan.publicWarning",
+    "lan.web.back", "lan.errors.INVALID_PORT", "remote.projectFolder",
+    "remote.pathForbidden", "remote.syncWarning", "remote.hostBootstrapFailed",
+  ];
+  const simplified = flattenCatalog(zhCN);
+  for (const [id, catalog] of Object.entries(catalogs)) {
+    const flat = flattenCatalog(catalog);
+    for (const key of keys) {
+      assert.ok(flat[key]?.trim(), `${id} ${key}`);
+      if (id !== "en") assert.notEqual(flat[key], english[key], `${id} ${key}`);
+      if (id === "zh-TW") assert.notEqual(flat[key], simplified[key], `${id} ${key}`);
     }
   }
 });

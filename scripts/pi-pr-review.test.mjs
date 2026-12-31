@@ -504,6 +504,15 @@ test("wait for applicable docs checks and load only default-branch policy excerp
   assert.ok((await s.prompt()).includes("docs/spec/03-runtime/04-data-storage.md"));
 });
 
+test("a scoped AGENTS.md waits for the docs checks", async (t) => {
+  const s = await fixture(t);
+  s.files.push({ filename: "apps/desktop/src/AGENTS.md" });
+  s.pr.changed_files = 2;
+  assert.equal(await s.prepare(), undefined);
+  s.runs.push(run("docs-check", 5));
+  assert.equal(await s.prepare(), "123");
+});
+
 test("#2965-sized changes keep the full path inventory ahead of patch excerpts", async context => {
   const state = await fixture(context);
   state.files = Array.from({length:64}, (_, index) => ({filename:`src/part-${index}.ts`, changes:1, patch:"+" + "界".repeat(3000)}));

@@ -14,8 +14,8 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 |---|---|---|
 | `release.mjs` | `node scripts/release.mjs <version> [--tag]` | Bump every workspace version surface, commit, and optionally create the `vX.Y.Z` tag the Release workflow builds from |
 | `check-release-docs.mjs` | `pnpm check:release-docs` | Verify the models.dev catalog, changelog and test list, `APP_VERSION`, workspace versions, Cargo versions, and both README release lines agree |
-| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors |
-| `check-marketplace-catalog.mjs` | `pnpm check:marketplace -- --url <url> --plugin <id>` | Marketplace catalog preflight; rejects a version record missing a checksum, package URL, size, or permissions, and a catalog `author` that is not a string |
+| `check-agent-policy-sync.mjs` | `pnpm check:agent-policy` | Verify `AGENTS.md` and `CLAUDE.md` share the same `Policy-Sync` token, cross-references, and non-negotiable policy anchors, quote only paths that exist, and fit the agent runtime's instruction budget |
+| `check-marketplace-catalog.mjs` | `pnpm check:marketplace -- --url <url> --plugin <id>` | Marketplace catalog preflight; rejects missing package metadata and reports missing, blank, or non-string `author` fields separately |
 | `check-style-tokens.mjs` | run by the desktop `lint` script | Fail renderer styles that hardcode values instead of design-system tokens |
 
 ## Packaging
@@ -45,9 +45,9 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 ## End-to-end
 
 Run relevant task-candidate E2E from the dedicated request worktree, reusing
-the provisioned host environment as required by `AGENTS.md`. `verify:ui:*`,
-live providers, paid APIs, and the user's running desktop require explicit
-request authorization. Use isolated profiles and deterministic local fixtures.
+the provisioned host environment as required by `AGENTS.md`. Live providers,
+paid APIs, and the user's running desktop require explicit request
+authorization. Use isolated profiles and deterministic local fixtures.
 The scenarios are specified in
 [the E2E test plan](../docs/spec/06-delivery/04-e2e-test-plan.md).
 
@@ -108,17 +108,28 @@ the candidate/base and Host binary hash; uncommitted task changes are explicit.
 
 ## Continuous integration
 
+| Script | Alias | Purpose |
+|---|---|---|
+| `check-dependency-advisories.mjs` | `pnpm check:advisories` | Check high and critical npm advisories against reviewed development-only exceptions, and reject stale exceptions. The separate Dependency audit workflow also runs `cargo audit`. |
+
 `.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual
 dispatch. Pushes and PRs that change only `docs/**` or `**/*.md` are excluded.
 Independent jobs test the same revision:
 
-- **JS build / typecheck / lint / architecture / test** runs the full workspace
-  build (including docs), Desktop typecheck, lint, architecture and automation
-  checks, then `pnpm -r --filter '!.' --filter '!@pi-desktop/desktop' --if-present test`.
-- **Desktop unit tests** run the Desktop package's complete Node test glob in
-  three shards. After building, reproduce a shard from `apps/desktop` with
-  `LC_ALL=C node --test --test-shard=1/3 test/*.test.mjs`. The unsharded local
-  equivalent for all workspace tests remains `pnpm -r --if-present test`.
+- **JS build / typecheck / lint / architecture / test** builds the workspace
+  (including docs), typechecks Desktop, and runs lint and architecture checks.
+  `pnpm test:repo` covers repository scripts and the release-card tests with
+  headless Chrome (`CHROME_BIN`). Desktop TypeScript tests run once via
+  `pnpm --filter @pi-desktop/desktop test:vitest`, followed by tests in the
+  remaining workspace packages.
+- **Desktop unit tests** run both Node test globs in three Linux shards. Each
+  shard uses one virtual display and runs files serially for focus and clipboard
+  isolation. After building, reproduce a shard from `apps/desktop` with
+  `LC_ALL=C PI_TEST_XVFB=1 xvfb-run -a -s '-screen 0 1600x1000x24' sh ../../scripts/e2e/with-openbox.sh node --test --test-concurrency=1 --test-shard=1/3 test/*.test.mjs electron/test/*.test.mjs`.
+  On a workstation with a display, `pnpm --filter @pi-desktop/desktop test`
+  runs both Desktop runners without sharding.
+- **Desktop macOS native tests** cover Finder metadata, app branding, signing
+  and canonical temporary paths. The Windows job also tests storage migration.
 - **Electron E2E** runs extensions and Host workflows, desktop interactions,
   and transcript probes on separate runners. The extensions runner alone owns
   the conditional PR slot-history comparison and artifact. Session Experts
