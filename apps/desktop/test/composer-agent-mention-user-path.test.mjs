@@ -209,6 +209,17 @@ window.agentMentionProbe = async () => {
   await until(() => catalogMode === "ptc" && options().includes("@explorer"), "PTC did not load the agent catalog");
   check(!options().includes("@fixer"), "a root file must still shadow its agent in PTC");
 
+  // Type before the first animation frame after accepting a chip. A stale
+  // deferred caret would rewind the new query and close its menu.
+  await type("/review");
+  await until(() => document.querySelector('.composer-ac-name')?.textContent === "/skill:plugin/review", "missing Skill");
+  flushSync(() => press("Enter"));
+  check(editor().querySelector('[data-skill]'), "the Skill must be committed before typing again");
+  check(document.execCommand("insertText", false, " @expl"), "could not enter adjacent mention");
+  await settle();
+  check(options().includes("@explorer") && draft.cursor === draft.value.length,
+    "accepting the preceding chip rewound the next mention");
+
   // Mid-sentence accept → one atomic chip that serializes to a resolvable token.
   await type("look @expl");
   await until(() => options()[0] === "@explorer", "the query did not rank the explorer first");

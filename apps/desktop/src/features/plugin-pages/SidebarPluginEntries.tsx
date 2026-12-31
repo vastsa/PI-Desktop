@@ -1,12 +1,13 @@
-import { sidebarViews } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { IconPlug } from "../../components/icons";
 import { cx } from "../../components/ui";
 import { pluginViewIcon, pluginViewInitial } from "../../lib/plugin-view-icons";
+import { canOpenDock, sidebarDockTarget } from "../../lib/wide-split";
+import { pluginWorkPanelTab } from "../../lib/work-panel-tabs";
 import { useAppStore } from "../../stores/app-store";
 
 /**
- * Primary-nav rows for `placement: "sidebar"` views, listed after the built-in
+ * Primary-nav rows for sidebar pages and optional dock shortcuts, after built-in
  * destinations as their peers, in the host's view order. A row opens the view
  * as the center page; a second activation of the open page returns to where
  * the user came from, like the marketplace row. A long list scrolls inside its
@@ -17,18 +18,23 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
   const views = useAppStore((s) => s.pluginViews);
   const page = useAppStore((s) => s.page);
   const pluginViewRef = useAppStore((s) => s.pluginViewRef);
+  const dockRef = useAppStore((s) => s.page === "chat" && s.workPanelOpen
+    ? s.workPanelTabs.find((tab) => tab.id === s.activeWorkPanelTabId && tab.kind === "plugin")?.resource
+    : undefined);
   const openPluginPage = useAppStore((s) => s.openPluginPage);
   const setPage = useAppStore((s) => s.setPage);
   const navBack = useAppStore((s) => s.navBack);
   const canNavBack = useAppStore((s) => s.canNavBack);
-  const entries = sidebarViews(views);
+  const canDock = useAppStore(canOpenDock);
+  const entries = views.filter((view) => view.placement === "sidebar" || (canDock && view.sidebarEntry));
   if (!entries.length) return null;
 
   return (
     <div className="sidebar-plugin-entries" role="group" aria-label={t("nav.pluginEntries")}>
       {entries.map((view) => {
         const Icon = pluginViewIcon(view.icon);
-        const active = page === "pluginView" && pluginViewRef === view.ref;
+        const dock = canDock && sidebarDockTarget(views, view);
+        const active = (dock && dockRef === dock.ref) || (page === "pluginView" && pluginViewRef === view.ref);
         return (
           <button
             key={view.ref}
@@ -41,6 +47,14 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
             title={`${view.title} · ${view.pluginName}`}
             onClick={() => {
               onBeforeNavigate?.();
+              const state = useAppStore.getState();
+              const target = canOpenDock(state) && sidebarDockTarget(state.pluginViews, view);
+              if (target) {
+                setPage("chat");
+                state.openWorkPanelTab(pluginWorkPanelTab(target.pluginId, target.viewId));
+                return;
+              }
+              if (view.placement === "workPanel") return;
               if (active) {
                 if (canNavBack()) navBack();
                 else setPage("chat");
@@ -68,5 +82,6 @@ export function SidebarPluginEntries({ onBeforeNavigate }: { onBeforeNavigate?: 
 
 /** Whether any sidebar plugin page is available. */
 export function useHasSidebarPluginEntries(): boolean {
-  return useAppStore((s) => sidebarViews(s.pluginViews).length > 0);
+  return useAppStore((s) => s.pluginViews.some((view) =>
+    view.placement === "sidebar" || (view.sidebarEntry && canOpenDock(s))));
 }

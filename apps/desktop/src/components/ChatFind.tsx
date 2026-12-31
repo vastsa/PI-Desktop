@@ -24,7 +24,6 @@ export function useChatFind(
   transcript: ReturnType<typeof useTranscriptView>,
   loadPage: (sessionId: string, direction: "before" | "after") => Promise<void>,
 ) {
-  const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const restore = useRef<HTMLElement | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -100,34 +99,56 @@ export function useChatFind(
     setSelection({ text: selection.text, id, requestId: --sequence.current });
     input.current?.focus();
   };
+  const bar = <ChatFindBar text={selection.text} index={index} count={matches.length}
+    input={input} move={move} close={close}
+    onChange={text => setSelection({ text, requestId: --sequence.current })}
+    loading={transcript.loading}
+    earlier={transcript.hasMoreBefore ? () => void loadPage(sessionId, "before") : undefined}
+    later={transcript.hasMoreAfter ? () => void loadPage(sessionId, "after") : undefined} />;
+  return { bar, target };
+}
+
+// The release guide renders this controlled view without mounting the live
+// transcript hook, registering document shortcuts or taking keyboard focus.
+export function ChatFindBar({ text, index, count, input, onChange, move, close, loading, earlier, later }: {
+  text: string;
+  index: number;
+  count: number;
+  input?: RefObject<HTMLInputElement | null>;
+  onChange?: (text: string) => void;
+  move?: (delta: number) => void;
+  close?: () => void;
+  loading?: boolean;
+  earlier?: () => void;
+  later?: () => void;
+}) {
+  const { t } = useTranslation();
+  const query = text.trim();
   const label = t("settings.shortcutAction.findInChat");
-  const action = (title: string, Icon: typeof IconClose, run: () => void, disabled = false) => (
+  const action = (title: string, Icon: typeof IconClose, run?: () => void, disabled = false) => (
     <TooltipButton className="icon-btn" ariaLabel={title} tooltip={title} disabled={disabled} onClick={run}>
       <Icon size={15} aria-hidden />
     </TooltipButton>
   );
-  const bar = (
+  return (
     <div className="chat-find" role="search" aria-label={label} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Enter" || event.target !== input.current) return;
+      if (!move || event.key !== "Enter" || event.target !== input?.current) return;
       move(event.shiftKey ? -1 : 1);
       event.preventDefault();
       event.stopPropagation();
     }}>
       <IconSearch size={14} aria-hidden />
-      <Input ref={input} autoFocus aria-label={label} placeholder={label} value={selection.text}
-        onChange={event => setSelection({ text: event.target.value, requestId: --sequence.current })} />
-      <span role="status">{query && `${index + 1}/${matches.length}`}</span>
-      {matches.length > 1 && <>
-        {action(t("chat.previousMatch"), IconChevronUp, () => move(-1))}
-        {action(t("chat.nextMatch"), IconChevronDown, () => move(1))}
+      <Input ref={input} autoFocus={!!input} aria-label={label} placeholder={label} value={text}
+        readOnly={!onChange} onChange={event => onChange?.(event.target.value)} />
+      <span role="status">{query && `${index + 1}/${count}`}</span>
+      {count > 1 && <>
+        {action(t("chat.previousMatch"), IconChevronUp, () => move?.(-1))}
+        {action(t("chat.nextMatch"), IconChevronDown, () => move?.(1))}
       </>}
-      {query && transcript.hasMoreBefore && action(t("chat.showEarlierMessages"), IconArrowUp,
-        () => void loadPage(sessionId, "before"), transcript.loading)}
-      {query && transcript.hasMoreAfter && action(t("chat.loadLaterMessages"), IconArrowDown,
-        () => void loadPage(sessionId, "after"), transcript.loading)}
+      {query && earlier && action(t("chat.showEarlierMessages"), IconArrowUp, earlier, loading)}
+      {query && later && action(t("chat.loadLaterMessages"), IconArrowDown, later, loading)}
       {action(t("common.close"), IconClose, close)}
     </div>
   );
-  return { bar, target };
 }

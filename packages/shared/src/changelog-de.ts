@@ -2,11 +2,30 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Öffne unterstützte Plugin-Editoren in einem eigenen Fenster und docke sie wieder an, ohne deine Änderungen zu verlieren.",
+      "Teste ein Plugin-Design für 15 Sekunden. Bestätige es, um es zu behalten, sonst kehrt das bisherige Design automatisch zurück.",
+      "Füge den Sitzungslink aus einem anderen lokalen Projekt in deine Nachricht ein, um einen Gesprächsausschnitt zu teilen.",
+      "Sieh dir einen Skill vor dem Import an und weise ihn einem einzelnen benutzerdefinierten Subagenten zu. Andere Rollen erben ihn nicht.",
+      "Verwalte Modelle und ändere die Einstellungen für Gespräche und Verhalten in einem gekoppelten Browser mit Vollzugriff.",
+      "Erledige mehr im gekoppelten Browser: Pläne prüfen, Projekte, geplante Aufgaben und Plugins verwalten und den integrierten Browser des Computers nutzen.",
+      "Verbindungen zum Browser und zu Remote-Hosts werden nach dem Ruhezustand oder einem Netzwerkwechsel automatisch wiederhergestellt.",
+      "Drücke bei leerem Eingabefeld Alt+Enter (Option+Enter auf dem Mac), um die erste normale Nachricht in der Warteschlange zu senden.",
+    ],
+  },
+  {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Versionierte Session Experts aus aktivierten Plugins aufrufen: Avatar und Expertendetails stehen neben der Berechtigungsauswahl, und die Wahl wird mit der ersten Nachricht gesperrt.",
       "Agent und PTC sind die Basismodi, während Plan und Goal einen gemeinsamen, exklusiven Aufgaben-Slot nutzen; /plan, /goal oder das +-Menü fixiert einen Aufgaben-Chip am Anfang eines Entwurfs, der bis zum Senden nur im Speicher bleibt.",
+      "Der Chatverlauf bleibt erhalten. Eigene Modi entfallen. Offene Pläne und Ziele der alten Version werden archiviert und nicht fortgesetzt.",
+      "Mit Cmd+F auf dem Mac oder Strg+F unter Windows und Linux durchsuchen Sie geladene Nachrichten im aktuellen Chat. Enter und Umschalt+Enter wechseln den Treffer.",
+      "Ziehen Sie die Kontextgröße in der Modellauswahl, um das Limit pro einstellbarem Modell bis auf 128K zu senken. Ein Doppelklick setzt es zurück.",
+      "Wiederkehrende Berichte lassen sich an einen vorhandenen Chat mit passendem Arbeitsbereich und Modus senden.",
+      "Suchen Sie in den Einstellungen nach eingerichteten KI-Diensten anhand von Name, Konto, URL oder Modell-ID.",
+      "Im Sitzungskontext der LAN-WebUI sehen Sie auf dem Smartphone den Branch, geänderte Dateien und den Aufgabenfortschritt.",
     ],
   },
   {

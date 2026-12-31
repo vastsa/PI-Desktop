@@ -57,7 +57,9 @@ export function createInterruptionScenario() {
     assert.ok((await invoke("agentPrompt", { sessionId, content: original })).ok);
     await until(() => parentBlocked && workers.size === 2, "parent paused with two live workers");
     const root = (await rows()).find(row => row.role === "user").turnId;
-    const spent = (await rows()).find(row => row.role === "assistant" && row.usage && !row.parentToolCallId);
+    // The turn is still running, so its first reply may not be stored yet.
+    let spent;
+    await until(async () => (spent = (await rows()).find(row => row.role === "assistant" && row.usage && !row.parentToolCallId)), "first reply stored");
     assert.equal(spent.usage.totalTokens, 5);
     const queued = await invoke("agentQueuePush", { sessionId, content: removed });
     const abort = await invoke("agentAbort", { sessionId, scope: "turn", turnId: root });

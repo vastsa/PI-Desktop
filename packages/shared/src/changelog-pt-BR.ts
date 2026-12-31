@@ -2,11 +2,30 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abra um editor de plugin compatível em uma janela separada e encaixe-o novamente sem perder suas alterações.",
+      "Experimente um tema de plugin por 15 segundos. Se você não confirmar, o tema anterior será restaurado automaticamente.",
+      "Cole na mensagem o link de uma sessão de outro projeto local para compartilhar um trecho da conversa.",
+      "Veja uma prévia da habilidade antes de importá-la para um único subagente personalizado. As outras funções não a herdam.",
+      "Gerencie modelos e altere as configurações de conversa e comportamento em um navegador pareado com controle total.",
+      "Faça mais em um navegador pareado: revise planos, gerencie projetos, tarefas agendadas e plugins e use o navegador integrado do computador.",
+      "As conexões do navegador e dos hosts remotos se recuperam sozinhas após a suspensão ou uma troca de rede.",
+      "Com o campo de mensagem vazio, pressione Alt+Enter (Option+Enter no Mac) para enviar a primeira mensagem comum da fila.",
+    ],
+  },
+  {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Chame Session Experts versionados dos plugins ativados: o avatar e os detalhes do especialista ficam ao lado do seletor de permissões, e a escolha é bloqueada ao enviar a primeira mensagem.",
       "Agent e PTC são os modos base, enquanto Plan e Goal compartilham um único slot de tarefa exclusivo; digite /plan ou /goal, ou use o menu +, para fixar um chip de tarefa no início de um rascunho que permanece apenas na memória até o envio.",
+      "O histórico de conversas é mantido. Os modos personalizados foram descontinuados e os planos e objetivos pendentes da versão anterior são arquivados sem retomada.",
+      "Pressione Cmd+F no Mac ou Ctrl+F no Windows e Linux para pesquisar nas mensagens carregadas da conversa atual. Use Enter e Shift+Enter para navegar pelos resultados.",
+      "Arraste o tamanho do contexto no seletor de modelos para reduzir o limite de cada modelo ajustável até 128K. Clique duas vezes para restaurá-lo.",
+      "Envie relatórios recorrentes a uma conversa existente com o mesmo espaço de trabalho e modo.",
+      "Nas configurações, pesquise serviços de IA configurados por nome, conta, URL ou ID do modelo.",
+      "No celular, abra o contexto da sessão na WebUI da rede local para ver a branch, os arquivos alterados e o progresso das tarefas.",
     ],
   },
   {

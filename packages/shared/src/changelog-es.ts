@@ -2,11 +2,30 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abre los editores de complementos compatibles en una ventana independiente y vuelve a acoplarlos sin perder tus cambios.",
+      "Prueba el tema de un complemento durante 15 segundos. Si no confirmas que quieres conservarlo, se restaura el tema anterior.",
+      "Pega en tu mensaje el enlace de una sesión de otro proyecto local para compartir un fragmento de la conversación.",
+      "Previsualiza una habilidad antes de importarla para un solo subagente personalizado. Los demás roles no la heredan.",
+      "Gestiona modelos y cambia los ajustes de conversación y comportamiento desde un navegador vinculado con control total.",
+      "Haz más desde un navegador vinculado: revisa planes, gestiona proyectos, tareas programadas y complementos, y usa el navegador integrado del ordenador.",
+      "Las conexiones del navegador y de los hosts remotos se recuperan solas tras la suspensión o un cambio de red.",
+      "Con el cuadro de mensaje vacío, pulsa Alt+Enter (Option+Enter en Mac) para enviar el primer mensaje normal en cola.",
+    ],
+  },
+  {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Invoca Session Experts versionados desde los plugins activados: su avatar y sus detalles aparecen junto al selector de permisos y la elección queda fijada al enviar el primer mensaje.",
       "Agent y PTC son los modos base, mientras que Plan y Goal comparten un único espacio de tarea exclusivo; escribe /plan o /goal, o usa el menú +, para fijar una ficha de tarea al inicio de un borrador que permanece en memoria hasta enviarlo.",
+      "Se conserva el historial de chats. Se retiran los modos personalizados y los planes y objetivos pendientes de la versión anterior se archivan sin reanudarse.",
+      "Pulsa Cmd+F en Mac o Ctrl+F en Windows y Linux para buscar en los mensajes cargados del chat actual. Usa Enter y Mayús+Enter para recorrer los resultados.",
+      "Arrastra el tamaño del contexto en el selector de modelos para reducir el límite de cada modelo ajustable hasta 128K. Haz doble clic para restablecerlo.",
+      "Envía los informes periódicos a una conversación existente con el mismo espacio de trabajo y modo.",
+      "Busca servicios de IA configurados por nombre, cuenta, URL o ID de modelo en Ajustes.",
+      "Abre el contexto de la sesión en la WebUI de la red local para ver la rama, los archivos modificados y el progreso de las tareas desde el móvil.",
     ],
   },
   {

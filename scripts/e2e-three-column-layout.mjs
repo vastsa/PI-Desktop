@@ -32,6 +32,7 @@ import { Host } from "./e2e/host.mjs";
 import { checkSidebarProjectMenuPlacement, checkSidebarRowStates } from "./e2e/sidebar-row-states.mjs";
 import { checkSidebarSettings } from "./e2e/sidebar-settings.mjs";
 import { checkSidebarFold } from "./e2e/sidebar-fold.mjs";
+import { checkSidebarResize } from "./e2e/sidebar-resize.mjs";
 import { checkSessionAutoArchive } from "./e2e/sidebar-session-archive.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -365,6 +366,12 @@ async function main() {
       cwd: appDir,
       env: {
         ...process.env,
+        HOME: profileDir,
+        USERPROFILE: profileDir,
+        XDG_CONFIG_HOME: join(profileDir, ".config"),
+        PI_CODING_AGENT_DIR: join(profileDir, ".pi", "agent"),
+        PI_DESKTOP_AGENTS_DIR: join(profileDir, ".agents"),
+        PI_DESKTOP_MCP_CONTROL: "0",
         PI_DESKTOP_DATA_DIR: dataDir,
         PI_DESKTOP_HOST_BIN: hostBinary,
         PI_DESKTOP_START_MAXIMIZED: "0",
@@ -533,17 +540,26 @@ async function main() {
       "work-panel toggle enabled",
     );
 
+    await cdp.evaluate(`window.__PI_DESKTOP__.skipStartupOverlays()`);
+    await waitFor(() => cdp.evaluate(`!document.querySelector(".startup-guide-overlay, .update-cards-layer")`), "startup overlays closed");
+
     if (process.argv.includes("--sidebar-archive")) {
-      // The standard automation hook keeps startup overlays out of this
-      // throwaway profile; the focused test still drives the real settings UI.
+      // The focused test drives the real settings UI at a stable viewport.
       await cdp.send("Emulation.setDeviceMetricsOverride", {
         width: 1360, height: 1100, deviceScaleFactor: 1, mobile: false,
       });
-      await cdp.evaluate(`window.__PI_DESKTOP__?.skipStartupOverlays?.()`);
-      await waitFor(() => cdp.evaluate(`!document.querySelector(".update-cards-scrim")`), "startup overlays suppressed");
       await checkSessionAutoArchive({ cdp, check, waitFor, sidebarSeed, closedArchive: true, artifactDir: process.env.PI_DESKTOP_LAYOUT_ARTIFACT_DIR });
       const failed = results.filter(entry => !entry.ok);
       console.log(`E2E-SIDEBAR-archive: ${results.length - failed.length}/${results.length} checks passed`);
+      cleanup();
+      clearTimeout(timeout);
+      process.exit(failed.length ? 1 : 0);
+    }
+
+    if (process.argv.includes("--sidebar-resize")) {
+      await checkSidebarResize({ cdp, check, waitFor, rig, measure, clickSidebarToggle });
+      const failed = results.filter(entry => !entry.ok);
+      console.log(`E2E-168: ${results.length - failed.length}/${results.length} checks passed`);
       cleanup();
       clearTimeout(timeout);
       process.exit(failed.length ? 1 : 0);

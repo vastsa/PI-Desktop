@@ -1199,6 +1199,11 @@ Status: Automated (unit / component / Electron E2E):
      the Skills toolbar has the same single primary action shape as MCP, with
      the concise New label; the level-specific Import action is available in
      each Skills group header.
+     With `F:\Python\sample_server\` selected, check that the project labels
+     and tooltips read `F:\Python\sample_server\.agents\skills` in Skills and
+     `F:\Python\sample_server\.agents\servers` in MCP. Import into the selected
+     project and verify the original project path reaches the host unchanged.
+     A read-only remote Skills header follows the remote directory's separators.
      On first paint confirm skeleton rows appear; on a later refresh confirm
      the rows already on screen stay and the list dims instead.
   3. Exercise the level filter and the search field. Confirm All / Global /
@@ -1560,17 +1565,15 @@ Status: Automated (unit / component / Electron E2E):
 ## US-UI-24b Release update cards and modal cooperation
 
 On 0.25.2 beta, open Settings → About and check that 0.25.2 is upcoming.
-Open its single 11-card stack, step back and forward, close at 11/11 and
-reopen at 1/11. Verify no stable seen id was saved. Repeat in English and
-Simplified Chinese with reduced motion. On stable, expect no upcoming badge
-and one automatic display even if the beta preview was opened.
-- In normal motion, verify Plan selection, expert submenu avatars and versions,
-  the selected draft chip and its hover card, the PTC explanation, queued model,
-  open compression choices, picked HTML attachment and scheduled chat. Check
-  that each holds the result, with no menu outside the stage or focus change.
-  Usage shows speed, cache rate and estimated cost together; changes, artifacts
-  and mobile comparisons are also static. Revisit a card to restart it. In
-  reduced motion, expect only the final states. No draft or settings change.
+Open the beta preview and verify no stable seen id was saved. On stable,
+expect no upcoming badge and one automatic display even after the preview.
+Walk the five cards forward and back, close at 5/5, and reopen at 1/5 from
+About. Repeat in English and Simplified Chinese with reduced motion.
+- Check Plan selection under +, chat find moving from 2/2 to 1/2, expert
+  selection and profile, one model shrinking from 256K to 128K while the
+  other stays at 256K, and the daily report replacing Auto. Revisit a card
+  to restart it. Reduced motion shows settled results without typing or
+  menus in transit. No example takes focus, changes a draft or saves a setting.
 - With 0.25.0-beta.3 already seen, walk the five 0.25.0-beta.5 cards in
   English and Simplified Chinese. Check the usage total (6,420), 14 days,
   Codex style, joined status and example Chrome profile. Examples are inert:
@@ -3103,6 +3106,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
   7. Drag the handle wide, double-click it, and confirm the width returns to the
      default 275px. Repeat after a minimum-width drag and on a squeezed window
      where the live cap is the binding bound.
+  8. With populated session groups, compare equal left and right divider
+     gestures. Trace steady movement separately from press and release.
+     Ordinary sidebar previews must avoid shell-wide style recalculation and
+     keep the separator value and visible width in sync at each step.
+  9. Reopen the sidebar after the panel has forced it closed. Drag narrower
+     and press Escape: the panel must give back the previewed space. Maximize
+     the panel and drag again; both columns must fill the window continuously.
 - **Expected**: The handle is discoverable on direct hover/focus without a
   full-height white/accent rail when the sidebar body is hovered, has no native
   window drag or text-selection side effect, and remains anchored to the press
@@ -3127,8 +3137,11 @@ PowerShell-launched fixture; activation must not restore the native outline.
 - **Acceptance**: A (app shell), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Unit/source-contract covered (`sidebar-preferences.test.mjs`,
-  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`); rendered desktop
-  drag and relaunch journey remains pending
+  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`). Run
+  `node scripts/e2e-three-column-layout.mjs --sidebar-resize` on a built desktop
+  for real pointer, keyboard, width sharing and performance checks. The trace
+  compares style work to the populated shell size, not a machine-specific
+  timing threshold. Full relaunch remains a manual check.
 
 ## E2E-170: Shell titlebars use borderless chrome
 

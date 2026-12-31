@@ -2,11 +2,30 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Desteklenen eklenti düzenleyicilerini ayrı bir pencereye taşıyıp değişikliklerinizi kaybetmeden yeniden panele yerleştirin.",
+      "Bir eklenti temasını 15 saniye deneyin. Onaylamazsanız önceki tema otomatik olarak geri yüklenir.",
+      "Başka bir yerel projedeki oturumun bağlantısını mesajınıza yapıştırarak konuşmadan bir alıntı paylaşın.",
+      "Bir beceriyi yalnızca bir özel alt aracı için içe aktarmadan önce önizleyin. Diğer roller bu beceriyi devralmaz.",
+      "Tam denetim yetkisi olan eşleştirilmiş bir tarayıcıdan modelleri yönetin, konuşma ve davranış ayarlarını değiştirin.",
+      "Eşleştirilmiş bir tarayıcıdan daha fazlasını yapın: planları inceleyin, projeleri, zamanlanmış görevleri ve eklentileri yönetin, bilgisayarın yerleşik tarayıcısını kullanın.",
+      "Tarayıcı ve uzak ana bilgisayar bağlantıları, uyku veya ağ değişikliği sonrasında kendiliğinden yeniden kurulur.",
+      "Mesaj alanı boşken Alt+Enter (Mac'te Option+Enter) tuşlarına basarak kuyruktaki ilk normal mesajı gönderin.",
+    ],
+  },
+  {
     version: "0.25.2",
-    date: "2026-12-22",
+    date: "2026-12-27",
     highlights: [
       "Etkin eklentilerden sürümlü Session Experts çağırın: avatarları ve uzman ayrıntıları izin seçicisinin yanında görünür ve ilk ileti gönderildiğinde seçim kilitlenir.",
       "Agent ve PTC temel modlardır; Plan ve Goal birbirini dışlayan tek görev yuvasını paylaşır. /plan veya /goal yazın ya da + menüsünü kullanarak gönderilene kadar yalnızca bellekte kalan taslağın başına bir görev işareti sabitleyin.",
+      "Sohbet geçmişiniz korunur. Özel modlar kaldırıldı. Önceki sürümde tamamlanmayan planlar ve hedefler sürdürülmeden arşivlenir.",
+      "Geçerli sohbette yüklenmiş mesajları aramak için Mac’te Cmd+F, Windows ve Linux’ta Ctrl+F tuşlarına basın. Enter ve Shift+Enter ile sonuçlar arasında gezinin.",
+      "Model seçicide bağlam boyutunu sürükleyerek ayarlanabilir her modelin sınırını 128K’ya kadar düşürün. Sıfırlamak için çift tıklayın.",
+      "Düzenli raporları çalışma alanı ve modu eşleşen mevcut bir sohbete gönderin.",
+      "Ayarlarda yapılandırılmış yapay zekâ hizmetlerini ad, hesap, URL veya model kimliğine göre arayın.",
+      "Telefonunuzdan LAN WebUI oturum bağlamını açarak dalı, değiştirilen dosyaları ve görev ilerlemesini görüntüleyin.",
     ],
   },
   {

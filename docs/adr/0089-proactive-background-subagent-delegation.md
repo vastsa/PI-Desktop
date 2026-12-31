@@ -3,9 +3,10 @@
 - Status: Superseded in part by
   [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md)
   (within-turn subagent lifetime, `TaskWait`, and shared Bash wait controls
-  replaced; proactive prompt guidance, builtin `explorer`/`fixer`, permission
-  scope, and concurrency cap 10 remain in effect; resumable delegations amended
-  by ADR 0279)
+  replaced; the proactive triggers in §2 are superseded by user-directed
+  delegation per runtime spec §5f; builtin `explorer`/`fixer`, permission
+  scope, and the per-session cap in §5 remain in effect; resumable delegations
+  amended by ADR 0279)
 - Date: 2026-08-16
 - Related: D201, D202, ADR 0062, ADR 0063, ADR 0048, ADR 0100, ADR 0279,
   E2E-142
@@ -56,16 +57,17 @@ workspace and scratch roots while Bash keeps the session's behavior.
 
 ### 5. Concurrency
 
-The running cap becomes 10 delegates per session, and `Task` fails with a tool
-error that tells the model to wait or stop first.
+As amended on 2026-12-27, the running cap is 64 delegates per session, up
+from 10. The cap applies across batches. At capacity, `Task` returns a tool
+error until a running delegate settles or is stopped.
 
 ## Consequences
 
 - Delegation becomes background orchestration: the parent implements while
   `explorer` searches and `code-reviewer` reviews, then converges with
   `TaskWait`.
-- Positive prompt triggers plus a lifecycle vocabulary are what make delegation
-  proactive rather than permitted-but-unused.
+- The original positive triggers have been superseded. Lifecycle guidance
+  explains how to coordinate delegates without prescribing when to use them.
 - A write-capable delegate is bounded by its definition's `permission` scope
   while host-core stays the authority, and old transcripts keep rendering
   through the existing delegate presentation.

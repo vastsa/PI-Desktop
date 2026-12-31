@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/app-store";
 import { api } from "../../lib/api";
+import { isRemoteClient } from "../../lib/client-surface";
 import { useRowBusy } from "../../hooks/use-row-busy";
 import { usePluginBrowseState } from "./browse-state";
 import { useMarketBrowse } from "./useMarketBrowse";
@@ -516,7 +517,8 @@ export function usePluginsPage() {
 
   const installPackage = () =>
     run(async () => {
-      await api.installPluginFromPackage();
+      const result = await api.installPluginFromPackage();
+      if (result.canceled) return;
       await refreshPlugins();
       showToast(t("plugins.installPackageDone"), { variant: "success" });
     });
@@ -735,6 +737,8 @@ export function usePluginsPage() {
     { key: "checkUpdates", run: checkUpdates },
     { key: "applyAutoUpdates", run: applyAutoUpdates },
     { key: "installPackage", run: installPackage },
+    // The rest start from a folder on the computer.
+    ...(isRemoteClient() ? [] : [
     { key: "loadDev", run: loadDev },
     { key: "importExtension", run: importExtension },
     {
@@ -743,6 +747,7 @@ export function usePluginsPage() {
         setTemplatePick(TEMPLATE_IDS[0]);
       },
     },
+    ]),
   ];
 
   const installTarget = activeVersion?.version || detail?.latestVersion;

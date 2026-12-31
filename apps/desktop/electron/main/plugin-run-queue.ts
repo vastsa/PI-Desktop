@@ -10,12 +10,16 @@ export type RunChannel = {
   projectId?: string;
   boundary(): Promise<void>;
   beforeTurn(): Promise<string[]>;
+  dispatched(turn: number): void;
   hasPending(): boolean;
   emit(event: Omit<PluginRunEvent, "runId">): void;
   seal(): void;
+  cleaning(): void;
 };
 
 type Start = (channel: RunChannel) => () => Promise<PluginRunResult>;
+type RunMessage = { id: string; content: string };
+type AbortReason = "cancelled" | "timeout";
 type Job = {
   status: PluginRunStatus;
   imageChars: number;
@@ -25,8 +29,12 @@ type Job = {
   resolve: (result: PluginRunResult) => void;
   timer: ReturnType<typeof setTimeout>;
   wake?: () => void;
-  sealed: boolean;
-  inbox: string[];
+  phase: "executing" | "sealed" | "cleaning";
+  executionAbort?: AbortReason;
+  inbox: RunMessage[];
+  staged: RunMessage[];
+  lastDispatchedTurn: number;
+  maxTurns: number;
   remaining: number;
   slots: number;
 };
@@ -48,7 +56,7 @@ export class PluginRunQueue {
     for (const job of this.live.values()) this.abort(job, "cancelled");
   }
 
-  control(input: PluginRunControl, permitted: (path: string) => boolean) {
+  control(input: PluginRunControl, permitted: (path: string) => boolean): PluginRunStatus {
     const { action, runId } = input;
     const job = this.live.get(runId);
     if (!job) {
@@ -61,13 +69,16 @@ export class PluginRunQueue {
     if (action !== "stop" && job.channel.projectPath && !permitted(job.channel.projectPath)) reject("PERMISSION_DENIED");
     if (action === "status") return { ...job.status };
     if (action === "stop") this.abort(job, "cancelled");
-    else if (job.sealed || job.controller.signal.aborted) reject("CONFLICT");
+    else if (job.phase !== "executing" || job.status.state === "stopping") reject("CONFLICT");
     else if (action === "send") {
+      if (job.lastDispatchedTurn >= job.maxTurns) reject("CONFLICT");
       const size = input.messages.reduce((n, m) => n + m.content.length, 0);
       if (size > job.remaining || input.messages.length > job.slots) reject("LIMIT_EXCEEDED");
       job.remaining -= size;
       job.slots -= input.messages.length;
-      job.inbox.push(...input.messages.map(m => m.content));
+      const messages = input.messages.map(({ content }) => ({ id: randomUUID(), content }));
+      job.inbox.push(...messages);
+      return { ...job.status, acceptedMessageIds: messages.map(({ id }) => id) };
     } else if (action === "pause" && job.status.state === "running") this.state(job, "paused");
     else if (action === "resume" && job.status.state === "paused") {
       this.state(job, "running");
@@ -96,10 +107,22 @@ export class PluginRunQueue {
       },
       async beforeTurn() {
         await channel.boundary();
-        return job.inbox.splice(0);
+        signal.throwIfAborted();
+        const batch = job.inbox.splice(0);
+        job.staged.push(...batch);
+        return batch.map(({ content }) => content);
+      },
+      dispatched(turn) {
+        if (job.phase !== "executing" || turn <= job.lastDispatchedTurn) return;
+        job.lastDispatchedTurn = turn;
+        job.staged.length = 0;
       },
       hasPending: () => job.inbox.length > 0,
-      seal: () => { job.sealed = true; },
+      seal: () => { if (job.phase === "executing") job.phase = "sealed"; },
+      cleaning: () => {
+        job.phase = "cleaning";
+        clearTimeout(job.timer);
+      },
       emit: event => {
         if (!this.disposed && (!signal.aborted || event.type === "state")) notify?.({ ...event, runId });
       },
@@ -110,7 +133,8 @@ export class PluginRunQueue {
     const job: Job = {
       status: { runId, agentId: input.agentId, state: "queued" }, controller, channel, execute, resolve,
       imageChars,
-      sealed: false, inbox: [], slots: 512 - input.messages.length,
+      phase: "executing", inbox: [], staged: [], lastDispatchedTurn: 0, maxTurns: input.maxTurns ?? 8,
+      slots: 512 - input.messages.length,
       remaining: 200000 - input.messages.reduce((n, m) => n + m.content.length, 0),
       timer: setTimeout(() => this.abort(job, "timeout"), input.timeoutMs),
     };
@@ -125,9 +149,11 @@ export class PluginRunQueue {
     job.channel.emit({ type: "state", state });
   }
 
-  private abort(job: Job, reason: string) {
-    if (job.controller.signal.aborted) return;
+  private abort(job: Job, reason: AbortReason) {
+    if (job.controller.signal.aborted || job.phase === "cleaning" || job.status.state === "stopping") return;
     const queued = job.status.state === "queued";
+    // A save confirmation can still be interrupted without changing the inference outcome.
+    if (job.phase === "executing") job.executionAbort = reason;
     this.state(job, "stopping");
     job.controller.abort(reason);
     job.wake?.();
@@ -135,11 +161,13 @@ export class PluginRunQueue {
   }
 
   private failure(job: Job, error?: unknown): PluginRunResult {
-    const signal = job.controller.signal;
-    const stopReason = signal.aborted ? signal.reason === "timeout" ? "timeout" : "cancelled"
-      : record(error) && ["DENIED", "PERMISSION_DENIED"].includes(String(error.code ?? error.errorCode)) ? "denied" : "failed";
-    return { runId: job.status.runId, text: "", stopReason, turns: 0, toolCalls: 0,
-      usage: { inputTokens: 0, outputTokens: 0, incomplete: true } };
+    const code = record(error) ? (typeof error.errorCode === "string" ? error.errorCode : error.code) : undefined;
+    const denied = code === "PERMISSION_DENIED" || code === "DENIED";
+    const failureCode = denied ? "PERMISSION_DENIED"
+      : code === "MODEL_UNAVAILABLE" || code === "CONTEXT_UNAVAILABLE" ? code : "RUN_FAILED";
+    return { runId: job.status.runId, text: "", stopReason: job.executionAbort ?? (denied ? "denied" : "failed"),
+      turns: 0, toolCalls: 0, usage: { inputTokens: 0, outputTokens: 0, incomplete: true },
+      ...(!job.executionAbort && { error: { code: failureCode, stage: code === "CONTEXT_UNAVAILABLE" ? "context" : "setup", retryable: false } }) };
   }
 
   private drain() {
@@ -177,8 +205,9 @@ export class PluginRunQueue {
 
   private finish(job: Job, result: PluginRunResult) {
     clearTimeout(job.timer);
-    const { signal } = job.controller;
-    if (signal.aborted) result = { ...result, stopReason: signal.reason === "timeout" ? "timeout" : "cancelled" };
+    if (job.executionAbort) result = { ...result, stopReason: job.executionAbort };
+    const undeliveredMessageIds = [...job.staged, ...job.inbox].map(({ id }) => id);
+    if (undeliveredMessageIds.length) result = { ...result, pendingMessageCount: undeliveredMessageIds.length, undeliveredMessageIds };
     const id = job.status.runId;
     this.live.delete(id);
     job.status.result = result;

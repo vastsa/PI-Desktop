@@ -1,6 +1,6 @@
 # ADR 0166: Parent-judged subagent lifetime
 
-- Status: Superseded in part by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (durable turn keep-open, `TaskWait` heartbeat, and parent-error abort replaced by cross-turn `SubagentScheduler` auto-delivery; no idle/duration watchdogs and concurrency cap 10 remain)
+- Status: Superseded in part by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (durable turn keep-open, `TaskWait` heartbeat, and parent-error abort replaced by cross-turn `SubagentScheduler` auto-delivery; no idle/duration watchdogs and the per-session cap from ADR 0089 remain)
 - Date: 2026-09-06
 - Related: D328, ADR 0089, ADR 0119, ADR 0129, GitHub #44 follow-on
 
@@ -16,7 +16,7 @@ prompting the model to wait longer cannot fix an event loop it cannot run.
 
 Do not time-kill a delegate: idle and duration watchdogs are not armed, though
 `idle-timeout` / `max-duration` still parse as inert so old documents load,
-explicit `maxTurns` remains a backstop, and concurrency stays capped at 10. Do
+explicit `maxTurns` remains a backstop, and ADR 0089 governs concurrency. Do
 not abort on parent idle: `agent_end` / `turn_end` with running delegates are
 swallowed and the durable turn stays open, while user Stop, `TaskStop`, runtime
 dispose, and a parent fatal error (D352 / ADR 0189) still abort. Deliver the

@@ -7,6 +7,7 @@ import type {
   UiMessage,
   QueuedTurnSummary,
 } from "@pi-desktop/shared";
+import { referenceInputFor } from "../../lib/composer-reference-input";
 import { api } from "../../lib/api";
 import { isDraftAttachmentPath } from "../../lib/composer-draft-cache";
 import { expertsApi } from "../../features/experts/experts-api";
@@ -85,6 +86,7 @@ export function createQueueSlice({
   | "moveQueuedPrompt"
   | "editQueuedPrompt"
   | "sendQueuedNow"
+  | "sendFirstQueuedNow"
   | "refreshQueuedPrompts"
   | "applyQueueChanged"
   | "sendPrompt"
@@ -93,7 +95,18 @@ export function createQueueSlice({
 > {
   const queuedDrafts = new Map<string, ComposerDraftSnapshot>();
   const pendingSubmissions = new Set<string>();
+  const pendingFollowUps = new Map<string, { draft?: ComposerDraftSnapshot; promote: boolean }>();
   const queueRefreshes = new Map<string, object>();
+
+  function canSendImmediately(sessionId: string, draft?: ComposerDraftSnapshot): boolean {
+    const state = get();
+    const target = state.sessions.find(session => session.id === sessionId);
+    if (!target || isRemoteSession(target) || target.source === "pi-native") return false;
+    return sessionAllows(target, "canPrompt") && sessionAllows(target, "canSteer") &&
+      (!draft?.fileReferences.some(reference => reference.kind !== "task") || sessionAllows(target, "canAttach")) &&
+      state.pendingPlans[sessionId]?.status !== "pending" && state.planCheckpoints?.[sessionId]?.status !== "pending" &&
+      !useExpertsStore.getState().hasPendingConfirmation(sessionId);
+  }
 
   function resetAcceptedGoalInput(sessionId: string, selection: number): void {
     if ((runtime.sessionModeSelections.get(sessionId) ?? 0) !== selection) return;
@@ -178,14 +191,7 @@ export function createQueueSlice({
       if (!sessionId) return false;
       const target = get().sessions.find((session) => session.id === sessionId);
       if (isRemoteSession(target) || sessionId.startsWith("remote:")) return false;
-      const nonTaskReferences = draft?.fileReferences.filter((reference) => reference.kind !== "task") ?? [];
-      if (immediateSend && (
-        !target || target.source === "pi-native" ||
-        !sessionAllows(target, "canPrompt") || !sessionAllows(target, "canSteer") ||
-        (nonTaskReferences.length && !sessionAllows(target, "canAttach")) ||
-        get().pendingPlans[sessionId]?.status === "pending" ||
-        useExpertsStore.getState().hasPendingConfirmation(sessionId)
-      )) return false;
+      if (immediateSend && !canSendImmediately(sessionId, draft)) return false;
       const startGoal = target?.mode === "goal" ||
         Boolean(draft?.fileReferences.some((reference) => reference.kind === "task" && reference.path === "goal"));
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -204,12 +210,15 @@ export function createQueueSlice({
         draft: queuedDraft,
         createdAt: Date.now(),
       };
+      const admission = { draft: queuedDraft, promote: false };
+      if (!immediateSend) pendingFollowUps.set(item.id, admission);
       set((state) => ({
         queuedPrompts: enqueueQueuedPrompt(state.queuedPrompts, item),
       }));
       const attachments = promptAttachmentsFromDraft(queuedDraft.fileReferences);
       return api
         .queuePrompt({
+          ...referenceInputFor(draft),
           sessionId,
           content,
           startGoal,
@@ -219,15 +228,18 @@ export function createQueueSlice({
         .then((entry) => {
           // Promoted rows cannot be edited and may already have drained. A
           // degraded promotion stays editable, so keep its original snapshot.
-          if (!immediateSend || entry.promotion === "degraded") queuedDrafts.set(entry.id, queuedDraft);
-          set((state) => ({
-            queuedPrompts: removeQueuedPrompt(
-              state.queuedPrompts,
-              sessionId,
-              item.id,
-            ),
-          }));
-          void get().refreshQueuedPrompts(sessionId);
+          const waiting = entry.sessionId === sessionId && entry.position !== 0 && !immediateSend;
+          if (waiting || entry.promotion === "degraded") queuedDrafts.set(entry.id, queuedDraft);
+          set((state) => {
+            const queues = removeQueuedPrompt(state.queuedPrompts, sessionId, item.id);
+            if (!waiting || queuedPromptForSession(queues, sessionId, entry.id)) return { queuedPrompts: queues };
+            return { queuedPrompts: enqueueQueuedPrompt(queues, toQueuedPrompt(entry)) };
+          });
+          if (waiting && admission.promote && get().activeSessionId === sessionId) {
+            void get().sendQueuedNow(entry.id).then(() => get().refreshQueuedPrompts(sessionId));
+          } else {
+            void get().refreshQueuedPrompts(sessionId);
+          }
           if (startGoal) resetAcceptedGoalInput(sessionId, selection);
           return true;
         })
@@ -246,7 +258,8 @@ export function createQueueSlice({
             { variant: "error" },
           );
           return false;
-        });
+        })
+        .finally(() => pendingFollowUps.delete(item.id));
     },
 
     removeQueuedPrompt: async (promptId) => {
@@ -329,6 +342,18 @@ export function createQueueSlice({
       }
     },
 
+    sendFirstQueuedNow: async (sessionId) => {
+      const state = get();
+      if (state.activeSessionId !== sessionId) return;
+      const item = state.queuedPrompts[sessionId]?.find(row =>
+        !isPromotedQueuedPrompt(row) && !row.deliveryUncertain &&
+        (!isPendingQueuedPrompt(row) || pendingFollowUps.has(row.id)),
+      );
+      if (item && !isPendingQueuedPrompt(item)) return state.sendQueuedNow(item.id);
+      const admission = pendingFollowUps.get(item?.id ?? `session:${sessionId}`);
+      if (admission && canSendImmediately(sessionId, admission.draft)) admission.promote = true;
+    },
+
     sendQueuedNow: async (promptId) => {
       const sessionId = get().activeSessionId;
       if (!sessionId) return;
@@ -337,7 +362,8 @@ export function createQueueSlice({
         sessionId,
         promptId,
       );
-      if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
+      if (!item || item.deliveryUncertain || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item) ||
+          !canSendImmediately(sessionId, item.draft)) {
         return;
       }
       const promotion = `promote:${sessionId}:${promptId}`;
@@ -394,15 +420,15 @@ export function createQueueSlice({
     steerPrompt: async (content, draft) => {
       const state = get();
       const sessionId = state.activeSessionId;
-      if (!sessionAllows(state.sessions.find((session) => session.id === sessionId), "canSteer")) return false;
-      if (sessionId && useExpertsStore.getState().hasPendingConfirmation(sessionId)) {
-        get().showToast(i18n.t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+      if (!sessionId || !canSendImmediately(sessionId, draft)) {
+        if (sessionId && useExpertsStore.getState().hasPendingConfirmation(sessionId)) {
+          get().showToast(i18n.t("errors.EXPERT_CONFIRMATION_PENDING"), { variant: "info" });
+        }
         return false;
       }
-      const status = sessionId ? state.agentStatuses[sessionId] : undefined;
+      const status = state.agentStatuses[sessionId];
       const expectedTurnId = status?.currentTurnId;
-      if (!sessionId || state.pendingPlans[sessionId]?.status === "pending") return false;
-      if (!expectedTurnId || !state.runningSessions[sessionId]) {
+      if (!expectedTurnId || !state.runningSessions[sessionId] || status.activity?.phase === "compacting") {
         // agent_end leaves the request running while a report is pending,
         // without a foreground turn. Unrelated daemons do not count.
         // Admission must be atomic; never follow a rejected direct steer with a push.
@@ -419,6 +445,7 @@ export function createQueueSlice({
       runtime.insertOptimisticUserMessage(sessionId, message);
       try {
         const receipt = await api.steer({
+          ...referenceInputFor(sessionId.startsWith("remote:") ? undefined : draft),
           sessionId, expectedTurnId, content, messageId: message.id,
           attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],
         });
@@ -486,6 +513,8 @@ export function createQueueSlice({
       const submissionKey = sessionId ? `session:${sessionId}` : "draft";
       if (pendingSubmissions.has(submissionKey)) return false;
       pendingSubmissions.add(submissionKey);
+      const preparing = { draft, promote: false };
+      if (!immediateSend && sessionId && get().runningSessions[sessionId]) pendingFollowUps.set(submissionKey, preparing);
       let materializedKey: string | undefined;
       try {
         if (sessionId && get().pendingPlans[sessionId]?.status === "pending") {
@@ -543,6 +572,8 @@ export function createQueueSlice({
             get().showToast(i18n.t("chat.nativeSessionBusy"), { variant: "info" });
             return false;
           }
+          pendingFollowUps.delete(submissionKey);
+          if (preparing.promote && get().activeSessionId === sessionId && canSendImmediately(sessionId, draft)) immediateSend = true;
           const accepted = await get().enqueuePrompt(content, draft, sessionId, immediateSend === true);
           if (accepted) onAccepted?.(sessionId);
           return accepted;
@@ -632,6 +663,7 @@ export function createQueueSlice({
             return false;
           }
           await api.prompt({
+            ...referenceInputFor(isRemoteSession(current) ? undefined : draft),
             sessionId,
             content,
             startGoal,
@@ -698,6 +730,7 @@ export function createQueueSlice({
         get().showToast(detail, { variant: "error" });
         return false;
       } finally {
+        pendingFollowUps.delete(submissionKey);
         pendingSubmissions.delete(submissionKey);
         if (materializedKey) pendingSubmissions.delete(materializedKey);
       }
