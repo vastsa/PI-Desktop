@@ -48,3 +48,16 @@ test("preflight rejects a plugin-manifest author object in the catalog", () => {
     errors.join("\n"),
   );
 });
+
+test("preflight distinguishes missing and blank authors from invalid types", () => {
+  for (const [author, message] of [
+    [undefined, "author is required"],
+    [null, "author is required"],
+    ["", "author must not be blank"],
+    ["  \t ", "author must not be blank"],
+    [42, "author must be a string"],
+  ]) {
+    const plugin = { id: "demo.hello", author, versions: [packageFields] };
+    assert.deepEqual(validateCatalog(catalog(plugin)), [`demo.hello: ${message}`]);
+  }
+});

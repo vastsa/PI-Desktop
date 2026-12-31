@@ -404,7 +404,8 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Expected**: The failure is classified as catalog data, fetch/cache,
   host comparison, IPC propagation, or renderer presentation before code is
   changed; the preflight reports every missing checksum, URL, package size, or
-  permissions field; an incomplete release may be shown for discovery but is
+  permissions field and distinguishes a missing or blank author from a
+  non-string author; an incomplete release may be shown for discovery but is
   not installable; a valid `0.5.1` is detected regardless of catalog ordering;
   the final fix includes a regression test for the diagnosed boundary.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md`,
