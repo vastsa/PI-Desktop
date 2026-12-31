@@ -28,11 +28,11 @@ async function withTopbar(work) {
       "/src/components/ConversationTopbar.tsx",
     );
     const { useAppStore } = await server.ssrLoadModule("/src/stores/app-store.ts");
-    const { remoteEn } = await server.ssrLoadModule("/src/locales/remote.ts");
+    const { loadRendererResources } = await server.ssrLoadModule("/src/lib/renderer-catalogs.ts");
     const i18n = createInstance();
     await i18n.init({
       lng: "en",
-      resources: { en: { translation: catalogs.en, remote: remoteEn } },
+      resources: await loadRendererResources("en"),
     });
 
     const render = (state, sidebarCollapsed = false) => {

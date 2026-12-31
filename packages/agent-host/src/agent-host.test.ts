@@ -1806,7 +1806,7 @@ describe("AgentHost approvals and inputs", () => {
     expect(received.at(-1)?.kind).toBe("input.resolved");
   });
 
-  it("does not emit input.requested or leak payloads for local-only expert_confirmation_request events", async () => {
+  it("announces an expert confirmation without its content", async () => {
     const { host, received } = build();
     await host.startTurn(controller, {
       sessionId: "s1",
@@ -1836,8 +1836,7 @@ describe("AgentHost approvals and inputs", () => {
         },
       }),
     );
-    expect(received.slice(beforeCount).filter((e) => e.kind === "input.requested")).toEqual([]);
-    expect(received.length).toBe(beforeCount);
+    expect(received.slice(beforeCount).map(({ kind, payload }) => [kind, payload])).toEqual([["session.changed", {}]]);
     expect(host.getTurn("rt_1").status).toBe("running");
   });
 });

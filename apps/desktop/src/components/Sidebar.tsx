@@ -74,16 +74,7 @@ import type {
   ProjectSort,
   SessionSort,
 } from "../lib/sidebar-preferences";
-import {
-  clampSidebarWidth,
-  SIDEBAR_WIDTH_MAX,
-  SIDEBAR_WIDTH_MIN,
-} from "../lib/sidebar-preferences";
-import {
-  SIDEBAR_RESIZE_STEP,
-  sidebarPointerResize,
-  sidebarResetWidth,
-} from "../lib/sidebar-resize";
+import { SidebarResizeFrame, type SidebarResizeProps } from "./SidebarResizeFrame";
 import { BrandLogo } from "./BrandLogo";
 import { SidebarFooter, SidebarPrimaryNav } from "./SidebarNavigation";
 import {
@@ -142,15 +133,6 @@ type ProjectEntry = {
 /** Private MIME so a sidebar session drag is never mistaken for an OS file drop. */
 const SESSION_DRAG_MIME = "application/x-pi-desktop-session";
 
-type SidebarResizeState = {
-  pointerId: number;
-  startX: number;
-  startWidth: number;
-  currentWidth: number;
-  frame: number;
-  handle: HTMLDivElement;
-};
-
 type ProjectReorderPointerState = {
   pointerId: number;
   projectKey: string;
@@ -167,10 +149,6 @@ type ProjectReorderPointerState = {
   onUp: (event: PointerEvent) => void;
   onCancel: (event: PointerEvent) => void;
 };
-
-function clearSidebarResizeStyles(): void {
-  document.documentElement.removeAttribute("data-sidebar-resizing");
-}
 
 function projectName(path: string, fallback?: string) {
   if (fallback?.trim()) return fallback.trim();
@@ -215,22 +193,13 @@ export function Sidebar({
   onToggleSidebar,
   onNewTask,
   sidebarToggleShortcut,
-  sidebarWidth,
-  widthMax = SIDEBAR_WIDTH_MAX,
-  onWidthChange,
-  onWidthCommit,
-  onResizeCollapse,
   className,
   onAnimationEnd,
-}: {
+  ...resizeProps
+}: SidebarResizeProps & {
   onToggleSidebar: () => void;
   onNewTask: () => void;
   sidebarToggleShortcut: string;
-  sidebarWidth: number;
-  widthMax?: number;
-  onWidthChange: (width: number) => void;
-  onWidthCommit: (width: number) => void;
-  onResizeCollapse: () => void;
   className?: string;
   onAnimationEnd?: ReactAnimationEventHandler<HTMLElement>;
 }) {
@@ -330,7 +299,6 @@ export function Sidebar({
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [dropProjectKey, setDropProjectKey] = useState<string | null>(null);
   const [projectsDropActive, setProjectsDropActive] = useState(false);
-  const [sidebarResizing, setSidebarResizing] = useState(false);
   const [draggingProjectKey, setDraggingProjectKey] = useState<string | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{ key: string; insertAfter: boolean } | null>(null);
   const [windowFocused, setWindowFocused] = useState(true);
@@ -339,7 +307,6 @@ export function Sidebar({
   const menuFirstItemRef = useRef<HTMLButtonElement | null>(null);
   const floatingMenuRef = useRef<HTMLDivElement | null>(null);
   const sessionPrefetchTimerRef = useRef<number | undefined>(undefined);
-  const sidebarResizeRef = useRef<SidebarResizeState | null>(null);
   const projectReorderRef = useRef<ProjectReorderPointerState | null>(null);
   const suppressProjectTitleClickRef = useRef(false);
   const projectEntriesRef = useRef<ProjectEntry[]>([]);
@@ -348,129 +315,6 @@ export function Sidebar({
     targetKey: string,
     insertAfter: boolean,
   ) => void>(() => {});
-
-  const finishSidebarResize = useCallback((cancelled: boolean, collapse = false) => {
-    const state = sidebarResizeRef.current;
-    if (!state) return;
-    if (collapse) {
-      // Keep the previewed width for the exit animation and persist nothing:
-      // the shell restores the preferred expanded width on reopen.
-    } else if (cancelled) {
-      onWidthChange(state.startWidth);
-    } else {
-      onWidthChange(state.currentWidth);
-      onWidthCommit(state.currentWidth);
-    }
-    sidebarResizeRef.current = null;
-    if (state.frame) cancelAnimationFrame(state.frame);
-    clearSidebarResizeStyles();
-    if (state.handle.hasPointerCapture(state.pointerId)) {
-      state.handle.releasePointerCapture(state.pointerId);
-    }
-    setSidebarResizing(false);
-    if (collapse) onResizeCollapse();
-  }, [onResizeCollapse, onWidthChange, onWidthCommit]);
-
-  const startSidebarResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || sidebarResizeRef.current) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.currentTarget.focus({ preventScroll: true });
-    // Anchor to the rendered width so pressing the handle never resizes the
-    // column; the live budget only limits where the gesture may land.
-    const startWidth = clampSidebarWidth(sidebarWidth);
-    sidebarResizeRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth,
-      currentWidth: startWidth,
-      frame: 0,
-      handle: event.currentTarget,
-    };
-    setSidebarResizing(true);
-    document.documentElement.setAttribute("data-sidebar-resizing", "true");
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, [sidebarWidth, widthMax]);
-
-  const moveSidebarResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const state = sidebarResizeRef.current;
-    if (!state || state.pointerId !== event.pointerId) return;
-    const result = sidebarPointerResize({
-      startWidth: state.startWidth,
-      deltaX: event.clientX - state.startX,
-      maxWidth: widthMax,
-    });
-    if (result.type === "collapse") {
-      finishSidebarResize(true, true);
-      return;
-    }
-    state.currentWidth = result.width;
-    if (state.frame) return;
-    state.frame = requestAnimationFrame(() => {
-      if (sidebarResizeRef.current !== state) return;
-      state.frame = 0;
-      onWidthChange(state.currentWidth);
-    });
-  }, [finishSidebarResize, onWidthChange, widthMax]);
-
-  const endSidebarResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (sidebarResizeRef.current?.pointerId !== event.pointerId) return;
-    finishSidebarResize(false);
-  }, [finishSidebarResize]);
-
-  const cancelSidebarResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (sidebarResizeRef.current?.pointerId !== event.pointerId) return;
-    finishSidebarResize(true);
-  }, [finishSidebarResize]);
-
-  const handleSidebarResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const currentWidth = clampSidebarWidth(sidebarWidth, widthMax);
-    const nextWidth = event.key === "Home"
-      ? SIDEBAR_WIDTH_MIN
-      : event.key === "End"
-        ? clampSidebarWidth(widthMax, widthMax)
-        : clampSidebarWidth(
-            currentWidth + (event.key === "ArrowRight" ? SIDEBAR_RESIZE_STEP : -SIDEBAR_RESIZE_STEP),
-            widthMax,
-          );
-    if (nextWidth === currentWidth) return;
-    onWidthCommit(nextWidth);
-  }, [onWidthCommit, sidebarWidth, widthMax]);
-
-  /**
-   * Double-click reset: the shell's default width, clamped by the live
-   * three-column budget. A pointer gesture that is somehow still open is
-   * dropped first so its release cannot overwrite the reset.
-   */
-  const resetSidebarWidth = useCallback(() => {
-    if (sidebarResizeRef.current) finishSidebarResize(true);
-    onWidthCommit(sidebarResetWidth(widthMax));
-  }, [finishSidebarResize, onWidthCommit, widthMax]);
-
-  useEffect(() => {
-    if (!sidebarResizing) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      finishSidebarResize(true);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finishSidebarResize, sidebarResizing]);
-
-  useEffect(() => {
-    return () => {
-      const state = sidebarResizeRef.current;
-      if (!state) return;
-      if (state.frame) cancelAnimationFrame(state.frame);
-      onWidthChange(state.startWidth);
-      clearSidebarResizeStyles();
-      sidebarResizeRef.current = null;
-    };
-  }, [onWidthChange]);
 
   // Mirror window focus onto the sidebar; a blurred window can keep CSS :hover
   // latched on the row under the cursor.
@@ -596,9 +440,7 @@ export function Sidebar({
       // Right-click must not dismiss first; contextmenu handlers reopen create menus.
       if (e.button === 2 || (e.pointerType === "mouse" && e.buttons === 2)) return;
       const target = e.target as Node;
-      if ((target as Element)?.closest?.(
-        ".sidebar-popover, .sidebar-row-menu, .notification-popover-portaled",
-      )) return;
+      if ((target as Element)?.closest?.(".sidebar-popover, .sidebar-row-menu")) return;
       closeMenus(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -2440,7 +2282,8 @@ export function Sidebar({
   };
 
   return (
-    <aside
+    <SidebarResizeFrame
+      {...resizeProps}
       className={cx("sidebar", "sidebar-surface", className)}
       data-window-blur={windowFocused ? undefined : "true"}
       onAnimationEnd={onAnimationEnd}
@@ -2708,24 +2551,6 @@ export function Sidebar({
           onError={reportError}
         />
       ) : null}
-      <div
-        className={cx("sidebar-resize-handle no-drag", sidebarResizing && "is-resizing")}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t("nav.resizeSidebar")}
-        aria-valuemin={SIDEBAR_WIDTH_MIN}
-        aria-valuemax={clampSidebarWidth(widthMax, widthMax)}
-        aria-valuenow={clampSidebarWidth(sidebarWidth, widthMax)}
-        aria-valuetext={t("nav.sidebarWidth", { width: clampSidebarWidth(sidebarWidth, widthMax) })}
-        tabIndex={0}
-        onPointerDown={startSidebarResize}
-        onPointerMove={moveSidebarResize}
-        onPointerUp={endSidebarResize}
-        onPointerCancel={cancelSidebarResize}
-        onLostPointerCapture={cancelSidebarResize}
-        onKeyDown={handleSidebarResizeKeyDown}
-        onDoubleClick={resetSidebarWidth}
-      />
-    </aside>
+    </SidebarResizeFrame>
   );
 }

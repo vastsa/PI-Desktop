@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Agent policy mirror check: AGENTS.md and CLAUDE.md must stay in sync.
+ * Agent policy check: AGENTS.md and CLAUDE.md must stay in sync, name only
+ * paths that exist, and reach the agent whole.
  *
  * Usage:
  *   node scripts/check-agent-policy-sync.mjs
@@ -17,15 +18,19 @@
  *      as the Claude Code mirror that must stay synchronized.
  *   4. Shared non-negotiable policy anchors appear in both files (normalized
  *      whitespace, case-insensitive).
+ *   5. Repository paths quoted in either file exist.
+ *   6. The agent runtime loads every scoped AGENTS.md chain without a cut.
  *
  * When policy text changes:
  *   - update the affected file(s) so the non-negotiables remain aligned;
  *   - bump the `Policy-Sync:` token in BOTH files to the same new value;
  *   - run `pnpm check:agent-policy`.
  */
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { loadProjectInstructions } from "../packages/agent-runtime/src/project-instructions.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const failures = [];
@@ -213,6 +218,28 @@ if (agentsRaw && claudeRaw) {
         `policy anchor \`${anchor.id}\`: present in AGENTS.md but missing from CLAUDE.md — update the Claude Code mirror and bump Policy-Sync in both files`,
       );
     }
+  }
+
+  const quotedPath = /`((?:\.github|apps|crates|docs|examples|packages|scripts)\/(?!\.{3})[^`\s*<>{}]+)`/g;
+  for (const [label, text] of [["AGENTS.md", agentsRaw], ["CLAUDE.md", claudeRaw]]) {
+    for (const [, quoted] of text.matchAll(quotedPath)) {
+      if (!existsSync(path.join(root, quoted))) failures.push(`${label}: \`${quoted}\` does not exist`);
+    }
+  }
+}
+
+// Ask the real loader. It cuts a chain that exceeds its byte budget and skips
+// every scoped file after the cut, so those rules would never reach an agent.
+const scopedFiles = execFileSync("git", ["ls-files", "--", ":(glob)**/AGENTS.md"], { cwd: root, encoding: "utf8" })
+  .split("\n")
+  .filter(Boolean);
+for (const file of scopedFiles) {
+  const { entries = [] } = (await loadProjectInstructions(root, file)) ?? {};
+  const cut = entries.find(({ content }) => content.includes("[PI-Desktop truncated "));
+  if (cut || !entries.some(({ source }) => source === file)) {
+    failures.push(
+      `${file}: its instruction chain exceeds the agent runtime budget${cut ? `, which cuts ${cut.source}` : ""}; shorten the chain`,
+    );
   }
 }
 

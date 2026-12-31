@@ -6,6 +6,7 @@
  */
 
 import { BrowserWindow } from "electron";
+import { IPC } from "@pi-desktop/shared";
 import { randomUUID } from "node:crypto";
 import { onConfirmedQuit } from "./bootstrap/confirmed-quit";
 import { PvRecorderBackend, checkMicrophonePermission, requestMicrophonePermission } from "./audio-backend";
@@ -95,7 +96,7 @@ export class VoiceService {
 
     // Forward state changes to renderer
     this.controller.on("stateChange", (state: VoiceState) => {
-      this.sendToRenderer("voice:stateChanged", state);
+      this.sendToRenderer(IPC.event.voiceStateChanged, state);
       if (TERMINAL_VOICE_PHASES.has(state.phase)) {
         this.releaseCurrentMicrophoneLease();
         this.scheduleModelIdleUnload();
@@ -201,7 +202,7 @@ export class VoiceService {
     await this.ensureRuntime();
     const gen = this.modelManager!.download(modelId);
     for await (const progress of gen) {
-      this.sendToRenderer("voice:modelProgress", { modelId, progress });
+      this.sendToRenderer(IPC.event.voiceModelProgress, { modelId, progress });
     }
   }
 

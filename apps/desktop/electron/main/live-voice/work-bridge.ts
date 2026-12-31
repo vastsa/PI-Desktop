@@ -38,6 +38,7 @@ import type { AgentHostBridge } from "../agent-host-bridge";
 import { DESKTOP_PRINCIPAL } from "../agent-host-bridge";
 import type { VendorOAuth } from "../oauth";
 import { LiveWorkSelectionRegistry, type LiveWorkSelectionEntry } from "./work-selections";
+import { createWorkSessionResolver, type WorkAuthorization } from "./work-scope";
 import { subscribeLiveSessionEvents, type LiveSessionWorkEvent } from "./live-session-events";
 
 type LaunchResult = {
@@ -129,7 +130,7 @@ export function createLiveWorkBridge(input: {
   waitForResultRetry?: (delayMs: number, signal: AbortSignal) => Promise<void>;
 }): LiveWorkBridge {
   const bindings = new Map<string, LiveWorkBinding & { workspaceIdentity: string | null }>();
-  const authorizedTargets = new Map<string, Map<string, { source: SessionSource; workspaceIdentity: string | null }>>();
+  const authorizedTargets = new Map<string, Map<string, WorkAuthorization>>();
   const selections = new LiveWorkSelectionRegistry();
   const sessionEventSubscriptions = new Map<string, Array<() => void>>();
   const subscribedSessions = new Map<string, Set<string>>();
@@ -146,9 +147,9 @@ export function createLiveWorkBridge(input: {
   });
   const rememberAuthorizedTarget = (
     callId: string,
-    target: { sessionId: string; source: SessionSource; workspaceIdentity: string | null },
+    target: WorkAuthorization & { sessionId: string },
   ): void => {
-    const targets = authorizedTargets.get(callId) ?? new Map<string, { source: SessionSource; workspaceIdentity: string | null }>();
+    const targets = authorizedTargets.get(callId) ?? new Map<string, WorkAuthorization>();
     if (!targets.has(target.sessionId) && targets.size >= 256) {
       throw Object.assign(new Error("This call reached its session-control limit"), { errorCode: "LIVE_WORK_CAPACITY_EXCEEDED" });
     }
@@ -156,25 +157,7 @@ export function createLiveWorkBridge(input: {
     authorizedTargets.set(callId, targets);
   };
 
-  const requireSupportedSession = async (sessionId: string, callId?: string): Promise<WorkSessionSummary> => {
-    const priorAuthorizations = callId
-      ? [authorizedTargets.get(callId)?.get(sessionId)].filter((item): item is NonNullable<typeof item> => Boolean(item))
-      : [...authorizedTargets.values()].flatMap((targets) => targets.get(sessionId) ? [targets.get(sessionId)!] : []);
-    const identities = new Set(priorAuthorizations.map((item) => `${item.source}:${item.workspaceIdentity ?? ""}`));
-    if ((callId && priorAuthorizations.length !== 1) || identities.size > 1) {
-      throw Object.assign(new Error("The session was not selected during this Live call or is ambiguous"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
-    }
-    const authorization = priorAuthorizations[0];
-    const matching = (await listWorkSessions()).filter((item) =>
-      item.id === sessionId && (!authorization || item.source === authorization.source),
-    );
-    if (matching.length !== 1) throw Object.assign(new Error("The selected work session is no longer available or is ambiguous"), { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" });
-    const session = matching[0];
-    if (authorization?.source === "desktop" && sessionWorkspaceIdentity(session) !== authorization.workspaceIdentity) {
-      throw Object.assign(new Error("The selected Desktop workspace changed after authorization"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
-    }
-    return session;
-  };
+  const requireSupportedSession = createWorkSessionResolver(authorizedTargets, listWorkSessions);
 
   const requireCallScope = (callId: string, sessionId: string) => {
     const authorization = authorizedTargets.get(callId)?.get(sessionId);

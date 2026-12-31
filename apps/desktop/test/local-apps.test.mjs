@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { launcherAppEntry, registerPluginLauncherIpc } from "../electron/main/ipc/plugin-launcher-ipc.ts";
+import { IPC } from "@pi-desktop/shared";
+import { indexLauncherCatalog, searchLauncherItems } from "../src/lib/launcher-search.ts";
+import { EMPTY_LAUNCHER_STATE } from "../src/lib/launcher-store.ts";
 
 import {
   LOCAL_APP_MAX_ICON_BYTES,
@@ -117,6 +121,50 @@ test("windows shortcuts report the shortcut name and the resolved target", async
   assert.deepEqual(state.openings, [CHROME_TARGET]);
 });
 
+test("localized Start Menu names, duplicates and executable queries open the same opaque app", async () => {
+  const path = `${START_MENU}\\Remote Desktop Connection.lnk`;
+  const duplicate = `${START_MENU}\\RDP.lnk`;
+  const target = "C:\\Windows\\System32\\mstsc.exe";
+  const { deps, state } = createFakeHost({
+    shortcuts: { [path]: { target }, [duplicate]: { target } }, existing: [target],
+  });
+  deps.windowsEntries = async () => ({ complete: true, entries: [
+    { path: duplicate, name: "RDP", key: "short", source: "start-menu" },
+    { path, name: "远程桌面连接", key: "native", source: "start-menu" },
+  ] });
+  const catalog = createLocalAppCatalog(deps);
+  const apps = (await catalog.list()).map(launcherAppEntry);
+  assert.equal(apps.length, 1);
+  assert.equal(apps[0].name, "远程桌面连接");
+  assert.doesNotMatch(JSON.stringify(apps), /Windows|Start Menu|native/);
+  const index = indexLauncherCatalog({ apps, plugins: [], appsScanning: false }, EMPTY_LAUNCHER_STATE);
+  for (const query of ["远程", "桌面连接", "yuancheng", "yc", "yczm", "Remote Desktop", "rdc", "mstsc", "MSTSC.exe", "rdp"]) {
+    const result = searchLauncherItems(index, query, EMPTY_LAUNCHER_STATE);
+    assert.deepEqual(result.tiles.map(tile => tile.id), [localAppId("mstsc", target)], query);
+  }
+  await catalog.launch(apps[0].id);
+  assert.deepEqual(state.openings, [target]);
+});
+
+test("AppsFolder supplies shell-only executables and additional names without duplicate tiles", async () => {
+  const target = "C:\\Windows\\System32\\mstsc.exe";
+  const path = `${START_MENU}\\Google Chrome.lnk`;
+  const { deps, state } = createFakeHost({ shortcuts: { [path]: { target: CHROME_TARGET } }, existing: [target, CHROME_TARGET] });
+  deps.windowsEntries = async () => ({ complete: true, entries: [
+    { path, name: "Chrome", source: "start-menu", key: "short" },
+    { path: CHROME_TARGET.toUpperCase(), name: "浏览器", source: "shell-executable", key: "browser" },
+    { path: target, name: "远程桌面连接", source: "shell-executable", key: "remote" },
+    { path: "\\\\server\\app.exe", name: "Network", source: "shell-executable", key: "unc" },
+  ] });
+  const catalog = createLocalAppCatalog(deps);
+  const apps = (await catalog.list()).map(launcherAppEntry);
+  assert.equal(apps.length, 2);
+  const index = indexLauncherCatalog({ apps, plugins: [], appsScanning: false }, EMPTY_LAUNCHER_STATE);
+  assert.equal(searchLauncherItems(index, "浏览器", EMPTY_LAUNCHER_STATE).tiles[0].id, localAppId("chrome", CHROME_TARGET));
+  await catalog.launch(searchLauncherItems(index, "远程", EMPTY_LAUNCHER_STATE).tiles[0].id);
+  assert.deepEqual(state.openings, [target]);
+});
+
 test("windows shortcuts that are uninstallers, help files or readmes are skipped", async () => {
   const uninstaller = "C:\\Program Files\\Google\\Chrome\\Application\\unins000.exe";
   const readme = "C:\\Program Files\\Tool\\readme.html";
@@ -138,6 +186,59 @@ test("windows shortcuts that are uninstallers, help files or readmes are skipped
   const apps = await createLocalAppCatalog(deps).list();
 
   assert.deepEqual(apps.map((app) => app.name), ["Chrome"]);
+});
+
+test("only the launcher can resolve discovered package ids and lazy icons", async () => {
+  const { deps, state } = createFakeHost();
+  const activated = [];
+  const requested = [];
+  deps.windowsEntries = async () => ({ complete: true, entries: [
+    { key: "private-key", name: "计算器", source: "apps-folder" },
+  ] });
+  deps.activatePackage = async (key) => activated.push(key);
+  deps.windowsIcon = async (app) => { requested.push(app.shellKey); return "data:image/png;base64,AAAA"; };
+  const handlers = new Map();
+  registerPluginLauncherIpc({
+    registrar: { handleWithEvent: (name, handler) => handlers.set(name, handler) },
+    getHost: () => ({ call: async () => ({ plugins: [] }) }),
+    getPluginLauncherWindow: () => ({ isDestroyed: () => false, webContents: { id: 1 } }),
+    getLocale: () => "zh-CN", localApps: createLocalAppCatalog(deps),
+  });
+  const sender = { sender: { id: 1 } };
+  for (const channel of [IPC.invoke.pluginLauncherCatalog, IPC.invoke.pluginLauncherIcon, IPC.invoke.pluginLauncherOpenApp]) {
+    await assert.rejects(handlers.get(channel)({ sender: { id: 2 } }, {}), { errorCode: "PERMISSION_DENIED" });
+  }
+  const { apps } = await handlers.get(IPC.invoke.pluginLauncherCatalog)(sender);
+  assert.doesNotMatch(JSON.stringify(apps), /private-key|shellKey|launchTarget/);
+  assert.equal(state.iconRequests, 0);
+  assert.deepEqual(requested, []);
+  const icon = handlers.get(IPC.invoke.pluginLauncherIcon);
+  const open = handlers.get(IPC.invoke.pluginLauncherOpenApp);
+  assert.equal(await icon(sender, { appId: "app:unknown" }), null);
+  await assert.rejects(open(sender, { appId: "app:unknown" }), /Unknown/);
+  const request = { appId: apps[0].id };
+  assert.match(await icon(sender, request), /^data:image\/png/);
+  await open(sender, request);
+  assert.deepEqual(activated, ["private-key"]);
+  assert.deepEqual(requested, ["private-key"]);
+  assert.deepEqual(state.openings, []);
+});
+
+test("desktop discovery skips non-app targets, and missing Shell support keeps Start Menu results", async () => {
+  const path = `${START_MENU}\\Chrome.lnk`;
+  const document = "C:\\Desktop\\file.lnk";
+  const { deps } = createFakeHost({
+    shortcuts: { [path]: { target: CHROME_TARGET }, [document]: { target: "C:\\file.pdf" } },
+    existing: [CHROME_TARGET, "C:\\file.pdf"],
+  });
+  deps.windowsEntries = async () => ({ complete: true, entries: [path, document].map((path) => ({ path, source: "desktop-shortcut" })) });
+  const catalog = createLocalAppCatalog(deps);
+  assert.deepEqual((await catalog.list()).map(entry => entry.name), ["Chrome"]);
+  deps.windowsEntries = async () => { throw new Error("unavailable"); };
+  deps.listShortcutTargets = async () => [path];
+  assert.equal((await catalog.refresh())[0].source, "start-menu");
+  assert.equal(catalog.isIncomplete(), true);
+  assert.match(catalog.diagnostics()[0], /Windows Shell unavailable/);
 });
 
 test("shortcut ids are stable and duplicate targets keep the shortest name", async () => {

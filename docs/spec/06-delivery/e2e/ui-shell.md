@@ -1065,6 +1065,8 @@ Status: Automated (unit / component / Electron E2E):
 - **Expected**:
   - Work panel body reads as quiet `#fafafa` inset paper with a white header band.
   - Settings fields, browser URL, segment tracks, and shortcut keycaps use light inset fills; focused fields lift with a neutral ring.
+  - The selected settings row mixes 12% accent into the active navigation
+    token in Oklab, including when a custom theme overrides the base (D684).
   - Toggle on-state keeps a white knob on the near-black track.
   - Hover fills on file-tree/diff/resize ease with shared motion tokens, and the divider matches the sidebar: a 32px centered grip on direct hover/focus, not a full-height hairline; keyboard focus and an in-progress drag use the solid accent.
   - Light dialog scrim is softer than the dark 45% veil (~28% ink).
@@ -3106,6 +3108,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
   7. Drag the handle wide, double-click it, and confirm the width returns to the
      default 275px. Repeat after a minimum-width drag and on a squeezed window
      where the live cap is the binding bound.
+  8. With populated session groups, compare equal left and right divider
+     gestures. Trace steady movement separately from press and release.
+     Ordinary sidebar previews must avoid shell-wide style recalculation and
+     keep the separator value and visible width in sync at each step.
+  9. Reopen the sidebar after the panel has forced it closed. Drag narrower
+     and press Escape: the panel must give back the previewed space. Maximize
+     the panel and drag again; both columns must fill the window continuously.
 - **Expected**: The handle is discoverable on direct hover/focus without a
   full-height white/accent rail when the sidebar body is hovered, has no native
   window drag or text-selection side effect, and remains anchored to the press
@@ -3130,8 +3139,11 @@ PowerShell-launched fixture; activation must not restore the native outline.
 - **Acceptance**: A (app shell), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Unit/source-contract covered (`sidebar-preferences.test.mjs`,
-  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`); rendered desktop
-  drag and relaunch journey remains pending
+  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`). Run
+  `node scripts/e2e-three-column-layout.mjs --sidebar-resize` on a built desktop
+  for real pointer, keyboard, width sharing and performance checks. The trace
+  compares style work to the populated shell size, not a machine-specific
+  timing threshold. Full relaunch remains a manual check.
 
 ## E2E-170: Shell titlebars use borderless chrome
 

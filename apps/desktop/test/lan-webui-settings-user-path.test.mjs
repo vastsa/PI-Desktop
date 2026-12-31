@@ -17,9 +17,10 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
+import { catalogs } from "@pi-desktop/i18n";
 import { SystemSettings } from "./src/features/settings/pages/SystemSettings";
-import { lanEn, lanZh } from "./src/locales/lan";
+import { loadRendererResources } from "./src/lib/renderer-catalogs";
+import { applyAppLanguage } from "./src/lib/renderer-language";
 import "./src/styles/tokens.css";
 import "./src/styles/base.css";
 import "./src/styles/ui-kit.css";
@@ -113,9 +114,10 @@ window.piDesktop = {
 };
 Object.defineProperty(navigator, "clipboard", { value: { async writeText(text) { copied.push(text); } } });
 
+const lanEn = catalogs.en.lan;
 await i18n.use(initReactI18next).init({
   lng: "en", fallbackLng: "en", interpolation: { escapeValue: false },
-  resources: { en: { translation: flattenCatalog(catalogs.en), lan: lanEn }, "zh-CN": { lan: lanZh } },
+  resources: await loadRendererResources("en"),
 });
 const rootNode = createRoot(document.getElementById("root"));
 rootNode.render(<SystemSettings settings={{}} saveSettings={async () => {}} platform="darwin" />);
@@ -296,8 +298,11 @@ window.lanSettingsProbe = async () => {
   await wait(() => !dialog() && !publicAlert(), "password changed after a failed save");
   click(publicToggle());
   await wait(() => publicToggle().getAttribute("aria-checked") === "false", "public access disabled");
-  await i18n.changeLanguage("zh-CN");
-  await wait(() => q('[role="switch"][aria-label="允许局域网连接"]'), "Chinese LAN settings strings");
+  for (const [locale, { lan }] of Object.entries(catalogs)) {
+    await applyAppLanguage(locale);
+    await wait(() => q('[role="switch"][aria-label="' + lan.enable + '"]') &&
+      q('[role="switch"][aria-label="' + lan.publicEnable + '"]'), "WebUI switches in " + locale);
+  }
   rootNode.unmount();
   return { writes, copied, remainingListeners: listeners.size };
 };

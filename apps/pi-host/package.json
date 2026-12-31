@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/pi-host",
-  "version": "0.26.0-beta.1",
+  "version": "0.26.0-beta.2",
   "private": true,
   "type": "module",
   "description": "Headless PI Agent Host: RACP-WS server over the Agent Host module, the pi sidecar, and host-core",
@@ -23,7 +23,7 @@
     "@pi-desktop/plugin-sdk": "workspace:*",
     "@pi-desktop/racp": "workspace:*",
     "@pi-desktop/shared": "workspace:*",
-    "ws": "8.21.1"
+    "ws": "8.23.4"
   },
   "optionalDependencies": {
     "node-pty": "1.1.0"

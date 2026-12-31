@@ -488,4 +488,5 @@ Both Electron Main (`expert-decision-validation.ts`) and Agent Runtime (`expert-
   - Hidden / rejected on remote workspaces (`remote-project:`, error `EXPERT_UNSUPPORTED_SURFACE`).
   - Unsupported on headless remote hosts (RACP).
   - Excluded from scheduled task reusable sessions (`expert_plugin_id IS NULL`).
-  - Exposed read-only in LAN WebUI (`readOnlyReason: "expert"`).
+  - In the LAN WebUI, continued and confirmed like on Desktop, by a device with
+    the role for it; the expert is chosen on Desktop.

@@ -13,7 +13,6 @@ test("high-traffic chrome uses shared motion tokens on hover fills", () => {
     ".search-item",
     ".footer-settings",
     ".sidebar-primary-item",
-    ".notification-item",
     ".work-panel-tab-close",
   ]) {
     // Match the selector anywhere in a rule's selector list, and require the

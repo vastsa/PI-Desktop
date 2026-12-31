@@ -9,6 +9,9 @@ export const deEntries: ChangelogEntry[] = [
       "Füge den Sitzungslink aus einem anderen lokalen Projekt in deine Nachricht ein, um einen Gesprächsausschnitt zu teilen.",
       "Sieh dir einen Skill vor dem Import an und weise ihn einem einzelnen benutzerdefinierten Subagenten zu. Andere Rollen erben ihn nicht.",
       "Verwalte Modelle und ändere die Einstellungen für Gespräche und Verhalten in einem gekoppelten Browser mit Vollzugriff.",
+      "Erledige mehr im gekoppelten Browser: Pläne prüfen, Projekte, geplante Aufgaben und Plugins verwalten und den integrierten Browser des Computers nutzen.",
+      "Verbindungen zum Browser und zu Remote-Hosts werden nach dem Ruhezustand oder einem Netzwerkwechsel automatisch wiederhergestellt.",
+      "Drücke bei leerem Eingabefeld Alt+Enter (Option+Enter auf dem Mac), um die erste normale Nachricht in der Warteschlange zu senden.",
     ],
   },
   {

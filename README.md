@@ -407,7 +407,7 @@ Leave PI-Desktop running and pick up the same work from a phone, tablet, or anot
 
 The [phone and browser guide](docs/guide/phone-and-browser.md) lists what each access level allows.
 
-[PTC sessions](docs/guide/ptc.md) are **read-only on the LAN WebUI**. Use Desktop to send messages, approve tools or switch models.
+[PTC](docs/guide/ptc.md), Plan, Goal and Expert conversations work from the phone too; change their model on Desktop.
 
 Newly paired browsers get **Full control** by default. They can run commands, manage models and change settings on this computer. Pair only trusted devices. Under **Settings → System → LAN WebUI → Devices**, you can lower each device's access to **Operate and approve**, **Operate** or **View only**. Using the WebUI keeps the current Desktop project and session open.
 

@@ -10,6 +10,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "ts-import-hooks.mjs")));
 const { createAgentHostBridge } = await import("../../electron/main/agent-host-bridge.ts");
 const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
+const { registerSessionConfigureIpc } = await import("../../electron/main/ipc/session-configure-ipc.ts");
+const { createSessionCoordination } = await import("../../electron/main/runtime/session-coordination.ts");
 const { IPC, RACP_WS_PATH } = await import("@pi-desktop/shared");
 const { RacpClient, webSocketTransport } = await import("@pi-desktop/racp-client");
 const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
@@ -81,6 +83,28 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
     workspace.ingest(envelope);
     return requestId;
   }
+  const deliver = (sessionId, event) => {
+    const envelope = { sessionId, turnId: activeTurns.get(sessionId), ts: Date.now(), event };
+    bridge.ingest(envelope);
+    workspace.ingest(envelope);
+    racpHost.observeEvent(IPC.event.agentMessage, envelope);
+  };
+  const answers = [];
+  const confirmations = [];
+  /** The agent asks the person; `questions` as the asktool sends them. */
+  function ask(sessionId, questions) {
+    const requestId = `ask-${++permissionSequence}`;
+    deliver(sessionId, { type: "asktool_request", request: { requestId, sessionId, toolCallId: `call-${permissionSequence}`, questions } });
+    return requestId;
+  }
+  const plans = [];
+  /** A Plan or Goal handed in for approval, as host-core stores it. */
+  function propose(sessionId, { kind = "plan", title = "Add login", markdown = "# Steps\n\n1. Write the test", question = "Start with this?" } = {}) {
+    const id = `proposal-${++permissionSequence}`;
+    plans.push({ id, sessionId, kind, title, markdown, question, plan: markdown, turnId: "t", toolCallId: "c", version: 1, status: "pending" });
+    deliver(sessionId, { type: "planning_state", state: "awaiting_approval", kind, proposalId: id, title, question, version: 1 });
+    return id;
+  }
   const recorded = new Map();
   const providers = [
     { id: "local-ai", name: "Local AI", enabled: true, authKind: "none", models: [
@@ -97,10 +121,20 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
       if (method === "projects.list") return { projects: [] };
       if (method === "permissions.pending") return { requests: permissions.get(params.sessionId) ?? [] };
       if (method === "session.containsMessage") return { exists: false, contains: false };
+      if (method === "experts.confirmations.list") return { confirmations };
+      if (method === "plans.pending") return { plans: plans.filter(({ sessionId }) => sessionId === params.sessionId) };
       if (method === "session.queueList") return { entries: [] };
       if (method === "session.queuePush") return { entry: { ...params, position: 1, steerAttempted: false, createdAt: new Date().toISOString() } };
       if (method === "session.queueRemove") return { removed: true };
       if (method === "session.list") return { sessions };
+      if (method === "session.configure") {
+        const { id, ...config } = params;
+        calls.push(["configure", [id, config]]);
+        const session = sessions.find((s) => s.id === id);
+        const { providerId, modelId, thinkingLevel } = config;
+        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
+        return { session };
+      }
       if (method === "providers.list") return { providers };
       if (method === "settings.get") return { imageGeneration: { providerId: "local-ai", modelId: "gpt-image-1" } };
       if (method === "session.get") {
@@ -113,7 +147,7 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
             messages: [...(params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
               { id: "m1", role: "user", content: "hello" },
               { id: "m2", role: "assistant", content: "hi there" },
-              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash" },
+              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash", toolArgs: { command: "pnpm test" }, toolStatus: "error" },
               { id: "m4", role: "assistant", content: "nested", parentToolCallId: "t1" },
             ]), ...(recorded.get(params.id) ?? [])],
           },
@@ -188,6 +222,15 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
           endTurn(request.sessionId);
           return { ok: true };
         }
+        if (channel === IPC.invoke.askToolResolve) {
+          answers.push(request);
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.plansResolve) {
+          plans.splice(plans.findIndex(({ id }) => id === request.proposalId), 1);
+          decisions.push(request);
+          return { ok: true };
+        }
         if (channel === IPC.invoke.toolResolvePermission) return workspaceDeps.invoke("resolveTool", [request]);
         throw new Error(`unexpected runtime call ${channel}`);
       },
@@ -209,11 +252,21 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
       bucket[entry.key] = { ...(bucket[entry.key] ?? {}), ...entry.patch };
     },
   };
+  // Desktop's own session lock and configuration handler: the lock is not reentrant.
+  const { acquireSessionOperation } = createSessionCoordination({ activeTurns, getMainWindow: () => null, getViewingSessionId: () => null });
+  let configureChannel;
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar: { handle: (_channel, handler) => { configureChannel = handler; } },
+    getHost: () => host, getSidecar: () => null, activeTurns, acquireSessionOperation,
+    plugins: { broadcastEvent() {} }, modeCatalog: { snapshotFor: async () => undefined },
+    sessionCapabilityContext: async () => ({ providers, defaults: {} }), enrichSession: (session) => session,
+  });
   const workspaceDeps = {
     getHost: () => host,
     getBridge: () => bridge,
-    channels: { sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename" },
-    acquireSessionOperation: async () => () => {},
+    channels: { sessionRename: "rename", projectGroupRename: "groupRename" },
+    acquireSessionOperation,
+    configureHeldSession,
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
     // Unpinned sessions run the saved default, Steady; Swift has no reasoning control.
     async readThinkingTarget({ providerId, modelId }) {
@@ -223,19 +276,13 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
         : { ...target, supportsReasoning: false, supportedThinkingLevels: ["off"], defaultThinkingLevel: null };
     },
     activeTurns,
-    isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
+      if (channel === "configure") return configureChannel(...args);
       calls.push([channel, args]);
       if (channel === "create") {
         const id = `s-new-${++created}`;
         sessions.push({ id, title: "", projectPath: args[0].projectPath ?? null, mode: "agent", updatedAt: "2026-11-09" });
         return { session: { id } };
-      }
-      if (channel === "configure") {
-        const [id, { providerId, modelId, thinkingLevel }] = args;
-        const session = sessions.find((s) => s.id === id);
-        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
-        return { session };
       }
       if (channel === "rename") {
         const session = sessions.find((s) => s.id === args[0]);
@@ -309,7 +356,7 @@ export function desktop({ dataDir, liveVoice, pluginUi }) {
     devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
     apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
   });
-  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, requestToolPermission, endTurn, recorded, handlers, logs };
+  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, answers, confirmations, requestToolPermission, ask, propose, endTurn, recorded, handlers, logs };
 }
 
 /** The page's RACP client: a browser sends its cookie and Origin by itself. */

@@ -8,7 +8,7 @@ const MAX_PENDING = 50;
 export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organization, changed, log }: {
   getHost: () => HostRpc | null;
   agentHost: AgentHost;
-  runtime: Pick<RuntimeService, "liveTurns" | "isTurnDispatchable">;
+  runtime: Pick<RuntimeService, "liveTurns">;
   launch: Pick<HeadlessLaunchResolver, "modelTarget">;
   organization: LanOrganizationStore;
   /** Tell every client that a project, or one conversation, looks different. */
@@ -37,12 +37,12 @@ export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organ
   return createLanWorkspace({
     log, organization,
     getHost, getBridge: () => bridge,
-    channels: { sessionConfigure: "session.configure", sessionRename: "session.rename", projectGroupRename: "project.group.rename" },
+    channels: { sessionRename: "session.rename", projectGroupRename: "project.group.rename" },
     invoke(method, args) {
-      if (method === "session.configure") return call(method, { id: args[0], ...(args[1] as object) });
       if (method === "session.rename") return call(method, { id: args[0], title: args[1] });
       return call(method, args[0] as Record<string, unknown>);
     },
+    configureHeldSession: (id, config) => call("session.configure", { id, ...config }),
     async acquireSessionOperation(sessionId) {
       const before = tails.get(sessionId) ?? Promise.resolve();
       let release!: () => void;
@@ -58,7 +58,6 @@ export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organ
     readCachedModels: async (providerId) => (await call<{ models?: ModelInfo[] }>("providers.listModels", { providerId })).models ?? [],
     readThinkingTarget: (session) => launch.modelTarget(session),
     activeTurns: runtime.liveTurns,
-    isTurnDispatchable: (sessionId, turnId) => runtime.isTurnDispatchable(sessionId, turnId),
     notifyDesktop: changed,
   });
 }

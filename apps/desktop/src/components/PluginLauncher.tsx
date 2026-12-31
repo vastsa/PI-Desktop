@@ -34,6 +34,7 @@ import {
   pruneLauncherState,
   readLauncherState,
   rememberLauncherUse,
+  reorderLauncherPin,
   setLauncherPinned,
   type LauncherStoreSnapshot,
 } from "../lib/launcher-store";
@@ -48,8 +49,8 @@ const SCAN_RETRY_DELAY_MS = 1200;
 /** How long the pinned row shakes when the pin budget is already spent. */
 const PINS_FULL_PULSE_MS = 320;
 
-function optionId(itemId: string): string {
-  return `plugin-launcher-option-${itemId.replace(/[^a-zA-Z0-9_-]+/g, "-")}`;
+function optionId(index: number): string {
+  return `plugin-launcher-option-${index}`;
 }
 
 const EMPTY_SECTION: LauncherSection = { tiles: [], total: 0 };
@@ -75,6 +76,7 @@ function LauncherSectionGrid({
   actions,
   onOpen,
   onTogglePin,
+  onReorder,
 }: {
   title: string;
   section: LauncherSection;
@@ -87,7 +89,9 @@ function LauncherSectionGrid({
   actions?: LauncherAction[];
   onOpen: (tile: LauncherTile) => void;
   onTogglePin: (tile: LauncherTile) => void;
+  onReorder?: (from: string, to: string) => void;
 }) {
+  const dragged = useRef<string | null>(null);
   if (!section.tiles.length) return null;
   return (
     <section className="plugin-launcher-group" aria-label={title}>
@@ -121,7 +125,8 @@ function LauncherSectionGrid({
             pinned={pinnedIds.includes(tile.id)}
             active={activeIndex === startIndex + index}
             disabled={disabled}
-            optionId={optionId(tile.id)}
+            optionId={optionId(startIndex + index)}
+            drag={onReorder ? { dragged, onReorder } : undefined}
             onOpen={() => onOpen(tile)}
             onTogglePin={() => onTogglePin(tile)}
           />
@@ -152,6 +157,7 @@ export function PluginLauncher() {
   const [store, setStore] = useState<LauncherStoreSnapshot>(() => readLauncherState());
   const [activeIndex, setActiveIndex] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [pinsExpanded, setPinsExpanded] = useState(false);
   const [showAllPlugins, setShowAllPlugins] = useState(false);
   const [loading, setLoading] = useState(true);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -212,7 +218,7 @@ export function PluginLauncher() {
           ...next.plugins.map((plugin) => plugin.id),
           ...next.apps.map((app) => app.id),
         ];
-        setStore(pruneLauncherState(known));
+        setStore(pruneLauncherState(known, undefined, next.appsIncomplete || next.appsScanning));
         if (next.appsScanning && scanRetriesRef.current < SCAN_RETRY_LIMIT) {
           scanRetriesRef.current += 1;
           window.setTimeout(() => {
@@ -237,6 +243,7 @@ export function PluginLauncher() {
     setQuery("");
     setActiveIndex(0);
     setExpanded(false);
+    setPinsExpanded(false);
     setShowAllPlugins(false);
     setPinsFull(false);
     setPinsPulse(0);
@@ -289,8 +296,8 @@ export function PluginLauncher() {
     [index, store, expanded],
   );
   const pinnedSection = useMemo(
-    () => (index ? buildLauncherPinnedSection(index, store) : EMPTY_SECTION),
-    [index, store],
+    () => (index ? buildLauncherPinnedSection(index, store, pinsExpanded ? UNLIMITED : undefined) : EMPTY_SECTION),
+    [index, store, pinsExpanded],
   );
   const allPluginsSection = useMemo(
     () => (index ? buildLauncherAllPluginsSection(index, store) : EMPTY_SECTION),
@@ -517,6 +524,7 @@ export function PluginLauncher() {
     query,
     showAllPlugins,
     expanded,
+    pinsExpanded,
     store,
     catalog,
     loading,
@@ -590,10 +598,15 @@ export function PluginLauncher() {
   if (browseState.allPluginsActionTarget === "recent") {
     recentActions.push(showAllPluginsAction);
   }
-  const pinnedActions: LauncherAction[] | undefined =
-    browseState.allPluginsActionTarget === "pinned"
-      ? [showAllPluginsAction]
-      : undefined;
+  const pinnedActions: LauncherAction[] = [];
+  if (pinnedSection.total > LAUNCHER_COLUMNS) {
+    pinnedActions.push({
+      label: pinsExpanded ? t("pluginLauncher.collapse") : t("pluginLauncher.expandRecent", { count: pinnedSection.total }),
+      title: t("pluginLauncher.pinned"),
+      onSelect: () => setPinsExpanded((current) => !current),
+    });
+  }
+  if (browseState.allPluginsActionTarget === "pinned") pinnedActions.push(showAllPluginsAction);
 
   const renderResults = () => {
     if (browseState.mode === "search") {
@@ -678,6 +691,7 @@ export function PluginLauncher() {
                 onOpen={(tile) => void openTile(tile)}
                 onTogglePin={togglePin}
                 actions={pinnedActions}
+                onReorder={(from, to) => setStore(reorderLauncherPin(from, to))}
               />
             </div>
           ) : null}
@@ -716,7 +730,7 @@ export function PluginLauncher() {
             aria-expanded={navTiles.length > 0}
             aria-controls="plugin-launcher-results"
             aria-activedescendant={
-              navTiles[activeIndex] ? optionId(navTiles[activeIndex].id) : undefined
+              navTiles[activeIndex] ? optionId(activeIndex) : undefined
             }
             onChange={(event) => {
               setQuery(event.target.value);

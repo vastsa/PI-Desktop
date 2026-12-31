@@ -328,7 +328,7 @@ export const CLIENT_CHANNELS = [
 export const SHELL_CHANNELS = [
   "appQuit", "browserSetBounds", "browserSetVisible", "devtoolsToggle", "menuRendererReady", "nativeMenuAction",
   "pluginViewSetBounds", "pluginViewSetVisible", "pluginLauncherToggle", "pluginLauncherDismiss",
-  "pluginLauncherCatalog", "pluginLauncherOpenApp", "pluginLauncherContentHeight", "pluginLauncherOpenMarket",
+  "pluginLauncherCatalog", "pluginLauncherIcon", "pluginLauncherOpenApp", "pluginLauncherContentHeight", "pluginLauncherOpenMarket",
   "startupAnimationStatus", "traySetSessionPreferences", "liveVoiceWidgetAction", "liveVoiceWidgetOwnerState",
   "liveVoiceWidgetVisibility", "windowSetWorkPanelReservation", "windowSetWorkPanelChatWidth",
   "windowSetBackgroundColor", "windowControl", "closeBehaviorGet", "closeBehaviorSet", "lifecycleDialogReady",

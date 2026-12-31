@@ -1346,6 +1346,10 @@ applies to that session once it is projected. The startup-only home composer
 may still materialize a session when pasted input arrives before selection.
 Running turns and pending approvals continue to gate the controls.
 
+Launch ends on the empty home, or on the session that owns a live plan. A page
+or session the user opens while startup is still finishing takes precedence and
+stays open.
+
 ## 6. Toast vs inline error
 
 ### 6.1 Toast notifications (use for)

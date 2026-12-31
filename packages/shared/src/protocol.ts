@@ -11,7 +11,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.26.0-beta.1";
+export const APP_VERSION = "0.26.0-beta.2";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -405,6 +405,7 @@ export const IPC = {
     pluginLauncherToggle: "pi-desktop/pluginLauncher/toggle",
     pluginLauncherDismiss: "pi-desktop/pluginLauncher/dismiss",
     pluginLauncherCatalog: "pi-desktop/pluginLauncher/catalog",
+    pluginLauncherIcon: "pi-desktop/pluginLauncher/icon",
     pluginLauncherOpenApp: "pi-desktop/pluginLauncher/openApp",
     /** Content-driven window height, measured by the panel itself. */
     pluginLauncherContentHeight: "pi-desktop/pluginLauncher/contentHeight",

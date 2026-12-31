@@ -1,52 +1,36 @@
 import { sessionWorkspaceIdentity } from "@pi-desktop/host-runtime";
+import type { SessionSource } from "@pi-desktop/shared";
+import type { LiveWorkSessionRecord } from "./live-work-backend-port";
 
-type WorkSessionSummary = {
-  id?: unknown;
-  source?: unknown;
-  projectId?: unknown;
-  title?: unknown;
-  projectPath?: unknown;
-  providerId?: unknown;
-  modelId?: unknown;
-  mode?: unknown;
-  thinkingLevel?: unknown;
-  permissionMode?: unknown;
-};
+export type WorkAuthorization = { source: SessionSource; workspaceIdentity: string | null };
 
-type HostRpc = {
-  call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
-};
-
-export async function requireSupportedWorkSession(input: {
-  host: HostRpc;
-  bindings: ReadonlyMap<string, { workSessionId: string; workspaceIdentity?: string | null }>;
-  sessionId: string;
-  callId?: string;
-}): Promise<WorkSessionSummary> {
-  const isBound = () => input.callId !== undefined
-    ? input.bindings.get(input.callId)?.workSessionId === input.sessionId
-    : [...input.bindings.values()].some((binding) => binding.workSessionId === input.sessionId);
-  const unavailable = () => Object.assign(new Error("The Live work session is no longer available"), {
-    errorCode: "LIVE_WORK_SESSION_UNAVAILABLE",
-  });
-
-  if (!isBound()) throw unavailable();
-  const listed = await input.host.call<{ sessions?: WorkSessionSummary[] }>("session.list");
-  if (!isBound()) throw unavailable();
-  const session = listed.sessions?.find((item) => item.id === input.sessionId);
-  if (!session) throw unavailable();
-  if (session.source !== undefined && session.source !== "desktop") {
-    throw Object.assign(new Error("Live work integration supports only local Desktop sessions"), {
-      errorCode: "LIVE_WORK_BACKEND_UNSUPPORTED",
-    });
-  }
-  if (input.callId !== undefined) {
-    const binding = input.bindings.get(input.callId);
-    if (binding && Object.hasOwn(binding, "workspaceIdentity") && sessionWorkspaceIdentity(session) !== binding.workspaceIdentity) {
-      throw Object.assign(new Error("The Live work session workspace changed after authorization"), {
-        errorCode: "LIVE_WORK_SCOPE_CHANGED",
-      });
+/** Call-bound operations use that call's grant. Session-only snapshots must
+ * not choose between conflicting grants for the same session ID. */
+export function createWorkSessionResolver(
+  authorizedTargets: ReadonlyMap<string, ReadonlyMap<string, WorkAuthorization>>,
+  listWorkSessions: () => Promise<LiveWorkSessionRecord[]>,
+) {
+  return async (sessionId: string, callId?: string): Promise<LiveWorkSessionRecord> => {
+    const targets = callId !== undefined ? [authorizedTargets.get(callId)] : [...authorizedTargets.values()];
+    const grants = targets.flatMap((sessions) => sessions?.get(sessionId) ?? []);
+    const identities = new Set(grants.map((item) => `${item.source}:${item.workspaceIdentity ?? ""}`));
+    if ((callId !== undefined && grants.length !== 1) || identities.size > 1) {
+      throw Object.assign(new Error("The session was not selected during this Live call or is ambiguous"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
     }
-  }
-  return session;
+    const authorization = grants[0];
+    const matches = (await listWorkSessions()).filter((item) =>
+      item.id === sessionId && (!authorization || item.source === authorization.source),
+    );
+    // A reopened call may have the same IDs and workspace but a different
+    // grant. Never admit an operation based on the previous call's lookup.
+    const revoked = callId !== undefined && authorizedTargets.get(callId)?.get(sessionId) !== authorization;
+    if (revoked || matches.length !== 1) {
+      throw Object.assign(new Error("The selected work session is no longer available or is ambiguous"), { errorCode: "LIVE_WORK_SESSION_UNAVAILABLE" });
+    }
+    const session = matches[0];
+    if (authorization?.source === "desktop" && sessionWorkspaceIdentity(session) !== authorization.workspaceIdentity) {
+      throw Object.assign(new Error("The selected Desktop workspace changed after authorization"), { errorCode: "LIVE_WORK_SCOPE_CHANGED" });
+    }
+    return session;
+  };
 }
