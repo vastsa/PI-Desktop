@@ -861,13 +861,15 @@
 
 - **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
   newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+  The Atom feed also lists a newer beta tag without either platform manifest.
 - **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
   *Preview program* with a *Join the preview program* action. 2) Check for
   updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
   it once, then join by accepting. 4) Inspect the row and the check that
-  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
-  build, leave the program and read the leaving dialog. 7) While a download is
-  in flight, join or leave again.
+  follows. 5) Publish the missing `latest*.yml`, check again, then restart the
+  app and reopen Settings → Info. 6) From a newer test build, leave the program
+  and read the leaving dialog. 7) While a download is in flight, join or leave
+  again.
 - **Expected**: The row starts unjoined and the dialog names all three facts —
   test builds arrive first, they share local data with the release version, and
   a migrated data set cannot be rolled back. Cancelling leaves the state
@@ -875,9 +877,11 @@
   with *Leave the preview program*. The release channel keeps
   `allowPrerelease = false`, so only the latest published release is offered.
   The preview channel sets `allowPrerelease = true` with the `beta` provider
-  channel and offers the newest published release, prerelease or release; the
-  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
-  state. The choice survives the restart. Neither program offers a downgrade:
+  channel. When `beta*.yml` returns 404, it tries the same tag's `latest*.yml`.
+  If both return 404, it offers the previous ready release without an error.
+  The next check offers the new beta once its manifest is published. Other
+  request failures and invalid manifests still surface as errors. The choice
+  survives the restart. Neither program offers a downgrade:
   leaving from a newer test build reports up-to-date until the next release. A
   download that was already running when the program changed keeps downloading;
   a check that was in flight is superseded, its download cancelled, and the
