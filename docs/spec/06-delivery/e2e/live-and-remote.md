@@ -120,7 +120,9 @@
 - **Preconditions:** Isolated Electron profile with Live Voice initially
   disabled, deterministic local provider/media fixtures, and local work-session
   fixtures. No real account, microphone, speaker, paid endpoint, or user's
-  running Desktop instance is used.
+  running Desktop instance is used. Bring the isolated owner window to the
+  foreground before starting each call: hiding the window releases its
+  microphone and ends the call, even during startup.
 - **Steps:**
   1. Confirm neither Live nor Work Composer icon exists while disabled. Every
      account card shows only its provider picker until that account is bound.
