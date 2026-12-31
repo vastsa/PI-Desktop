@@ -144,7 +144,10 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   // narration (#3225). A reply followed by tool calls the model requested
   // stays in the process, and so does plain narration with no completion in
   // between. Scanning backwards, the flags describe the span between a reply
-  // and the next one (or the end of the turn).
+  // and the next one (or the end of the turn). Tool work recorded after an
+  // automatic completion belongs to the continuation that report reopened, so
+  // crossing one clears the model-work flag: only work between the reply and
+  // the report demotes the reply to narration.
   const answerParts = new Set<Extract<AssistantTurnPart, { kind: "message" }>>();
   let modelWork = false;
   let automatic = false;
@@ -152,10 +155,15 @@ export function getAssistantTurnSummary(entry: AssistantTurnEntry): AssistantTur
   for (let index = entry.parts.length - 1; index >= 0; index -= 1) {
     const part = entry.parts[index];
     if (part.kind === "activity") {
-      for (const item of part.items) {
+      for (let itemIndex = part.items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+        const item = part.items[itemIndex];
         if (item.kind !== "tool") continue;
-        if (isAutomaticCompletionRow(item.message)) automatic = true;
-        else modelWork = true;
+        if (isAutomaticCompletionRow(item.message)) {
+          automatic = true;
+          modelWork = false;
+        } else {
+          modelWork = true;
+        }
       }
       continue;
     }
