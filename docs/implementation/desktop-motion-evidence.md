@@ -55,6 +55,6 @@ From the repository root with built workspace dependencies, run
 `node scripts/bench-desktop-motion.mjs` for the lifecycle checks or
 `node scripts/bench-desktop-motion.mjs /path/to/new-report.json` to record.
 Keep the same display and leave window focus to the fixture. See the
-[measurement notes](../../scripts/README.md#development). For the historical
+[measurement notes](https://github.com/vastsa/PI-Desktop/blob/ba95b48691fe8c2d90477ba6edff7313dc88cddb/scripts/README.md#development). For the historical
 base, use the same three benchmark files, omitting only the import and call
 of `installStatusMotion` in the fixture; the original app had no such module.
