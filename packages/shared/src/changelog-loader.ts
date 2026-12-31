@@ -14,6 +14,7 @@ const catalogLoaders: Record<ChangelogLocale, CatalogLoader> = {
   es: () => import("./changelog-es.js").then((module) => module.esEntries),
   fr: () => import("./changelog-fr.js").then((module) => module.frEntries),
   ko: () => import("./changelog-ko.js").then((module) => module.koEntries),
+  ja: () => import("./changelog-ja.js").then((module) => module.jaEntries),
   "pt-BR": () => import("./changelog-pt-BR.js").then((module) => module.ptBREntries),
 };
 
