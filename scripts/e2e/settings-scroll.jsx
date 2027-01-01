@@ -156,15 +156,15 @@ async function checkCloudSyncVisibility() {
   const remoteButton = navButton("Remote hosts");
   assert(remoteButton, "Remote hosts must appear in Settings search");
   assert(
-    remoteButton.querySelector(".settings-nav-experimental")?.textContent?.trim() === "Experimental",
-    "Remote hosts must carry the Experimental badge",
+    !remoteButton.querySelector(".settings-nav-experimental"),
+    "Remote hosts must appear without an Experimental badge",
   );
   flushSync(() => remoteButton.click());
   await settle();
   assert(useAppStore.getState().settingsTab === "remoteHosts", "Remote hosts must open");
   assert(
-    document.querySelector(".settings-section-title")?.textContent?.includes("Experimental"),
-    "Remote hosts page title must carry the Experimental badge",
+    document.querySelector(".settings-section-title")?.textContent?.trim() === "Remote hosts",
+    "Remote hosts page title must appear without an Experimental badge",
   );
   await setSettingsSearch("");
 
