@@ -1772,6 +1772,19 @@ select a session or activate the window. A plugin can feature-detect this
 with `(await pi.app.getCapabilities?.())?.sessionOpenActivatesWindow === true`;
 the resolved `pi.desktop.invoke` promise is the UI receipt.
 
+The catalog also includes the plugin-only write operation `ui/newTask`. It
+takes no arguments, accepts only an authenticated plugin call started directly
+from trusted UI input, and returns `{ ok: true }` after restoring and focusing
+the main window and delivering the native New Task menu command to the
+renderer. Its wait for the main window is bounded (10 s) and cancellable: a
+timeout or cancellation fails with `TIMEOUT`, or with the caller's abort reason
+when that reason is an `Error`, before any restore, focus, or menu delivery,
+so an expired call never delivers
+refused with `PERMISSION_DENIED` and stays focus-neutral. The renderer's
+existing handler owns blank-task reuse, project draft handling, and composer
+focus; the operation never creates a session or sends a message. A host that
+does not wire the native command does not register the operation.
+
 The catalog also includes the read `agent/pendingInteractive({ sessionId })`
 (`sessionId` is required), which returns `{ asks, permissions }`: the session's
 pending ask-tool and tool permission requests, the same payload the renderer
@@ -1783,11 +1796,13 @@ local MCP control plane.
 This is the first-party plugin gateway to the reviewed operation catalog shared
 with the opt-in local MCP control plane (ADR 0203 / D370). The two catalogs
 differ only for operations marked plugin-only: the six
-`session/collaboration/*` operations are callable through this gateway but are
-deliberately absent from the MCP-visible catalog (`tools/list`,
+`session/collaboration/*` operations and `ui/newTask` are callable through this
+gateway but are deliberately absent from the MCP-visible catalog (`tools/list`,
 `pi_control_describe`, and the `pi_desktop_invoke` enum), because they require
-an authenticated plugin invocation context and no renderer mutation channel
-exists for them. The returned catalog omits Electron channel names and the
+an authenticated plugin invocation context. Neither opens a plugin-callable
+renderer mutation IPC channel: `ui/newTask` reaches the renderer only through
+the existing native New Task menu command path. The returned catalog omits
+Electron channel names and the
 plugin never receives the MCP bearer token. Invocation reuses the controller,
 IPC handler, lifecycle checks, completion event, and audit boundary; a plugin
 cannot reach arbitrary Electron IPC.

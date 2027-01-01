@@ -2817,12 +2817,17 @@ overflow is independent of the transcript page. Results already under the limit
 retain their full compaction details, and the desktop's own session detail is
 unchanged.
 
-The six `session/collaboration/*` operations are first-party-plugin-only: they
-require an authenticated plugin tool invocation context, so they appear in
-`pi.desktop.listOperations` and are callable through `pi.desktop.invoke`, but
-they are excluded from the MCP-visible catalog (`tools/list`,
-`pi_control_describe`, and the `pi_desktop_invoke` operation enum) and an MCP
-caller cannot invoke them.
+The first-party-plugin-only exceptions are the six `session/collaboration/*`
+operations and `ui/newTask`: they require an authenticated plugin call context,
+so they appear in `pi.desktop.listOperations` and are callable through
+`pi.desktop.invoke`, but they are excluded from the MCP-visible catalog
+(`tools/list`, `pi_control_describe`, and the `pi_desktop_invoke` operation
+enum) and an MCP caller cannot invoke them. `ui/newTask` also takes no
+arguments and requires a trusted plugin context started directly from a
+trusted user gesture; a background call without that gesture is refused with
+`PERMISSION_DENIED` and stays focus-neutral. Its wait for the main window is
+bounded and cancellable, so a timed-out or cancelled call never restores,
+focuses, or delivers the native `newTask` command later.
 
 After successful **mutating** external calls, Electron Main may emit the existing
 `pi-desktop/session/event/changed` event with additive fields:

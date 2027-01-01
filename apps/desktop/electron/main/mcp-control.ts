@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SESSION_COLLABORATION_OPERATIONS } from "./session-collaboration-control";
+import { UI_CONTROL_OPERATIONS } from "./ui-control";
 import { markAutomationRequest } from "./runtime/user-message-provenance";
 
 /** A small JSON Schema subset used by MCP's tools/list response. */
@@ -771,6 +772,11 @@ export function createMcpControlController(options: {
   channels: Readonly<Record<string, string>>;
   invoke: IpcInvoke;
   invokeSessionCollaboration?: (input: McpControlInvokeInput) => Promise<unknown>;
+  /**
+   * Delivers the plugin-only `ui/newTask` operation through the host's native
+   * renderer command path. When absent, `ui/newTask` is not registered at all.
+   */
+  invokeUiNewTask?: (input: McpControlInvokeInput) => Promise<unknown>;
   onOperationComplete?: (
     operation: McpControlOperation,
     result: unknown,
@@ -780,7 +786,8 @@ export function createMcpControlController(options: {
   ) => void | Promise<void>;
 }): McpControlController {
   const operations = [...createMcpControlOperations(options.channels),
-    ...(options.invokeSessionCollaboration ? SESSION_COLLABORATION_OPERATIONS : [])];
+    ...(options.invokeSessionCollaboration ? SESSION_COLLABORATION_OPERATIONS : []),
+    ...(options.invokeUiNewTask ? UI_CONTROL_OPERATIONS : [])];
   const operationById = new Map(operations.map((operation) => [operation.id, operation]));
   return {
     operations,
@@ -806,11 +813,26 @@ export function createMcpControlController(options: {
           code: "CONFIRMATION_REQUIRED",
         });
       }
+      if (
+        operation.pluginOnly &&
+        (input.source !== "plugin" || !input.pluginContext?.pluginId?.trim())
+      ) {
+        throw Object.assign(new Error(`${operation.id} requires a trusted plugin context`), {
+          code: "PERMISSION_DENIED",
+        });
+      }
+      if (operation.channel === "internal:ui" && args.length > 0) {
+        throw Object.assign(new Error(`${operation.id} takes no arguments`), {
+          code: "INVALID_PARAMS",
+        });
+      }
       const sanitized = args.map((value) => stripSecretMaterial(value)) as unknown[];
       if (operation.id === "agent/prompt") markAutomationRequest(sanitized[0]);
       const raw = operation.channel === "internal:session-collaboration"
         ? await options.invokeSessionCollaboration!({ ...input, args: sanitized })
-        : await options.invoke(operation.channel, sanitized);
+        : operation.channel === "internal:ui"
+          ? await options.invokeUiNewTask!({ ...input, args: sanitized })
+          : await options.invoke(operation.channel, sanitized);
       const result = operation.id.startsWith("subagent/") ? publicSubagentResult(raw) : raw;
       await options.onOperationComplete?.(operation, result, sanitized, input.source, input.userGesture === true);
       return result;

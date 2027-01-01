@@ -334,9 +334,21 @@ export function countStartedDelegations(messages) {
 
 export function hasSettledParent(messages) {
   const last = messages.findLast((message) => !message.parentToolCallId);
-  return last?.role === "error" || (
-    last?.role === "assistant" && last.status !== "streaming" && !last.toolCallId && last.stopReason !== "toolUse"
-  );
+  if (!last) return false;
+  if (last.role === "error") return true;
+  if (last.role !== "assistant") return false;
+  if (last.status === "streaming") return false;
+  if (last.toolCallId || last.toolName || last.tool_calls?.length || last.stopReason === "toolUse") {
+    return false;
+  }
+  // Persisted UiMessage rows drop tool-only metadata, so an intermediate
+  // tool-call row arrives as `{ role: "assistant", status: "complete", content: "" }`.
+  // Keep waiting for the final parent reply while preserving real failure and
+  // cancellation terminals.
+  if (last.error || last.isError || ["error", "aborted", "interrupted", "cancelled", "canceled"].includes(last.status)) {
+    return true;
+  }
+  return typeof last.content === "string" && last.content.trim().length > 0;
 }
 
 export async function waitForIdle(renderer, sessionId, timeoutMs = 45_000) {

@@ -34,6 +34,7 @@ import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 import { resolvePluginAppearance } from "../plugin-appearance";
+import { settleWithAbort } from "../menu-command-delivery";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -353,16 +354,21 @@ export function createApplicationLifecycle({
     return true;
   }
 
-  async function waitForMenuRenderer(window: BrowserWindow): Promise<boolean> {
+  async function waitForMenuRenderer(
+    window: BrowserWindow,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const gate = state.menuRendererReadyGate;
     if (gate?.window !== window) return false;
-    await gate.promise;
+    const settled = await settleWithAbort(gate.promise, signal);
+    if (settled.status === "aborted") return false;
     return (
       state.menuRendererReadyGate === gate &&
       gate.ready &&
       state.mainWindow === window &&
       !window.isDestroyed() &&
-      !window.webContents.isDestroyed()
+      !window.webContents.isDestroyed() &&
+      !signal?.aborted
     );
   }
 
@@ -427,15 +433,41 @@ export function createApplicationLifecycle({
     }
   }
 
-  async function deliverApplicationMenuCommand(command: AppMenuCommand) {
-    await ensureWindow();
+  async function deliverApplicationMenuCommand(
+    command: AppMenuCommand,
+    options?: { signal?: AbortSignal },
+  ): Promise<boolean> {
+    const signal = options?.signal;
+    if (signal?.aborted) return false;
+    if (signal) {
+      const ensured = await settleWithAbort(ensureWindow(), signal);
+      if (ensured.status === "aborted") return false;
+      if (ensured.status === "rejected") throw ensured.error;
+    } else {
+      await ensureWindow();
+    }
     const window = state.mainWindow;
-    if (!window || window.isDestroyed()) return;
-    if (!(await waitForMenuRenderer(window))) return;
+    if (!window || window.isDestroyed()) return false;
+    if (signal?.aborted) return false;
+    const ready = signal
+      ? await waitForMenuRenderer(window, signal)
+      : await waitForMenuRenderer(window);
+    if (!ready) return false;
+    if (signal) {
+      if (signal.aborted) return false;
+      if (
+        window !== state.mainWindow ||
+        window.isDestroyed() ||
+        window.webContents.isDestroyed()
+      ) {
+        return false;
+      }
+    }
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
     sendToRenderer(IPC.event.menuCommand, { command });
+    return true;
   }
 
   function dispatchApplicationMenuCommand(command: AppMenuCommand) {

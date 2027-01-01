@@ -4736,3 +4736,56 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
   `scripts/e2e-session-experts-composer-ux.mjs` (`test:e2e:session-experts:composer-ux`, 31 checks),
   `scripts/e2e-session-experts-mcp.mjs` (`test:e2e:session-experts:mcp`, 18 checks covering real stdio bare/relative commands, real loopback Streamable HTTP, remote HTTPS `netGrant` egress denial and cross-origin `302` redirect rejection, Host Core `ask`/`auto`/`plan` permissions, PTC QuickJS projection, subagent role isolation, and child PID cleanup).
 - **Status**: Automated & Passed (all 9 scripts present and passing).
+
+## E2E-PLUGIN-ui-newTask-native-command: a plugin opens a native blank task without durable state
+
+- **Preconditions**: Desktop dependencies installed (`apps/desktop/node_modules`
+  with Electron and esbuild), a throwaway Electron profile, and no running
+  desktop app or user profile in use. No Rust `host-core` or SQLite is started;
+  every IPC invoke channel is stubbed and recorded by the harness.
+- **Steps**: 1) Run `pnpm test:e2e:plugin-ui-new-task`
+  (`node scripts/e2e-plugin-ui-new-task.mjs`). 2) The harness boots the
+  production `createApplicationLifecycle` over a real `BrowserWindow`, wires the
+  production `createUiControlInvoker` to the real
+  `deliverApplicationMenuCommand`, loads the production preload and the
+  production `useAppShellRuntime`/stores over real IPC, and keeps the
+  renderer-ready gate closed past the invoker deadline. 3) Call `ui/newTask`
+  with an explicit plugin context and `userGesture: true`, then open the gate
+  late. 4) Call it from the background without the gesture and with
+  `userGesture: false`. 5) Minimize the window, move focus away from the
+  composer, and make one explicit click. 6) Click once more.
+- **Expected**: Step 3 returns `TIMEOUT` within the bounded deadline (10 s
+  default; 250 ms in the harness), and the late gate delivers nothing and does
+  not show or focus the window. Step 4 refuses both background calls with
+  `PERMISSION_DENIED`, leaves the window hidden and unfocused, and sends no
+  `newTask`. Step 5 returns `{ ok: true }`, restores, shows and focuses the real
+  window, delivers exactly one native `newTask` event, clears the active
+  session, activates the in-memory New Task draft, focuses `.composer-input`,
+  and issues no `session/create` or message IPC; the profile gains no database.
+  Step 6 delivers one more native event. Lower-level coverage also pins
+  no-argument validation, non-plugin refusal, absence from the external MCP
+  catalog, timeout and cancellation across both the `ensureWindow` and
+  renderer-ready waits, window replacement, and unaffected delivery of other
+  native menu commands.
+- **Coverage**: `node scripts/e2e-plugin-ui-new-task.mjs`
+  (`pnpm test:e2e:plugin-ui-new-task`; real Electron, production lifecycle
+  delivery + preload + renderer, isolated profile); `node --test
+  apps/desktop/test/ui-new-task-delivery.test.mjs` (real lifecycle timeout,
+  cancellation, window replacement, other native menu commands);
+  `node --test apps/desktop/test/ui-new-task-control.test.mjs` and
+  `apps/desktop/test/ui-new-task-plugin.test.mjs` (catalog, permission, and the
+  panel-click gesture chain through the real `PluginRuntime`).
+- **Specs linked**: `docs/spec/07-plugins/03-plugin-api.md`,
+  `docs/spec/07-plugins/04-plugin-security.md`,
+  `docs/spec/03-runtime/01-ipc-protocol.md`,
+  `docs/adr/0354-plugin-ui-new-task-operation.md`.
+- **Acceptance**: Security (permission- and gesture-gated, plugin-only, absent
+  from external MCP) and data safety (no durable session or message).
+- **Milestone**: M6+
+- **Status**: Automated & Passed on 2026-12-28 (`node
+  scripts/e2e-plugin-ui-new-task.mjs`, `ui-new-task-delivery.test.mjs`,
+  `ui-new-task-control.test.mjs`, `ui-new-task-plugin.test.mjs`). Scope limit:
+  the E2E harness stubs the main-process IPC handlers and does not start Rust
+  `host-core`, SQLite, the full app bootstrap, or a real plugin-panel DOM click;
+  the gesture chain from the panel click to the desktop controller is covered by
+  `ui-new-task-plugin.test.mjs` with the real `PluginRuntime`.

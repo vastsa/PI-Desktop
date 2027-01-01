@@ -34,8 +34,11 @@ returns `timedOut`, and an `Agents` work-panel view lists workers with refresh,
 Open Session, and Stop. Two additive host primitives support this:
 `session/create` accepts `inheritPermissionFromSessionId`, bound to the current
 Agent tool session for plugin callers and copying the parent's persisted
-permission mode, and the reviewed desktop catalog gains `session/open`, the only
-action that navigates the renderer. No schema migration, MCP self-call, message
+permission mode, and the reviewed desktop catalog gains `session/open`, the
+first action that navigates the renderer. ADR 0354 later extends the catalog
+with the plugin-only `ui/newTask` operation, which opens a fresh unsent task
+through the native New Task command; this record's `session/open` boundary is
+otherwise unchanged. No schema migration, MCP self-call, message
 bus, DAG, or change to the `Task` tools is added.
 
 ## Consequences

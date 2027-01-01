@@ -455,10 +455,15 @@ manifest did not name:
 `desktop.control` hands a plugin the reviewed operation catalog the local MCP
 control plane exposes (ADR 0203 / D370): project, session, Agent, and
 workspace operations, each tagged `read`, `write`, or `dangerous`. The
-plugin-only exception covers the six `session/collaboration/*` operations: they
-are callable through the plugin gateway but deliberately absent from the
-MCP-visible catalog, because they need an authenticated plugin invocation
-context and no renderer mutation channel exists for them. The plugin sees ids,
+plugin-only exception covers the six `session/collaboration/*` operations and
+`ui/newTask`: they are callable through the plugin gateway but deliberately
+absent from the MCP-visible catalog, because they need an authenticated plugin
+invocation context. Neither opens a plugin-callable renderer mutation channel:
+`ui/newTask` reaches the renderer only through the existing native New Task
+menu command path. `ui/newTask` is further limited to calls with no arguments
+that started directly from a trusted user gesture, and its bounded, cancellable
+wait means an expired or cancelled call never restores, focuses, or delivers
+the native `newTask` command later. The plugin sees ids,
 descriptions, and risk, never Electron channel names or the MCP bearer token,
 and every invocation crosses the same IPC validation, lifecycle checks,
 completion event, and audit entry as an MCP call.

@@ -6163,7 +6163,7 @@ export class PluginRuntime {
           try {
             const invocation = this.inFlightTool(pluginId);
             const userGesture =
-              operation === "session/open" &&
+              (operation === "session/open" || operation === "ui/newTask") &&
               invocation === undefined &&
               this.userGestureContext.getStore() === true;
             const result = await this.services.desktopControl.invoke({

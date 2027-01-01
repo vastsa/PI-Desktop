@@ -137,6 +137,8 @@ export type StartupDependencies = {
   flushPendingApplicationMenuCommands: () => void;
   getSidecar?: () => unknown;
   invokeSessionCollaboration?: (input: McpControlInvokeInput) => Promise<unknown>;
+  /** Plugin-only `ui/newTask`, wired to the native application menu command. */
+  invokeUiNewTask?: (input: McpControlInvokeInput) => Promise<unknown>;
   onSessionQueueChange?: () => void;
 };
 
@@ -316,6 +318,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       invoke: invokeIpc,
       channels: IPC.invoke,
       invokeSessionCollaboration: deps.invokeSessionCollaboration,
+      invokeUiNewTask: deps.invokeUiNewTask,
       onOperationComplete: async (operation, result, args, source, userGesture) => {
         const event = mcpControlRendererEvent(operation, result, args, source);
         await deliverControlRendererEvent({
