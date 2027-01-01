@@ -213,3 +213,32 @@ test("a session list without a running snapshot remains compatible", async () =>
   assert.equal(h.useAppStore.getState().healthOk, true);
   assert.deepEqual(h.useAppStore.getState().runningSessions, {});
 });
+
+test("a long provider client restriction reaches the transcript with metadata, not a duplicate banner", async () => {
+  const { classifyAgentError } = await import("../../../packages/agent-runtime/dist/agent-errors.js");
+  const { isProviderClientRestriction } = await import("@pi-desktop/shared");
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  await useAppStore.getState().selectSession("running");
+  const raw = "Meta API error (403): " + JSON.stringify({
+    message: "synthetic detail " + "x".repeat(750),
+    code: "client_attestation_denied",
+  });
+  const failure = classifyAgentError(raw);
+  const wire = JSON.parse(JSON.stringify(failure));
+  useAppStore.setState({ error: "old setup error", errorCode: "PROVIDER_UNAUTHORIZED", errorRetriable: false });
+  useAppStore.getState().handleAgentEvent({
+    sessionId: "running", turnId: "active-turn", requestPending: false, ts: 1,
+    event: { type: "error", error: wire },
+  });
+  const state = useAppStore.getState();
+  const row = state.messages.at(-1);
+  assert.equal(state.error, null);
+  assert.equal(state.errorCode, null);
+  assert.equal(state.errorRetriable, null);
+  assert.deepEqual(row.error, wire);
+  assert.equal(row.error.message.length, 601);
+  assert.equal(row.error.retriable, false);
+  assert.equal(row.error.code, "PROVIDER_UNAUTHORIZED");
+  assert.equal(isProviderClientRestriction(row.error.code, row.error.message, row.error.details), true);
+});

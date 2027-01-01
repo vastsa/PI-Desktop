@@ -112,7 +112,6 @@ const shared = load(new URL("../src/features/chat/transcript/shared.tsx", import
       totalTokens: 0,
     }),
   },
-  "../../../lib/provider-client-restriction": await import("../src/lib/provider-client-restriction.ts"),
   "../../../stores/app-store": { useAppStore },
   "../../experts/experts-store": {
     useExpertsStore: (selector) => selector({ resolutions: {} }),

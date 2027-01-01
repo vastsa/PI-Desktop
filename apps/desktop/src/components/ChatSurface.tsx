@@ -16,7 +16,7 @@ import { headPermission } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
 
 import { isRemoteSession } from "../lib/remote-session-safety";
-import { isProviderClientRestriction } from "../lib/provider-client-restriction";
+import { isProviderClientRestriction } from "@pi-desktop/shared";
 import { ResendConfirmDialog } from "../features/chat/transcript/ResendConfirmDialog";
 const StableComposer = memo(Composer);
 

@@ -3,12 +3,13 @@ import { flushSync } from "react-dom";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { catalogs } from "@pi-desktop/i18n";
-import type { UiMessage } from "@pi-desktop/shared";
+import type { AppError, UiMessage } from "@pi-desktop/shared";
+import { assistantErrorMessage } from "../../apps/desktop/src/stores/helpers/store-helpers";
 import { AssistantErrorMessage } from "../../apps/desktop/src/features/chat/transcript/shared";
 
-declare global { var certificateUiProbe: (baseline: boolean, clientRestriction?: boolean) => Promise<unknown>; }
+declare global { var certificateUiProbe: (baseline: boolean, clientRestriction?: boolean, longError?: AppError | null) => Promise<unknown>; }
 const assert = (value: unknown, message: string) => { if (!value) throw new Error(message); };
-globalThis.certificateUiProbe = async (baseline, clientRestriction = false) => {
+globalThis.certificateUiProbe = async (baseline, clientRestriction = false, longError) => {
   const i18n = createInstance();
   await i18n.init({ lng: "zh-CN", resources: { "zh-CN": { translation: catalogs["zh-CN"] } }, interpolation: { escapeValue: false } });
   const container = document.createElement("main");
@@ -33,7 +34,21 @@ globalThis.certificateUiProbe = async (baseline, clientRestriction = false) => {
     renderRestriction('403 {"message":"client_attestation_denied"}', { providerStatus: 403 }, false);
     renderRestriction("Access denied", { providerStatus: 403, providerCode: "client_attestation_denied" }, true);
     renderRestriction(raw, { providerStatus: 403 }, true);
-    return { ok: true, baseline, clientRestriction, cases: 4 };
+    if (longError) {
+      assert(longError.code === "PROVIDER_UNAUTHORIZED" && !longError.retriable, "classifier changed terminal semantics");
+      assert(longError.message.length === 601 && longError.message.endsWith("…"), "bounded error detail changed");
+      const row = assistantErrorMessage(longError);
+      flushSync(() => root.render(<I18nextProvider i18n={i18n}><AssistantErrorMessage message={row} /></I18nextProvider>));
+      const expected = baseline ? "errors.PROVIDER_UNAUTHORIZED" : "errors.providerClientRestriction";
+      assert(container.querySelector("strong")?.textContent === i18n.t(expected), "incorrect long-body hint");
+      assert(container.querySelector("pre")?.textContent === longError.message, "bounded details changed");
+      assert(container.querySelector("code")?.textContent?.includes("PROVIDER_UNAUTHORIZED"), "canonical code disappeared");
+      const actions = Array.from(container.querySelectorAll("button"), (button) => button.textContent?.trim());
+      assert(actions.includes(i18n.t("errors.action.continue")), "manual Continue disappeared");
+      assert(actions.includes(i18n.t("errors.action.openSettings")), "Settings disappeared");
+      assert(!actions.includes(i18n.t("errors.action.retry")), "automatic retry UI was added");
+    }
+    return { ok: true, baseline, clientRestriction, cases: longError ? 5 : 4 };
   }
   const render = (code: string) => {
     const message: UiMessage = {

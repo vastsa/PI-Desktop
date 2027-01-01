@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isProviderClientRestriction } from "../src/lib/provider-client-restriction.ts";
+import { isProviderClientRestriction } from "@pi-desktop/shared";
 
 const auth = "PROVIDER_UNAUTHORIZED";
 const restricted = { code: "client_attestation_denied", message: "Use the official client." };
@@ -20,4 +20,12 @@ test("does not reinterpret generic authentication, different status or text ment
   }
   assert.equal(isProviderClientRestriction(auth, "403 " + JSON.stringify(restricted), { providerStatus: 401 }), false);
   assert.equal(isProviderClientRestriction("PROVIDER_ERROR", "403 " + JSON.stringify(restricted)), false);
+});
+
+test("text-only notices preserve their generic fallback while transcript metadata is authoritative", () => {
+  assert.equal(isProviderClientRestriction(auth, "Access denied"), false);
+  assert.equal(isProviderClientRestriction(auth, "Access denied", { providerStatus: 403, providerCode: restricted.code }), true);
+  const raw = "403 " + JSON.stringify({ message: "x".repeat(66000), code: restricted.code });
+  assert.equal(isProviderClientRestriction(auth, raw), false);
+  assert.equal(isProviderClientRestriction(auth, raw, { providerStatus: 403, providerCode: restricted.code }), true);
 });

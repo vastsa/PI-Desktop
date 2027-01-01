@@ -15,6 +15,7 @@ import {
   fileLineLabel,
   formatCompactTokenCount,
   isCertificateVerificationError,
+  isProviderClientRestriction,
 } from "@pi-desktop/shared";
 import { useOpenChatFileRef, useOpenPreviewTarget } from "../../../hooks/use-preview-target";
 import { useChatFileMenu } from "../../../hooks/use-chat-file-menu";
@@ -34,7 +35,6 @@ import {
   calculateTokenRate,
   turnUsageBreakdown,
 } from "../../../lib/context-usage";
-import { isProviderClientRestriction } from "../../../lib/provider-client-restriction";
 import { useAppStore } from "../../../stores/app-store";
 import { useCopy } from "../../../components/Markdown";
 import {
