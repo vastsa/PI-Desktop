@@ -317,7 +317,7 @@ the bounded window in sibling result fields
 
 ### 3.8 Remote control (RACP-WS / SSH bootstrap)
 
-Emitted by the desktop's remote-host client and the `pi-host` server when a
+Emitted by the desktop's remote-host client and the `aiuo-host` server when a
 session lives on a paired remote machine driven over `RACP-WS`
 (see [19-remote-agent-control-protocol](19-remote-agent-control-protocol.md),
 [../05-security/02-remote-control-security](../05-security/02-remote-control-security.md),

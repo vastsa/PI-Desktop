@@ -50,7 +50,7 @@ function remoteHostStatusKey(host: RemoteHostSummary) {
 
 function hostKindLabel(host: RemoteHostSummary): string | null {
   if (host.serverKind === "desktop") return "PI-Desktop";
-  if (host.serverKind === "aiuo-host") return "aiuo-host";
+  if (host.serverKind === "aiuo-host" || host.serverKind === "pi-host") return host.serverKind;
   return null;
 }
 
