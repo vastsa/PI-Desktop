@@ -16,7 +16,7 @@ import {
   readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
 import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, publicRacpEndpoint, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { AiuoHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./credentials.js";
@@ -43,11 +43,16 @@ export type AiuoHostApp = {
 
 const APPROVAL_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** Addresses another machine can try. A wildcard bind lists this machine's own. */
-function endpoints({ host, port }: { host: string; port: number }): string[] {
-  const hosts = host !== "0.0.0.0" && host !== "::" ? [host]
-    : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address);
-  return hosts.map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+/** Addresses another machine can try. Public HTTPS comes first; a wildcard bind lists this machine's own. */
+export function pairingEndpoints({ host, port }: { host: string; port: number }, publicUrl?: string): string[] {
+  const local = isLoopbackAddress(host)
+    ? []
+    : (host !== "0.0.0.0" && host !== "::" ? [host]
+      : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address))
+      .map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+  if (!publicUrl) return local;
+  const primary = publicRacpEndpoint(publicUrl);
+  return [primary, ...local.filter((endpoint) => endpoint !== primary)];
 }
 
 /**
@@ -64,7 +69,9 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
   const hostId = await loadOrCreateHostId(config.dataDir);
   const store = new FileCredentialStore(config.dataDir);
   const authenticator = new DeviceTokenAuthenticator(store);
-  const direct = isLoopbackAddress(config.host) ? undefined : { hostId, key: await loadOrCreateHostKey(config.dataDir) };
+  const direct = !isLoopbackAddress(config.host) || config.publicUrl
+    ? { hostId, key: await loadOrCreateHostKey(config.dataDir) }
+    : undefined;
 
   const state: { host: HostProcess | null; sidecar: AgentSidecar | null; stopping: boolean } = { host: null, sidecar: null, stopping: false };
   const getHost = () => state.host;
@@ -251,7 +258,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
         ready: { hostId, host: liveAddress.host, port: liveAddress.port, version: APP_VERSION, pairingProtocol: 1 },
         pairing,
         ...(direct ? { uri: formatPairingUri({
-          endpoints: endpoints(liveAddress), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
+          endpoints: pairingEndpoints(liveAddress, config.publicUrl), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
           pairingToken: pairing.token, expiresAt: pairing.expiresAt,
         }) } : {}),
       };

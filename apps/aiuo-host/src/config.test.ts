@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { parseArgs, resolveConfig } from "./config.js";
+import { pairingEndpoints } from "./app.js";
 import { FileCredentialStore, loadOrCreateHostId } from "./credentials.js";
 
 const dirs: string[] = [];
@@ -51,6 +52,23 @@ describe("config", () => {
       { AIUO_HOST_DATA_DIR: "", PI_DESKTOP_DATA_DIR: "/legacy-data", AIUO_HOST_PORT: "", PI_HOST_PORT: "9443" },
     );
     expect(blankPreferred).toMatchObject({ dataDir: "/legacy-data", port: 9443 });
+  });
+
+  it("normalizes --public-url / AIUO_HOST_PUBLIC_URL and builds public-first pairing endpoints", () => {
+    const fromFlag = resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", "public-url": "host.example.com" }, {});
+    expect(fromFlag.publicUrl).toBe("https://host.example.com");
+
+    const fromEnv = resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js" }, { AIUO_HOST_PUBLIC_URL: "https://host.example.com:8443/v1/racp/ws" });
+    expect(fromEnv.publicUrl).toBe("https://host.example.com:8443");
+
+    expect(() => resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", "public-url": "http://host.example.com" }, {})).toThrow(/invalid public url/);
+
+    expect(pairingEndpoints({ host: "127.0.0.1", port: 9443 }, "https://host.example.com")).toEqual(["wss://host.example.com/v1/racp/ws"]);
+    expect(pairingEndpoints({ host: "192.168.1.50", port: 9443 }, "https://host.example.com")).toEqual([
+      "wss://host.example.com/v1/racp/ws",
+      "ws://192.168.1.50:9443/v1/racp/ws",
+    ]);
+    expect(pairingEndpoints({ host: "192.168.1.50", port: 9443 })).toEqual(["ws://192.168.1.50:9443/v1/racp/ws"]);
   });
 });
 
