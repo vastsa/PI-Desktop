@@ -40,7 +40,16 @@ export async function generateImageBatch(options: {
   onOperation?: (metadata: ImageOperationMetadata) => void;
 }): Promise<GeneratedImageResult[]> {
   const prompts = imageGenerationItems(options.input);
-  const binding = options.binding ?? (options.endpoint && createImageBinding(options.endpoint, options.downloadOptions));
+  const downloadOptions: ImageDownloadOptions | undefined =
+    options.downloadOptions || options.fetchImpl
+      ? {
+          ...options.downloadOptions,
+          ...(options.downloadOptions?.fetchImpl || !options.fetchImpl
+            ? {}
+            : { fetchImpl: options.fetchImpl }),
+        }
+      : undefined;
+  const binding = options.binding ?? (options.endpoint && createImageBinding(options.endpoint, downloadOptions));
   if (!binding) throw imageError("IMAGE_MODEL_UNAVAILABLE");
   const results: GeneratedImageResult[][] = Array.from({ length: prompts.length }, () => []);
   let next = 0;
