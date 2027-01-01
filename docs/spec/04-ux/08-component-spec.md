@@ -1301,6 +1301,10 @@ the viewport-fixed toggle's `aria-pressed` state changes ink and glyph only —
 never a background or a raised shadow.
 
 With no resource the body remains open and becomes a concise **New** launcher.
+A File Manager tab seeded from another session of the same project is available
+in the strip but does not select itself. Expanding a session with no prior
+selection still shows the launcher; its first inactive tab remains reachable
+by keyboard. Explicit selection is restored on later opens of that session.
 An explicit New tab uses the same data-driven tool list, so selecting a row
 replaces that launcher tab with the destination or activates the existing
 singleton without duplicating it:

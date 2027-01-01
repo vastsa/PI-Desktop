@@ -152,7 +152,21 @@ export async function runFileManagerProjectTabProbe() {
   openPanel();
   await rendered();
   check(strip().includes(FM.id), "opening the fresh session's panel hides the file-manager tab");
-  check(store().activeWorkPanelTabId === FM.id, "the file-manager tab is not the active tab");
+  const passive = host.querySelector<HTMLButtonElement>(`[data-work-panel-tab-id="${FM.id}"] [role="tab"]`);
+  check(passive, "the shared file-manager tab is missing");
+  check(store().activeWorkPanelTabId === null && passive.getAttribute("aria-selected") === "false",
+    "manually expanding a fresh session activated the shared file-manager tab");
+  check(host.querySelector(".work-panel-launcher"), "the default launcher is not visible");
+  check(passive.tabIndex === 0, "the passive tab must remain keyboard reachable");
+  flushSync(() => passive.click());
+  await rendered();
+  check(store().activeWorkPanelTabId === FM.id && passive.getAttribute("aria-selected") === "true",
+    "explicit tab selection did not activate File Manager");
+  check(strip().filter((id) => id === FM.id).length === 1, "explicit selection duplicated File Manager");
+  flushSync(() => store().collapseWorkPanel());
+  openPanel();
+  await rendered();
+  check(store().activeWorkPanelTabId === FM.id, "manual reopen lost the explicit selection");
   checks.push("a fresh session of the project already has the file-manager tab, collapsed");
 
   // Another project is isolated.

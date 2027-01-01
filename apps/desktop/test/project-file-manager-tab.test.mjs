@@ -48,6 +48,12 @@ test("a project gets a plain File Manager entry once per session, not a shared d
   select("C", session("C", "/project"));
   assert.deepEqual(get().workPanelTabs, [manager]);
   assert.equal(get().workPanelOpen, false);
+  assert.equal(get().activeWorkPanelTabId, null);
+  get().openWorkPanel();
+  assert.equal(get().activeWorkPanelTabId, null);
+  get().activateWorkPanelTab(manager.id);
+  assert.equal(get().activeWorkPanelTabId, manager.id);
+  get().collapseWorkPanel();
   for (const id of ["D", "T", "R", "A"]) {
     select(id);
     assert.deepEqual(get().workPanelTabs, []);
@@ -66,8 +72,11 @@ test("a direct file reveal enables the default, but a late catalog seeds only wh
   select("A");
   assert.deepEqual(get().workPanelTabs, []);
   t.mock.method(api, "listPluginViews", async () => [view]);
+  get().openWorkPanel();
   await createCatalogSlice({ get, set }).refreshPluginViews();
   assert.deepEqual(get().workPanelTabs, [manager]);
+  assert.equal(get().activeWorkPanelTabId, null);
+  assert.equal(get().workPanelOpen, true);
   get().closeWorkPanelTab(manager.id);
   select("B"); select("A");
   assert.deepEqual(get().workPanelTabs, []);
