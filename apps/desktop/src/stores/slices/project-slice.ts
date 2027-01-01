@@ -9,6 +9,7 @@ import {
   replaceRecentProjectPath,
   setProjectPinned,
 } from "../../lib/recent-projects";
+import { clearComposerFileIndexCache } from "../../lib/composer-file-index-cache";
 import { rebindEditedProjectState } from "../../lib/project-edit-rebind";
 import {
   activateFallbackOrClear,
@@ -632,6 +633,7 @@ export function createProjectSlice({
       } catch {
         // Recent projects are a best-effort renderer cache.
       }
+      clearComposerFileIndexCache();
       persistCurrentSidebar(get);
       if (rebound.reboundActiveWorkspace && !group.remote) {
         const intent = runtime.beginNavigationIntent();

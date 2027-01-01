@@ -130,7 +130,7 @@ export function ComposerAutocomplete({
   const highlighted = ac.items[ac.highlight];
   // Both identity and index matter: another batch can move a selected
   // trailing action without changing which action is selected.
-  const highlightKey = highlighted?.kind === "path" ? `p:${highlighted.entry.path}`
+  const highlightKey = highlighted?.kind === "path" ? `p:${highlighted.entry.absolutePath ?? highlighted.entry.path}`
     : highlighted?.kind === "plugin" ? highlighted.row
     : ac.highlight;
   useLayoutEffect(() => {
@@ -158,7 +158,7 @@ export function ComposerAutocomplete({
             ? `a:${item.agent.name}`
             : item.kind === "plugin"
               ? `pl:${item.pluginId}:${splitTail ? index - tailStart : index}`
-              : `p:${item.entry.path}`,
+              : `p:${item.entry.absolutePath ?? item.entry.path}`,
       type: "button" as const,
       role: "option" as const,
       "aria-selected": active,
@@ -235,7 +235,7 @@ export function ComposerAutocomplete({
       <button
         {...commonProps}
         aria-label={item.entry.path}
-        title={item.entry.path}
+        title={item.entry.absolutePath ?? item.entry.path}
       >
         <span className="composer-ac-icon">
           {isDir ? <IconFolder size={14} /> : <IconFileText size={14} />}

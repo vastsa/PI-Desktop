@@ -257,8 +257,11 @@ export function useComposerCompletions({
           if (pendingFolder.current !== request) return;
           pendingFolder.current = null;
           if (references !== fileReferencesRef.current) return;
-          if (match?.root !== "workspace" || match.target !== "directory" || match.projectRoot?.primary === false ||
-              match.matchedBy !== "exact-relative" || match.relativePath !== path) {
+          const validDirectory = match && (result.directoryAbsolute
+            ? match.root === "workspace" && match.target === "directory" && match.matchedBy === "exact-absolute"
+            : match.root === "workspace" && match.target === "directory" && match.projectRoot?.primary !== false &&
+              match.matchedBy === "exact-relative" && match.relativePath === path);
+          if (!match || !validDirectory) {
             useAppStore.getState().showToast(t("chat.directoryUnavailable", { name: path }), { variant: "error" });
             return;
           }

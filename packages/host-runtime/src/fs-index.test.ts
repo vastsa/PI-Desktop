@@ -99,3 +99,96 @@ it("returns directories and honors the result limit", async () => {
   const limited = await searchWorkspaceFiles(root, "asset_", 5);
   expect(limited.entries).toHaveLength(5);
 });
+
+it("indexes and searches non-primary folders of a project group with unambiguous absolute paths", async () => {
+  const base = await mkdtemp(join(tmpdir(), "pi-fs-group-"));
+  temps.push(base);
+  const primary = join(base, "frontend");
+  const secondary = join(base, "backend");
+  await writeFiles(primary, ["src/index.ts", "README.md"]);
+  await writeFiles(secondary, ["src/index.ts", "src/server/handler.ts", "docs/api.md"]);
+
+  const roots = [
+    { path: primary, name: "frontend", primary: true },
+    { path: secondary, name: "backend", primary: false },
+  ];
+
+  const index = await getWorkspaceFileIndex(roots);
+  expect(index.truncated).toBe(false);
+  expect(index.entries).toContainEqual({ path: "src/index.ts", kind: "file" });
+  expect(index.entries).toContainEqual({
+    path: "backend/src/index.ts",
+    kind: "file",
+    absolutePath: join(secondary, "src", "index.ts"),
+  });
+  expect(index.entries).toContainEqual({
+    path: "backend/src/server/handler.ts",
+    kind: "file",
+    absolutePath: join(secondary, "src", "server", "handler.ts"),
+  });
+  expect(index.entries).toContainEqual({
+    path: "backend/src/server",
+    kind: "dir",
+    absolutePath: join(secondary, "src", "server"),
+  });
+
+  const found = await searchWorkspaceFiles(roots, "handler");
+  expect(found.truncated).toBe(false);
+  expect(found.entries[0]).toEqual({
+    path: "backend/src/server/handler.ts",
+    kind: "file",
+    absolutePath: join(secondary, "src", "server", "handler.ts"),
+  });
+
+  // Accepted secondary file and directory paths resolve through host containment.
+  const chatRoots = { project: roots };
+  const fileMatch = await resolveChatFileRef(found.entries[0]!.absolutePath!, chatRoots);
+  expect(fileMatch?.root).toBe("workspace");
+  expect(fileMatch?.matchedBy).toBe("exact-absolute");
+  expect(fileMatch?.projectRoot?.primary).toBe(false);
+
+  const dirEntry = index.entries.find((entry) => entry.path === "backend/src/server");
+  const dirMatch = await resolveChatFileRef(dirEntry!.absolutePath!, chatRoots, { allowDirectory: true });
+  expect(dirMatch?.root).toBe("workspace");
+  expect(dirMatch?.target).toBe("directory");
+  expect(dirMatch?.matchedBy).toBe("exact-absolute");
+  expect(dirMatch?.projectRoot?.primary).toBe(false);
+});
+
+it("disambiguates secondary project-group folders with identical basenames and finds deep secondary files past truncation", async () => {
+  const primary = await largeTree("pi-fs-group-primary-");
+  const base = await mkdtemp(join(tmpdir(), "pi-fs-group-same-"));
+  temps.push(base);
+  const alphaShared = join(base, "alpha", "shared");
+  const betaShared = join(base, "beta", "shared");
+  await writeFiles(alphaShared, ["top.ts", "deep/nested/unique-alpha.ts"]);
+  await writeFiles(betaShared, ["top.ts", "deep/nested/unique-beta.ts"]);
+
+  const roots = [
+    { path: primary, name: "primary", primary: true },
+    { path: alphaShared, name: "shared", primary: false },
+    { path: betaShared, name: "shared", primary: false },
+  ];
+
+  const index = await getWorkspaceFileIndex(roots);
+  expect(index.truncated).toBe(true);
+  // Shallow top-level files from secondary folders survive primary truncation.
+  expect(index.entries).toContainEqual({
+    path: "alpha/shared/top.ts",
+    kind: "file",
+    absolutePath: join(alphaShared, "top.ts"),
+  });
+  expect(index.entries).toContainEqual({
+    path: "beta/shared/top.ts",
+    kind: "file",
+    absolutePath: join(betaShared, "top.ts"),
+  });
+
+  const found = await searchWorkspaceFiles(roots, "unique-beta");
+  expect(found.truncated).toBe(false);
+  expect(found.entries[0]).toEqual({
+    path: "beta/shared/deep/nested/unique-beta.ts",
+    kind: "file",
+    absolutePath: join(betaShared, "deep", "nested", "unique-beta.ts"),
+  });
+});
