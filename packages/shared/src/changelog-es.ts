@@ -12,6 +12,10 @@ export const esEntries: ChangelogEntry[] = [
       "Haz más desde un navegador vinculado: revisa planes, gestiona proyectos, tareas programadas y complementos, y usa el navegador integrado del ordenador.",
       "Las conexiones del navegador y de los hosts remotos se recuperan solas tras la suspensión o un cambio de red.",
       "Con el cuadro de mensaje vacío, pulsa Alt+Enter (Option+Enter en Mac) para enviar el primer mensaje normal en cola.",
+      "Los hosts remotos salen de la fase experimental: vincula otro PI-Desktop o pi-host directamente mediante RACP cifrado desde la nueva configuración de hosts remotos.",
+      "La WebUI mantiene la densidad compacta de escritorio con ratón, conserva borradores en el móvil con gestos táctiles y renderiza imágenes de sesión, fórmulas LaTeX, notas al pie y código resaltado.",
+      "Alt+Space encuentra aplicaciones de Windows por nombre localizado, pinyin y ejecutable, con iconos más nítidos, hasta 64 elementos fijados y superficie translúcida en Windows y macOS.",
+      "Elige tamaño, calidad, fondo o formato al generar o editar imágenes en modelos compatibles y consulta mensajes de error del proveedor con datos sensibles redactados.",
     ],
   },
   {

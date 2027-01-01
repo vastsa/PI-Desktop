@@ -12,6 +12,10 @@ export const frEntries: ChangelogEntry[] = [
       "Faites-en plus depuis un navigateur associé : consultez les plans, gérez les projets, les tâches planifiées et les extensions, et utilisez le navigateur intégré de l’ordinateur.",
       "Les connexions du navigateur et des hôtes distants se rétablissent d’elles-mêmes après une mise en veille ou un changement de réseau.",
       "Lorsque la zone de saisie est vide, appuyez sur Alt+Enter (Option+Enter sur Mac) pour envoyer le premier message ordinaire en attente.",
+      "Les hôtes distants quittent le statut expérimental : associez un autre PI-Desktop ou pi-host directement via RACP chiffré dans la page Hôtes distants repensée.",
+      "La WebUI adopte la densité de l’application de bureau à la souris, conserve vos brouillons sur mobile avec des gestes tactiles et affiche images de session, formules LaTeX, notes de bas de page et code coloré.",
+      "Alt+Space trouve les applications Windows par nom localisé, pinyin ou nom d’exécutable, avec des icônes plus nettes, jusqu’à 64 raccourcis épinglés et un effet givré sous Windows et macOS.",
+      "Choisissez la taille, la qualité, l’arrière-plan ou le format des images sur les modèles compatibles, et consultez les messages d’erreur expurgés du fournisseur en cas d’échec.",
     ],
   },
   {
