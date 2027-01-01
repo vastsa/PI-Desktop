@@ -33,6 +33,7 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 | `build-desktop-release.mjs` | called by the desktop `dist` / `dist:*` scripts | Build the native runner target without publishing; Windows runs separate NSIS, ZIP and portable EXE passes and stamps their updater distribution metadata |
 | `../apps/desktop/build/verify-windows-distribution.cjs` | electron-builder `afterPack` hook | Fail a Windows build whose packed `app.asar` carries another target's `piDistribution` marker |
 | `check-linux-host-glibc.mjs` | `node scripts/check-linux-host-glibc.mjs [bin]` | Fail a Linux host-core binary whose needed glibc is above 2.35 |
+| `install-aiuo-host.sh` | `scripts/install-aiuo-host.sh [--systemd] [--version <ver>] [--archive <file>] [--mirror <prefix>]` | One-click Linux server installer for `aiuo-host`: verifies glibc >= 2.35 and SHA-256 checksums, runs the bundled verified `install.sh`, creates the `aiuo-host` CLI wrapper, and optionally registers `aiuo-host.service` under systemd |
 | `make-icon.py` | `python3 scripts/make-icon.py` | Derive the package PNG, the macOS tray template, and the iconset/ICNS from the canonical PNG |
 | `publish-screenshots.py` | `python3 scripts/publish-screenshots.py` | Publish documentation screenshots |
 
