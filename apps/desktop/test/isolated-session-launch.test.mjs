@@ -59,6 +59,7 @@ test("an isolated session launches in its worktree with its project's configurat
     const global = { ...metadata, level: "global", enabled: true, path: join(temp, "review.md") };
     await writeFile(global.path, "LOCAL ONLY");
     const groupContextPaths = [];
+    const mcpCalls = [];
     let locationAvailable = true;
     const host = {
       isAvailable: () => true,
@@ -71,6 +72,7 @@ test("an isolated session launches in its worktree with its project's configurat
         if (method === "providers.getSecret") return { value: "" };
         if (method === "skills.disabledBuiltins") return { disabled: [] };
         if (method === "skills.active") return { skills: [global] };
+        if (method === "skills.list") return { skills: [] };
         if (method === "skills.remoteBinding") return { remote };
         if (method === "skills.remoteCatalog") {
           assert.equal(input.projectPath, remoteProject);
@@ -78,7 +80,10 @@ test("an isolated session launches in its worktree with its project's configurat
           return { active: project.length ? project : [global], project };
         }
         if (method === "skills.read") return { skill: global, body: "LOCAL ONLY" };
-        if (method === "mcp.active") return { servers: [] };
+        if (method === "mcp.active" || method === "mcp.list") {
+          mcpCalls.push({ method, input });
+          return { servers: [] };
+        }
         if (method === "agents.active") return { subagents: [] };
         if (method === "agents.disabledBuiltins") return { disabled: [] };
         if (method === "worktree.location") {
@@ -105,7 +110,9 @@ test("an isolated session launches in its worktree with its project's configurat
       runtimeState: { host, sidecar: { setVendorAuthBindings() {} }, agentHostBridge: null },
       logger: { app() {} },
       userMcp: {
-        setRecords(_records, projectPath) { mcpRoots.push({ setRecords: projectPath ?? null }); },
+        setRecords(_records, projectPath, options) {
+          mcpRoots.push({ setRecords: projectPath ?? null, remote: options?.remote });
+        },
         async toolsForProject(projectPath) {
           mcpRoots.push({ toolsForProject: projectPath ?? null });
           return [];
@@ -171,11 +178,16 @@ test("an isolated session launches in its worktree with its project's configurat
       const load = () => launchRuntime.loadUserSkillBody("review", remoteProject, "session-fixture");
       try {
         const rootsBefore = mcpRoots.length;
+        const callsBefore = mcpCalls.length;
         const result = await launch({ projectPath: remoteProject, remoteWorkspace: remote });
-        // #3351: an opaque remote project must never reach user MCP as a local root.
+        // #3351: a remote project keeps its identity for MCP scope while the
+        // runtime runs its stdio servers from home instead of that identity.
         assert.deepEqual(mcpRoots.slice(rootsBefore), [
-          { setRecords: null },
-          { toolsForProject: null },
+          { setRecords: remoteProject, remote: true },
+          { toolsForProject: remoteProject },
+        ]);
+        assert.deepEqual(mcpCalls.slice(callsBefore), [
+          { method: "mcp.active", input: { projectPath: remoteProject } },
         ]);
         assert.ok(requests.includes("skills.list"));
         assert.ok(!requests.includes("skills.read"));
@@ -184,6 +196,8 @@ test("an isolated session launches in its worktree with its project's configurat
         // Nothing is readable until the Host admits the launch's turn.
         await assert.rejects(load(), /NO_LONGER_AVAILABLE/);
         result.publishSkillSources("turn-fixture");
+        assert.equal(sessionProjects.get("session-fixture"), remoteProject,
+          "an admitted remote turn registers its project identity for tool dispatch");
         assert.equal((await load()).body, "REMOTE ONLY");
         offline = true;
         await assert.rejects(load());
@@ -210,6 +224,35 @@ test("an isolated session launches in its worktree with its project's configurat
         assert.equal(classifier.publishSkillSources, undefined);
         assert.equal(sessionProjects.get("session-fixture"), remoteProject);
         assert.equal((await load()).body, "REMOTE ONLY");
+      } finally { setActiveRemoteHostsBoot(null); }
+    });
+
+    await t.test("a legacy remote session keeps its directory identity without a local scan", async () => {
+      const legacyProject = "/srv/legacy/repo";
+      const legacyRemote = { hostKey: "paired", path: legacyProject };
+      setActiveRemoteHostsBoot({
+        workspaceCommandShell: async () => ({ id: "bash", label: "Bash", dialect: "posix" }),
+        async workspaceFiles() {
+          return { entries: [] };
+        },
+      });
+      try {
+        const rootsBefore = mcpRoots.length;
+        const callsBefore = mcpCalls.length;
+        const legacy = await launch({ projectPath: legacyProject, remoteWorkspace: legacyRemote });
+        // #3351: a legacy remote session's directory is a scope identity, and
+        // host-core lists only global servers for it: no local directory scan.
+        assert.deepEqual(mcpRoots.slice(rootsBefore), [
+          { setRecords: legacyProject, remote: true },
+          { toolsForProject: legacyProject },
+        ]);
+        assert.deepEqual(mcpCalls.slice(callsBefore), [
+          { method: "mcp.list", input: { level: "global", projectPath: legacyProject } },
+        ]);
+        assert.equal(legacy.projectPath, legacyProject);
+        legacy.publishSkillSources("turn-legacy");
+        assert.equal(sessionProjects.get("session-fixture"), legacyProject,
+          "an admitted legacy remote turn registers the same identity MCP used");
       } finally { setActiveRemoteHostsBoot(null); }
     });
 

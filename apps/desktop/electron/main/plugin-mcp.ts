@@ -251,16 +251,23 @@ function createStdioTransport(
     if (code === "ENOENT") {
       // #3351: Node reports ENOENT both for a missing executable and for a
       // missing spawn cwd; name the working directory so the two are told apart.
-      let cwdMissing = false;
+      let cwdError: NodeJS.ErrnoException | null = null;
       try {
-        cwdMissing = !statSync(options.rootPath).isDirectory();
-      } catch {
-        // A cwd that cannot be stat'd is the missing directory this reports.
-        cwdMissing = true;
+        if (!statSync(options.rootPath).isDirectory()) {
+          handlers.onClose(`working directory not found: ${options.rootPath}`);
+          return;
+        }
+      } catch (statError) {
+        cwdError = statError as NodeJS.ErrnoException;
+        const statCode = cwdError.code;
+        if (statCode === "ENOENT" || statCode === "ENOTDIR") {
+          handlers.onClose(`working directory not found: ${options.rootPath}`);
+          return;
+        }
       }
       handlers.onClose(
-        cwdMissing
-          ? `working directory not found: ${options.rootPath}`
+        cwdError
+          ? cwdError.message
           : `command not found: ${options.command}. Install it or add it to PATH.`,
       );
       return;

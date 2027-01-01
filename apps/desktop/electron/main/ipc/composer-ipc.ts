@@ -1,5 +1,5 @@
 import { userMcpToolName } from "@pi-desktop/plugin-sdk";
-import type { UserMcpRuntime } from "../user-mcp";
+import type { UserMcpRuntime, UserMcpWorkspaceOptions } from "../user-mcp";
 import { IPC, composeMentionPrompt, findSkillMentions, type RemoteWorkspace, isActiveInProject, trustedExtensionCommandId, type ComposerCommand, type UserSkillRecord } from "@pi-desktop/shared";
 import { builtinSkills } from "../builtin-skills";
 import { builtinComposerCommands } from "../builtin-commands";
@@ -16,7 +16,7 @@ export type ComposerIpcDependencies = {
   registrar: IpcRegistrar;
   plugins: PluginRuntime;
   userMcp?: Pick<UserMcpRuntime, "listRecords" | "listStatuses" | "toolsForProject">;
-  refreshUserMcp?: (root: string | null) => Promise<unknown>;
+  refreshUserMcp?: (projectPath: string | null, options?: UserMcpWorkspaceOptions) => Promise<unknown>;
   agentExtensions: AgentExtensionBridge;
   optionalWorkspaceRoot: () => Promise<string | null>;
   activeUserSkills: (root?: string, binding?: RemoteWorkspace) => Promise<Array<{
@@ -157,8 +157,12 @@ export function createComposerCommandService({
     const remote = Boolean(remoteProjectPath || options.remoteWorkspace || options.remote);
     const root = remote ? null : project;
     if (options.skillsOnly) return loadComposerSkillCommands(root, remoteProjectPath, { ...options, remote });
-    await refreshUserMcp?.(root);
-    await userMcp?.toolsForProject(root);
+    // #3351: MCP scope follows the session's project identity, including a
+    // remote project or a legacy session's remote directory; only the stdio
+    // process cwd resolves to home inside the user MCP runtime.
+    const mcpProject = project ?? null;
+    await refreshUserMcp?.(mcpProject, remote ? { remote: true } : undefined);
+    await userMcp?.toolsForProject(mcpProject);
     const templates = await loadComposerTemplatesCached(root).catch(() => []);
     const templateCommands = templates.map((template) => ({
       name: template.name,
@@ -190,12 +194,12 @@ export function createComposerCommandService({
       remoteProjectPath,
       { ...options, remote },
     ).catch(() => []);
-    const statuses = userMcp?.listStatuses(root) ?? [];
+    const statuses = userMcp?.listStatuses(mcpProject) ?? [];
     const ready = new Set(statuses
       .filter((status) => status.state === "ready" && status.toolCount > 0)
       .map((status) => status.serverId));
-    const mcpCommands: ComposerCommand[] = (userMcp?.listRecords(root) ?? [])
-      .filter((record) => ready.has(record.id) && isActiveInProject(record, root))
+    const mcpCommands: ComposerCommand[] = (userMcp?.listRecords(mcpProject) ?? [])
+      .filter((record) => ready.has(record.id) && isActiveInProject(record, mcpProject))
       .flatMap((record) => {
         const server: ComposerCommand = {
           name: `mcp:${encodeURIComponent(record.id)}`,
@@ -240,10 +244,13 @@ export function turnSkillCatalog(
     : {};
 }
 
-/** Legacy remote sessions can carry a real remote path, never a local root. */
+/**
+ * The session's project identity, kept even for a legacy remote directory.
+ * Callers pass remote-ness alongside it, and the composer uses the identity for
+ * MCP scope while every local filesystem lookup stays on `root`.
+ */
 export function composerProject(session: ComposerSession): string | null {
-  const path = session.projectPath?.trim();
-  return session.remoteWorkspace && !path?.startsWith("remote-project:") ? null : path || null;
+  return session.projectPath?.trim() || null;
 }
 
 function isRemoteProjectSession(session: ComposerSession | undefined): session is ComposerSession {
