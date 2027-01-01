@@ -16,6 +16,9 @@ export const trEntries: ChangelogEntry[] = [
       "WebUI fare ile masaüstü yoğunluğunu korur, telefonda taslakları ve dokunma hareketlerini destekler; oturum görsellerini, LaTeX formüllerini, dipnotları ve sözdizimi vurgulu kodu işler.",
       "Alt+Space, Windows uygulamalarını yerelleştirilmiş ad, pinyin ve yürütülebilir dosya adıyla bulur; daha keskin simgeler, 64 sabit öğe ve Windows ile macOS'ta buzlu cam yüzeyi sunar.",
       "Desteklenen modellerde görsel boyutu, kalitesi, arka planı veya biçimini seçin; oluşturma ya da düzenleme başarısız olduğunda hassas bilgileri gizlenmiş sağlayıcı hata mesajlarını görün.",
+      "Japonca arayüz ve sürüm notları için Ayarlar → Görünüm → Dil bölümünden 日本語 seçeneğini belirleyin; Japonca sistemlerde otomatik olarak seçilir.",
+      "Çevirisi bulunan Oturum Uzmanı menüleri, bilgi kartları ve bağlı oturumlar uygulama dilini izler ve dil değiştirildiğinde anında güncellenir.",
+      "Tam yerel çalışma alanlarında ilk 50 @ dosya eşleşmesinin ötesini kaydırarak veya Aşağı Ok tuşuyla tembel yükleyin; yalnızca resmi istemciye açık API anahtarları ve görsel indirme hataları için daha net bildirimler alın, paylaşılan Dosya Yöneticisi sekmeleri seçilene kadar etkinleşmesin.",
     ],
   },
   {

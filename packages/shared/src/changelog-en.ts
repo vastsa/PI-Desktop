@@ -16,6 +16,9 @@ export const enEntries: ChangelogEntry[] = [
       "WebUI matches Desktop density under a mouse, preserves phone drafts with touch gestures, and renders session images, LaTeX math, footnotes and syntax-highlighted code.",
       "Alt+Space finds Windows apps by localized names, pinyin and executable names with sharper icons, up to 64 pins and a frosted surface on Windows and macOS.",
       "Choose image size, quality, background or format on supported models, and see redacted provider error messages when generation or editing fails.",
+      "Choose 日本語 in Settings → Appearance → Language for a Japanese interface and release notes, with automatic selection on Japanese systems.",
+      "Summon Expert menus, hover cards and active sessions follow the app language when translations are available, updating live when you switch languages.",
+      "Scroll or use ArrowDown past the first 50 @ file matches to lazy-load the rest in complete local workspaces, get clearer notices for official-client-only API keys and image download failures, and keep shared File Manager tabs inactive until selected.",
     ],
   },
   {
