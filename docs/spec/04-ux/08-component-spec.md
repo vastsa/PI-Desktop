@@ -684,7 +684,10 @@ visually distinct from list content.
   project instead of creating a replacement with orphaned chats. Saving the
   replacement next to the stale row first and removing the stale row in a
   later save relocates the same way. If the old folder still exists, the save
-  is an ordinary swap and the old project keeps its chats. A non-empty
+  is an ordinary swap and the old project keeps its chats; when the old folder
+  owns no chats, the edited project follows the promoted primary in the sidebar,
+  recent list, and active workspace instead of leaving a duplicate project
+  behind (#3257). A non-empty
   independent project at the replacement path rejects the one-save repair
   unchanged and leaves the two-step repair on the ordinary detach. A remote
   project keeps its host-owned binding and shows no promotion action.

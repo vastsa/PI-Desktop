@@ -1,13 +1,15 @@
 import i18n from "i18next";
-import type { ProjectWorkspace } from "@pi-desktop/shared";
+import type { ProjectGroupRecord, ProjectWorkspace } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { useExpertsStore } from "../../features/experts/experts-store";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import {
   rememberProject,
   renameRecentProject,
+  replaceRecentProjectPath,
   setProjectPinned,
 } from "../../lib/recent-projects";
+import { rebindEditedProjectState } from "../../lib/project-edit-rebind";
 import {
   activateFallbackOrClear,
   clearLocalSessionState,
@@ -174,6 +176,7 @@ export function createProjectSlice({
   | "archiveProject"
   | "toggleProjectPinned"
   | "renameProject"
+  | "applyEditedProjectGroup"
   | "toggleProjectArchived"
   | "restoreProject"
   | "restoreProjects"
@@ -591,6 +594,70 @@ export function createProjectSlice({
         // Recent projects are a best-effort renderer cache.
       }
       persistCurrentSidebar(get);
+    },
+
+    applyEditedProjectGroup: async (previousPath, group) => {
+      const state = get();
+      const rebound = rebindEditedProjectState({
+        previousPath,
+        group,
+        sessions: state.sessions,
+        openProjectPaths: state.openProjectPaths,
+        openProjects: state.openProjects,
+        projectMeta: state.projectMeta,
+        activeProjectPath: state.activeProjectPath ?? null,
+        workspace: state.workspace ?? null,
+      });
+      set({
+        openProjectPaths: rebound.openProjectPaths,
+        openProjects: rebound.openProjects,
+        projectMeta: rebound.projectMeta,
+        activeProjectPath: rebound.activeProjectPath ?? undefined,
+        workspace: rebound.workspace,
+      });
+      try {
+        if (rebound.replacedPrevious) {
+          replaceRecentProjectPath(previousPath, group.primaryPath, rebound.normalizedName);
+        } else if (
+          normalizeProjectPath(previousPath) !== normalizeProjectPath(group.primaryPath)
+        ) {
+          rememberProject({
+            ...(group.remote ? { remote: group.remote } : {}),
+            path: group.primaryPath,
+            name: rebound.normalizedName,
+          });
+        } else {
+          renameRecentProject(group.primaryPath, rebound.normalizedName);
+        }
+      } catch {
+        // Recent projects are a best-effort renderer cache.
+      }
+      persistCurrentSidebar(get);
+      if (rebound.reboundActiveWorkspace && !group.remote) {
+        const intent = runtime.beginNavigationIntent();
+        try {
+          const opened = await api.setProject(group.primaryPath);
+          if (!runtime.navigationIntentIsCurrent(intent) || !opened.workspace?.path) return;
+          const nextWs: ProjectWorkspace = {
+            ...opened.workspace,
+            name: rebound.normalizedName || opened.workspace.name,
+          };
+          const targetKey = normalizeProjectPath(nextWs.path);
+          set((current) => ({
+            workspace:
+              current.workspace &&
+              normalizeProjectPath(current.workspace.path) === targetKey
+                ? nextWs
+                : current.workspace,
+            openProjects: current.openProjects.map((project) =>
+              normalizeProjectPath(project.path) === targetKey ? nextWs : project,
+            ),
+          }));
+        } catch {
+          // The host already saved the group; a transient workspace probe error
+          // must not undo the sidebar rebind.
+        }
+      }
     },
 
     toggleProjectArchived: (path) => {
