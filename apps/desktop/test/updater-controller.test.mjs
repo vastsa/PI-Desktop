@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { dirname, join } from "node:path";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
@@ -53,14 +58,14 @@ class FakeUpdater extends EventEmitter {
   quitAndInstall() {}
 }
 
-function createController({ updater, settings = {}, persist = async () => {} }) {
+function createController({ updater, settings = {}, persist = async () => {}, platform = "darwin" }) {
   const logger = { app: () => {} };
   const sent = [];
   const controller = new AppUpdaterController({
     logger,
     send: (channel, payload) => sent.push({ channel, payload }),
     currentVersion: "0.16.0",
-    platform: "darwin",
+    platform,
     isPackaged: true,
     autoUpdater: updater,
     readUpdateSettings: async () => settings,
@@ -394,4 +399,68 @@ test("returning to automatic waits for cancellation cleanup before starting anot
   assert.deepEqual(updater.downloadStarts, ["0.16.1", "0.16.1"]);
   assert.equal(controller.getState().status, "downloading");
   assert.equal(updater.autoInstallOnAppQuit, true);
+});
+
+test("Manual aborts a stalled NSIS range and Automatic can download the same release", { timeout: 10_000 }, async (t) => {
+  const requireUpdater = createRequire(import.meta.resolve("electron-updater/package.json"));
+  const { NsisUpdater } = requireUpdater("./out/NsisUpdater.js");
+  const { HttpExecutor } = requireUpdater("builder-util-runtime");
+  const dir = await mkdtemp(join(tmpdir(), "updater-range-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const payload = Buffer.from("new installer");
+  const sha512 = createHash("sha512").update(payload).digest("base64");
+  const blockMap = (checksum) => gzipSync(JSON.stringify({
+    version: "2", files: [{ name: "file", offset: 0, checksums: [checksum], sizes: [payload.length] }],
+  }));
+  const stalled = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let first = true;
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.range, `bytes=0-${payload.length - 1}`);
+    res.writeHead(206, { "Content-Length": payload.length });
+    if (!first) return res.end(payload);
+    first = false;
+    res.once("close", closed.resolve);
+    res.write(payload.subarray(0, 3)); // Never send the next chunk.
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const appUpdateConfigPath = join(dir, "app-update.yml");
+  await writeFile(appUpdateConfigPath, JSON.stringify({
+    provider: "generic", url: `http://127.0.0.1:${server.address().port}/`,
+    useMultipleRangeRequest: false, updaterCacheDirName: "cache",
+  }));
+  await mkdir(join(dir, "cache"));
+  await writeFile(join(dir, "cache", "installer.exe"), "old installer");
+  await writeFile(join(dir, "cache", "current.blockmap"), blockMap("old"));
+  const updater = new NsisUpdater(null, {
+    version: "0.16.0", isPackaged: true, userDataPath: dir, baseCachePath: dir,
+    appUpdateConfigPath, whenReady: async () => {}, onQuit() {},
+  });
+  updater.httpExecutor = Object.assign(new HttpExecutor(), {
+    request: async () => JSON.stringify({
+      version: "0.16.1", files: [{ url: "setup.exe", size: payload.length, sha512 }],
+    }),
+    downloadToBuffer: async () => blockMap("new"),
+    createRequest: (options, callback) => request(options, (response) => {
+      callback(response);
+      response.once("data", stalled.resolve);
+    }),
+  });
+  const { controller } = createController({ updater, platform: "win32" });
+  t.after(() => controller.dispose());
+  assert.equal((await controller.check()).status, "downloading");
+  await stalled.promise;
+  const cancelled = once(updater, "update-cancelled");
+  const recheck = once(updater, "checking-for-update");
+  const downloaded = once(updater, "update-downloaded");
+  controller.setPreference("manual");
+  controller.setPreference("automatic");
+  await Promise.all([closed.promise, cancelled, recheck, controller.download(), downloaded]);
+  assert.equal(controller.getState().status, "downloaded");
+  assert.deepEqual(await readFile(updater.installerPath), payload);
 });
