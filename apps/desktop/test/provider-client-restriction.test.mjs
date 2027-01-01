@@ -29,3 +29,21 @@ test("text-only notices preserve their generic fallback while transcript metadat
   assert.equal(isProviderClientRestriction(auth, raw), false);
   assert.equal(isProviderClientRestriction(auth, raw, { providerStatus: 403, providerCode: restricted.code }), true);
 });
+
+// A generous runtime ceiling distinguishes linear parsing from the prior
+// multi-second backtracking without relying on a millisecond microbenchmark.
+test("rejects near-limit whitespace without pathological backtracking", () => {
+  const raw = "403" + " ".repeat(64 * 1024 - 5) + "X";
+  const start = performance.now();
+  assert.equal(isProviderClientRestriction(auth, raw), false);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 2000, `403 prefix parsing took ${elapsed.toFixed(1)} ms`);
+});
+
+test("preserves long valid prefixes with or without a separator", () => {
+  const body = JSON.stringify(restricted);
+  const spaces = " ".repeat(64 * 1024 - body.length - 32);
+  for (const prefix of ["403" + spaces, "HTTP 403" + spaces + ": ", "Error code: 403" + spaces + "- "]) {
+    assert.equal(isProviderClientRestriction(auth, prefix + body), true);
+  }
+});

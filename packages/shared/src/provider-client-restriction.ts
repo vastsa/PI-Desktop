@@ -21,7 +21,9 @@ export function isProviderClientRestriction(
   // Bound work on a possibly large upstream response; structured metadata
   // was checked before this limit. Never persist the full response.
   if (raw.length > MAX_CLIENT_RESTRICTION_BODY_CHARS) return false;
-  const prefixed = raw.match(/^(?:[^\r\n{}]{1,120} API error \(403\)|(?:HTTP\s+)?403|Error code:\s*403)\s*[:\-]?\s*(\{[\s\S]*\})$/i);
+  // Only match whitespace after a separator when the separator is present.
+  // Otherwise two overlapping whitespace repetitions can backtrack quadratically.
+  const prefixed = raw.match(/^(?:[^\r\n{}]{1,120} API error \(403\)|(?:HTTP\s+)?403|Error code:\s*403)\s*(?:[:\-]\s*)?(\{[\s\S]*\})$/i);
   const body = prefixed?.[1] ?? (metadata?.providerStatus === 403 && raw.startsWith("{") ? raw : undefined);
   if (!body) return false;
   try {

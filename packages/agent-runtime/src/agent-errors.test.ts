@@ -276,6 +276,16 @@ describe("classifyAgentError", () => {
     }
   });
 
+  it("classifies a near-limit whitespace 403 without blocking or inventing metadata", () => {
+    const message = "403" + " ".repeat(64 * 1024 - 5) + "X";
+    const start = performance.now();
+    const failure = classifyAgentError(message);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(failure).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+    expect(failure.details?.providerCode).not.toBe("client_attestation_denied");
+    expect(failure.message).toBe(message.slice(0, 600) + "…");
+  });
+
   it("does not derive client restriction metadata from arbitrary error prose or a different status", () => {
     for (const message of [
       "403 " + JSON.stringify({ message: "client_attestation_denied " + "x".repeat(750) }),
