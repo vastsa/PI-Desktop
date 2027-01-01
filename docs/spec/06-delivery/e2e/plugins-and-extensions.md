@@ -4700,7 +4700,10 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
      selection — never Agent/PTC), Expert image avatar (`<img>` data URI) vs
      monogram fallback, bottom-left chip (avatar + ≤ 5-char name, hover `×`,
      small-window `<= 560px` avatar-only mode), and portaled Hover Expert Card
-     on both Draft and locked persisted sessions.
+     on both Draft and locked persisted sessions. Switch between English and
+     Simplified Chinese without restarting. Check the menu, monogram, Expert
+     name, description and source plugin name, preserving the bound version.
+     Experts without translations keep the author's text.
   4. Verify `/plan` and `/goal` fixed row-1 col-1 leading chip (inline space
      trigger and `/` autocomplete with zero caret shift, Backspace removal) and
      redesigned `/` menu (**Tasks** `/plan`, `/goal` first; **Commands** `/new`,

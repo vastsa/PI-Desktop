@@ -63,6 +63,15 @@ describe("plugin-sdk multi-version experts validation", () => {
     ).toBe(true);
   });
 
+  it("accepts partial Expert translations but rejects malformed locale entries", () => {
+    const expert = { id: "audit", label: "Audit", latest: "1", versions: { "1": {} } };
+    const validate = (i18n: unknown) => validateExpertContributions([{ ...expert, i18n }]);
+    expect(validate({ en: { label: "Audit" }, "zh-CN": { description: "检查代码" } })).toBeUndefined();
+    for (const invalid of [[], { en: null }, { en: { label: 42 } }, { fr: { description: [] } }, { constructor: {} }]) {
+      expect(validate(invalid)).toContain("i18n");
+    }
+  });
+
   it("exports defineExpert identity helper from the SDK root", () => {
     const mod = defineExpert({
       async onActivate() {},

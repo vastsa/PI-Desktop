@@ -28,6 +28,7 @@ export type ExpertServicesDeps = {
   plugins: PluginRuntime;
   getHost: () => HostProcess | null;
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
+  getLocale?: () => string;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
   logger: Logger;
   dataDir?: string;
@@ -62,6 +63,7 @@ export function createExpertServices(deps: ExpertServicesDeps) {
   const registry = createExpertRegistry({
     plugins: deps.plugins,
     pluginActiveInProject: deps.pluginActiveInProject,
+    getLocale: deps.getLocale,
     isPluginInstalledDisabled: async (pluginId: string) => {
       const host = deps.getHost();
       if (!host) return false;
