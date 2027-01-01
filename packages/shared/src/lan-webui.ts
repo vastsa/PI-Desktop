@@ -48,11 +48,13 @@ export interface LanPage<T> {
   items: T[];
   nextCursor: string | null;
 }
-/** Filename and size only, never a native path or attachment bytes. */
+/** Filename, size, and for images a logical blob ref (never a native path or inline bytes). */
 export interface LanAttachmentSummary {
   kind: "file" | "image";
   name: string;
   size?: number;
+  ref?: string;
+  mimeType?: string;
 }
 export interface LanMessage {
   id: string;

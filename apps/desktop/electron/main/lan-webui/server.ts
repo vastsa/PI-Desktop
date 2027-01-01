@@ -44,7 +44,7 @@ const SESSION_COOKIE = "pi_lan";
 const PUBLIC_COOKIE = "__Host-pi_web";
 /** Some browsers do not let `'self'` cover WebSockets, so the serving host is named. */
 const csp = (socketOrigin: string, bundled = false) =>
-  `default-src 'none'; script-src 'self'; style-src 'self'${bundled ? " 'unsafe-inline'; font-src 'self' data:" : "; manifest-src 'self'"}; connect-src 'self' ${socketOrigin}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  `default-src 'none'; script-src 'self'; style-src 'self'${bundled ? " 'unsafe-inline'; font-src 'self' data:" : "; manifest-src 'self'"}; connect-src 'self' ${socketOrigin}; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 type Device = LanPairedDevice & { authority?: string };
 

@@ -93,6 +93,19 @@ it("reads a stored blob in parts and never a path", async () => {
   await expect(readAttachmentBlob(dataDir, `attachments/${"0".repeat(64)}`, 0, 1)).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
 
+it("reads a session scratch image in parts and rejects traversal", async () => {
+  await mkdir(join(dataDir, "scratch", "s1"), { recursive: true });
+  await mkdir(join(dataDir, "scratch", "s2"), { recursive: true });
+  await writeFile(join(dataDir, "scratch", "s1", "generated-1.png"), PNG);
+  await writeFile(join(dataDir, "scratch", "s2", "secret.png"), PNG);
+  const first = await readAttachmentBlob(dataDir, "scratch/s1/generated-1.png", 0, 12);
+  const rest = await readAttachmentBlob(dataDir, "scratch/s1/generated-1.png", 12, 10_000);
+  expect([first.eof, rest.eof, first.sizeBytes]).toEqual([false, true, PNG.byteLength]);
+  expect(Buffer.concat([Buffer.from(first.data, "base64"), Buffer.from(rest.data, "base64")])).toEqual(PNG);
+  await expect(readAttachmentBlob(dataDir, "scratch/s1/../s2/secret.png", 0, 10)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  await expect(readAttachmentBlob(dataDir, "scratch/s1/missing.png", 0, 10)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
 it("hands a file for the Host over once, under its own name, and leaves nothing behind", async () => {
   const root = join(dataDir, "uploads");
   await mkdir(join(root, "att_old"), { recursive: true });

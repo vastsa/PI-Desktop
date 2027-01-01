@@ -52,7 +52,31 @@
         const code = match[2];
         out.push(el("code", { text: code.length > 2 && code.startsWith(" ") && code.endsWith(" ") ? code.slice(1, -1) : code }));
       } else if (match[4] !== undefined) {
-        out.push(el("span", { class: "md-image" }, [icon("image", "xs"), el("span", { text: match[3] || options.labels.image })]));
+        const alt = match[3] || options.labels.image;
+        const src = match[4].trim().replace(/^<|>$/g, "").split(/\s+/)[0] || "";
+        const placeholder = () => el("span", { class: "md-image" }, [icon("image", "xs"), el("span", { text: alt })]);
+        const media = options.media;
+        if (media?.canResolve?.(src)) {
+          const renderImg = (url) => el("button", {
+            type: "button",
+            class: "md-image-btn",
+            "aria-label": alt,
+            onclick: () => media.preview(alt, url),
+          }, el("img", { class: "md-image-img", src: url, alt, loading: "lazy", decoding: "async" }));
+          const cached = media.peek(src);
+          if (cached) {
+            out.push(renderImg(cached));
+          } else {
+            const slot = placeholder();
+            out.push(slot);
+            void media.load(src).then((url) => {
+              if (!slot.isConnected || !url) return;
+              slot.replaceWith(renderImg(url));
+            });
+          }
+        } else {
+          out.push(placeholder());
+        }
       } else if (match[5] !== undefined) {
         const href = safeHref(match[6]);
         out.push(href

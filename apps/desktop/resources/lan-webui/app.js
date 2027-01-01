@@ -186,7 +186,6 @@
       button.replaceChildren(icon("copy", "sm"));
     }, 1500);
   }
-  const markdownOptions = { labels: { copyCode: t("copyCode"), image: t("imagePlaceholder") }, onCopy: copyWithFeedback };
 
   const clock = {
     time: new Intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }),
@@ -263,7 +262,9 @@
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
     onSavingChange: () => state.syncComposer?.(),
   });
-  const { createDrafts, summary: attachmentSummary, chips: attachmentChips } = window.LanAttachments;
+  const { createDrafts, createMediaLoader, summary: attachmentSummary, chips: attachmentChips, gallery: attachmentGallery } = window.LanAttachments;
+  const media = createMediaLoader({ call: (operation, params) => call(operation, params), supports: (operation) => state.link?.supports(operation) ?? false, t });
+  const markdownOptions = { labels: { copyCode: t("copyCode"), image: t("imagePlaceholder") }, onCopy: copyWithFeedback, media };
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
   // Projects and recent conversations: beside the page when wide, a drawer on phones.
   const notifications = window.createLanNotifications({
@@ -826,7 +827,7 @@
     const role = roleLabel[item.role] ? item.role : "assistant";
     const classes = ["msg", role, extraClass].filter(Boolean).join(" ");
     const label = el("span", { class: "sr-only", text: `${t(roleLabel[role])}: ` });
-    const files = attachmentChips(item.attachments, t);
+    const files = attachmentGallery(item.attachments, t, media);
     if (role === "tool") {
       return el("div", { class: item.failed ? `${classes} failed` : classes }, [
         label, icon("tool", "sm"), el("span", { class: "tool-name", text: item.text }),
@@ -888,6 +889,7 @@
         }
         end += 1;
       }
+      const turnStart = i;
       const appendSteps = (until) => {
         nodes.push(mark(steps(items.slice(i, until), open), `tool:${items[i].id}`));
         i = until;
@@ -900,6 +902,14 @@
           nodes.push(mark(message(item), item.id, item));
           i += 1;
         }
+      }
+      const generated = items
+        .slice(turnStart, end)
+        .filter((item) => item.role === "tool" && item.attachments?.length)
+        .flatMap((item) => item.attachments.filter((att) => att.kind === "image" && att.ref));
+      if (generated.length) {
+        const strip = attachmentGallery(generated, t, media);
+        if (strip) nodes.push(mark(el("div", { class: "msg-gallery" }, strip), `gallery:${items[turnStart].id}`));
       }
       if (answer?.text && (end < items.length || !running)) nodes.push(mark(copyButton(answer.text), `copy:${answer.id}`));
     }
@@ -1354,6 +1364,7 @@
     document.getElementById("sheet-title").textContent = "";
     rail.disable();
     attachmentDraft.clear();
+    media.clear();
     modelPicker.dismiss();
     contextCard.close(false);
     closeEvents();
