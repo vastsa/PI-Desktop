@@ -10,7 +10,12 @@ const { isTranscriptAtLiveTail, transcriptViewMessages, transcriptViewFromSessio
 const { getSessionMessageSnapshot } = await import("../src/lib/session-transcript-updates.ts");
 const { mergeLiveSessionMessages, upsertLiveSessionMessage, projectMessageEnd, removeLiveSessionMessage } = await import("../src/lib/session-transcript.ts");
 const { buildTranscriptEntries } = await import("../src/lib/assistant-turns.ts");
-const { prepareTranscriptAction } = await import("../src/stores/runtime/transcript-action.ts");
+const {
+  readBoundedTailRecovery,
+  readEditableUserMessage,
+  resolveRetryPromptRoot,
+  resolveUserCutWindow,
+} = await import("../src/stores/runtime/transcript-action.ts");
 
 const target = (messageId) => ({ sessionId: "s", messageId, query: "needle" });
 const message = (id, content = id, extra = {}) => ({
@@ -364,87 +369,165 @@ test("a session switch cannot let an old nested search open the new session's pa
 });
 
 test("an explicit old-message action loads canonical input only when required", async () => {
+  const tail = message("tail", "complete tail");
+  const old = message("old", "complete old");
   let state = {
     activeSessionId: "s",
-    messages: [message("tail")],
+    messages: [tail],
     sessionHistory: { s: { hasMoreBefore: false } },
   };
-  const access = {
-    get: () => state,
-    set: (patch) => {
-      state = { ...state, ...patch };
-    },
+  const calls = [];
+  const read = async (id, options) => {
+    calls.push([id, options]);
+    return { session: { id, messages: [old], messageStart: 0, hasMoreBefore: false } };
   };
-  const full = [message("old"), message("tail")];
-  let reads = 0;
-  let cached;
-  const runtime = {
-    loadFullSessionMessages: async (_id, cache) => {
-      assert.equal(cache, false);
-      reads += 1;
-      return full;
-    },
-    cacheSessionTranscript: (_id, messages) => {
-      cached = messages;
-    },
-  };
-  assert.equal(await prepareTranscriptAction(access, runtime, "tail"), state);
-  assert.equal(reads, 0);
-  await prepareTranscriptAction(access, runtime, "old");
-  assert.equal(reads, 1);
-  assert.equal(state.messages, full);
-  assert.equal(cached, full);
-  assert.deepEqual(state.sessionHistory.s, { messageStart: 0, hasMoreBefore: false });
+  assert.equal(await readEditableUserMessage({ get: () => state }, read, "tail"), tail);
+  assert.equal(calls.length, 0);
+  assert.equal(await readEditableUserMessage({ get: () => state }, read, "old"), old);
+  assert.deepEqual(calls, [["s", { messageAround: "old", messageLimit: 1 }]]);
+  assert.deepEqual(state.messages, [tail], "opening an edit must not replace the active window");
 });
 
 test("action preparation cannot overwrite a later navigation or newly started turn", async () => {
   for (const change of [
     { activeSessionId: "other" },
     { isRunning: true },
+    { selectingSessionId: "other" },
     { messages: [message("tail", "edited")] },
   ]) {
     let state = { activeSessionId: "s", messages: [message("tail")], sessionHistory: {} };
     const pending = deferred();
-    const read = prepareTranscriptAction(
-      { get: () => state, set: () => assert.fail("stale action must not write") },
-      {
-        loadFullSessionMessages: () => pending.promise,
-        cacheSessionTranscript: () => assert.fail("stale action must not replace the live cache"),
-      },
+    const read = readEditableUserMessage(
+      { get: () => state },
+      () => pending.promise,
       "old",
     );
     state = { ...state, ...change };
-    pending.resolve([message("old")]);
+    pending.resolve({ session: { id: "s", messages: [message("old")] } });
     assert.equal(await read, null);
   }
 });
 
-test("a visible message still hydrates canonical input when the tail is bounded or clipped", async () => {
-  for (const history of [{ hasMoreBefore: true }, { hasMoreBefore: false, contentLimited: true }]) {
-    let state = {
+test("a visible message hydrates canonical input via a single-message read without expanding a bounded tail", async () => {
+  for (const history of [
+    { messageStart: 3000, hasMoreBefore: true },
+    { messageStart: 0, hasMoreBefore: false, contentLimited: true },
+  ]) {
+    const visible = [message("visible", "clipped")];
+    const state = {
       activeSessionId: "s",
-      messages: [message("visible", "clipped")],
+      messages: visible,
       sessionHistory: { s: history },
     };
-    const full = [message("earlier"), message("visible", "complete original content")];
-    const access = {
-      get: () => state,
-      set: (patch) => {
-        state = { ...state, ...patch };
-      },
-    };
-    await prepareTranscriptAction(
-      access,
-      {
-        loadFullSessionMessages: async () => full,
-        cacheSessionTranscript: (_id, messages) => assert.equal(messages, full),
+    const canonical = message("visible", "complete original content");
+    const calls = [];
+    const hydrated = await readEditableUserMessage(
+      { get: () => state },
+      async (id, options) => {
+        assert.ok(options?.messageLimit, "bounded edit hydration must never perform an unbounded getSession");
+        calls.push([id, options]);
+        return { session: { id, messages: [canonical], messageStart: history.messageStart, hasMoreBefore: history.hasMoreBefore } };
       },
       "visible",
     );
-    assert.equal(state.messages, full);
-    assert.equal(state.sessionHistory.s.hasMoreBefore, false);
-    assert.notEqual(state.sessionHistory.s.contentLimited, true);
+    assert.equal(hydrated, canonical);
+    assert.deepEqual(calls, [["s", { messageAround: "visible", messageLimit: 1 }]]);
+    assert.equal(state.messages, visible, "hydrating one editable row must not mount the entire transcript");
+    assert.deepEqual(state.sessionHistory.s, history);
   }
+});
+
+test("bounded cut and retry helpers avoid unbounded reads across tail, scrolled views, and deep tool turns", async () => {
+  const u1 = message("u1", "clipped first", { turnId: "t1" });
+  const a1 = message("a1", "first answer", { role: "assistant", turnId: "t1" });
+  const u2 = message("u2", "clipped second", { turnId: "t2" });
+  const a2 = message("a2", "second answer", { role: "assistant", turnId: "t2" });
+  const tailWindow = { messageStart: 3000, hasMoreBefore: true, contentLimited: true };
+  let state = {
+    activeSessionId: "s",
+    messages: [u1, a1, u2, a2],
+    sessionHistory: { s: tailWindow },
+    transcriptViews: {},
+  };
+  let calls = [];
+  const read = async (id, options) => {
+    assert.ok(options?.messageLimit, "transcript actions must always pass a bounded messageLimit");
+    calls.push([id, options]);
+    if (options.messageLimit === 1 && options.messageAround === "u2") {
+      return { session: { id, messages: [message("u2", "full second prompt", { turnId: "t2" })] } };
+    }
+    if (options.messageAround === "old-u") {
+      return {
+        session: {
+          id,
+          messages: [message("older-ctx", "ctx"), message("old-u", "old user"), message("old-a", "old reply", { role: "assistant" })],
+          messageStart: 48,
+          hasMoreBefore: true,
+        },
+      };
+    }
+    if (options.messageAround === "deep-a") {
+      return {
+        session: {
+          id,
+          messages: [message("tool-2", "out", { role: "tool", turnId: "deep" }), message("deep-a", "deep answer", { role: "assistant", turnId: "deep" })],
+          messageStart: 120,
+          hasMoreBefore: true,
+        },
+      };
+    }
+    if (options.messageBefore === 120) {
+      return {
+        session: {
+          id,
+          messages: [message("deep-u", "c", { turnId: "deep" }), message("tool-1", "o", { role: "tool", turnId: "deep" })],
+          messageStart: 118,
+          hasMoreBefore: true,
+        },
+      };
+    }
+    if (options.messageLimit === 1 && options.messageAround === "deep-u") {
+      return { session: { id, messages: [message("deep-u", "full deep user prompt", { turnId: "deep" })] } };
+    }
+    return {
+      session: {
+        id,
+        messages: [u1, a1],
+        messageStart: 3000,
+        hasMoreBefore: true,
+      },
+    };
+  };
+
+  // Mid-window edit slices locally with zero IPC and keeps the bounded window cursor.
+  const localCut = await resolveUserCutWindow({ get: () => state }, read, "u2");
+  assert.equal(calls.length, 0);
+  assert.deepEqual(localCut?.kept.map((row) => row.id), ["u1", "a1"]);
+  assert.deepEqual(localCut?.window, tailWindow);
+
+  // Editing an older message outside the tail loads one bounded window around the cut.
+  const historicalCut = await resolveUserCutWindow({ get: () => state }, read, "old-u");
+  assert.deepEqual(historicalCut?.kept.map((row) => row.id), ["older-ctx"]);
+  assert.deepEqual(historicalCut?.window, { messageStart: 48, hasMoreBefore: true, contentLimited: true });
+
+  // Regenerating a tail assistant turn hydrates only the single root user message uncapped.
+  calls = [];
+  const tailRoot = await resolveRetryPromptRoot({ get: () => state }, read, "a2");
+  assert.equal(tailRoot?.content, "full second prompt");
+  assert.deepEqual(calls, [["s", { messageAround: "u2", messageLimit: 1 }]]);
+
+  // Regenerating an assistant turn whose user prompt sits past a tool-heavy page scans bounded metadata pages + 1 uncapped root read.
+  calls = [];
+  state = { ...state, messages: [message("tail-only")] };
+  const deepRoot = await resolveRetryPromptRoot({ get: () => state }, read, "deep-a");
+  assert.equal(deepRoot?.content, "full deep user prompt");
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1][1].contentLimit, 1);
+  assert.deepEqual(calls[2], ["s", { messageAround: "deep-u", messageLimit: 1 }]);
+
+  // Error recovery reloads only the bounded tail window.
+  const recovered = await readBoundedTailRecovery(read, "s");
+  assert.deepEqual(recovered?.window, { messageStart: 3000, hasMoreBefore: true, contentLimited: true });
 });
 
 test("paging during an existing stream never freezes its snapshot over newer tokens or completion", async () => {
