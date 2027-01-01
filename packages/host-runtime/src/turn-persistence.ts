@@ -43,7 +43,7 @@ function isDuplicateMessageIdError(error: unknown): boolean {
  * written for ordinary rows (the host already has the row). Steering
  * confirmations opt out because a collision cannot prove that row is theirs.
  * The queue is process memory: the desktop keeps a file-backed outbox because
- * a window can close mid-turn, whereas a `pi-host` process ends only with its
+ * a window can close mid-turn, whereas an `aiuo-host` process ends only with its
  * supervisor.
  */
 export class TurnPersistence {

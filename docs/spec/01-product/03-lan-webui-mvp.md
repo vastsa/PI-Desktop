@@ -263,7 +263,7 @@ invalidate stale rows and deep links; do not redirect to a different session.
 The web page is another client of the **running desktop's** sessions. The
 network edge is scoped to WebUI operations; it is not a way to call arbitrary
 Electron IPC, `host.proxy`, local MCP, Rust RPC or SQLite. Rust remains the
-only SQLite owner. No second `pi-host` against the desktop profile, second
+only SQLite owner. No second `aiuo-host` against the desktop profile, second
 transcript store, remote provider copy, or browser-owned execution/queue.
 
 | Shared, authoritative state | Local to each view |

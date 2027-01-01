@@ -514,7 +514,7 @@ browser milestones are scheduled.
   project KV metadata and authenticated workspace-tool endpoints.
 - **Automation**: `remote-project-dialog-user-path.test.mjs`,
   `remote-workspace-tools.test.mjs`, host-core remote project/relay tests,
-  pi-host workspace-tool tests and Agent runtime remote-workspace tests;
+  aiuo-host workspace-tool tests and Agent runtime remote-workspace tests;
   `PI_HOST_CORE_BINARY=<candidate binary> node scripts/e2e-local-agent-remote-tools.mjs`
   runs a local model fixture through production Desktop relay, WebSocket RACP
   and real Rust Read/Bash execution, asserting zero remote providers, projects
@@ -559,12 +559,12 @@ require a separately authorized target; loopback is not that acceptance.
 
 - **Preconditions**: A Linux test machine runs `sshd` and holds a project
   the desktop can reach with the user's SSH key. A GitHub Releases fixture
-  serves the `pi-host` bundle for that platform at the desktop's version, a
+  serves the `aiuo-host` bundle for that platform at the desktop's version, a
   bundle at another version, and a tampered bundle with a wrong checksum.
   The desktop has one local session open, one user MCP server configured,
   and one installed plugin whose tool requires workspace access.
 - **Steps**: 1) Add the remote machine from the desktop and let the uploaded
-  bootstrap script download, verify, and start `pi-host` over SSH.
+  bootstrap script download, verify, and start `aiuo-host` over SSH.
   2) Observe the pairing exchange and the resulting device token. 3) Create a
   session under a remote project through `project/list` and
   `session/create`. 4) Start a turn whose fixture reads, edits, and runs a
@@ -608,7 +608,7 @@ require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-REMOTE-DEVICE-REVOKE: Revoking a device ends its live access
 
-- **Preconditions**: A headless `pi-host` with two paired devices, both
+- **Preconditions**: A headless `aiuo-host` with two paired devices, both
   connected over loopback `RACP-WS`.
 - **Steps**: 1) From the first device call `session/revoke` with the second
   device's id. 2) Observe the second device's connection. 3) Reconnect with the
@@ -689,7 +689,7 @@ require a separately authorized target; loopback is not that acceptance.
   badge, independently of developer mode. A Linux test machine runs `sshd` with
   `PasswordAuthentication yes` and `PubkeyAuthentication no`, so the login is
   only reachable with a password; the user's local SSH agent holds no usable key
-  for it. A GitHub Releases fixture serves the `pi-host` bundle for that platform
+  for it. A GitHub Releases fixture serves the `aiuo-host` bundle for that platform
   at the desktop's version. A second machine accepts the user's key only.
 - **Steps**: 1) In Settings → Remote Hosts, open the Add form's SSH tab, choose
   a local private-key file in key mode, and confirm its path is displayed. Cancel
@@ -1386,12 +1386,12 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   callback against a real loopback listener; a real vendor and server stay manual.
 - **Acceptance:** C, E.
 
-### E2E-RACP-direct-host: Reach a pi-host without SSH
+### E2E-RACP-direct-host: Reach an aiuo-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and
-  `pi-host --host <address>` running on the second. Automated on one machine by
+  `aiuo-host --host <address>` running on the second. Automated on one machine by
   `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
-- **Steps:** Run `pi-host pair` and paste the code into **Remote hosts > Pair**.
+- **Steps:** Run `aiuo-host pair` and paste the code into **Remote hosts > Pair**.
   Register a project, open a session and read a file. Pair with the same code
   again. Connect with a plain `ws://` client and with another Host key. Restart
   both sides, then revoke the device.

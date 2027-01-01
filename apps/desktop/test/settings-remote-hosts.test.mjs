@@ -40,7 +40,7 @@ test("remote hosts renders onboarding empty state, host cards, and code-first Pa
   assert.ok(page.includes('aria-haspopup="dialog"'));
   assert.match(page, /settings-remote-host-hero/);
   assert.match(page, /settings-remote-host-guides/);
-  assert.match(page, /PI_HOST_COMMAND/);
+  assert.match(page, /AIUO_HOST_COMMAND/);
   assert.match(page, /api\.pairRemoteHost\(/);
   assert.match(page, /api\.updateRemoteHost\(/);
   assert.match(page, /api\.listRemoteHosts\(/);

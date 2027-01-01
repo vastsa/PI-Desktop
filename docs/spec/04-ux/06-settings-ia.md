@@ -125,7 +125,7 @@ the page underneath keeps its state.
 - **Remote Hosts / 远程主机** is a regular System destination in all builds,
   independent of developer mode. The rail, page and search hits remain available
   without an Experimental badge. When empty, the page leads with a pairing hero
-  and setup guides (another PI-Desktop or headless `pi-host`). After pairing,
+  and setup guides (another PI-Desktop or headless `aiuo-host`). After pairing,
   each host offers **New project**, reconnect, edit, and inline-confirmed
   remove. New project opens the unified Create project dialog with Remote
   selected and that host preselected; selecting an absolute directory creates a

@@ -32,7 +32,7 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
  * so two machines with the same project path are still two Hosts.
  */
 export async function loadOrCreateHostId(dataDir: string): Promise<string> {
-  const path = join(dataDir, "pi-host", "identity.json");
+  const path = join(dataDir, "aiuo-host", "identity.json");
   const existing = await readJson<IdentityFile>(path);
   if (existing?.hostId) return existing.hostId;
   const created: IdentityFile = { hostId: `host_${randomBytes(12).toString("base64url")}`, createdAt: new Date().toISOString() };
@@ -42,7 +42,7 @@ export async function loadOrCreateHostId(dataDir: string): Promise<string> {
 
 /** The static key direct clients pin (ADR racp-native-secure-channel). Deleting the file makes them pair again. */
 export async function loadOrCreateHostKey(dataDir: string): Promise<NoiseKeyPair> {
-  const path = join(dataDir, "pi-host", "host-key.json");
+  const path = join(dataDir, "aiuo-host", "host-key.json");
   const existing = await readJson<{ secretKey: string }>(path);
   if (existing) {
     const secretKey = new Uint8Array(Buffer.from(existing.secretKey, "base64"));
@@ -55,7 +55,7 @@ export async function loadOrCreateHostKey(dataDir: string): Promise<NoiseKeyPair
 }
 
 /**
- * Device and pairing records under `<dataDir>/pi-host/credentials.json`,
+ * Device and pairing records under `<dataDir>/aiuo-host/credentials.json`,
  * owner-readable only. Tokens are stored as SHA-256 hashes (security §3.4);
  * the file never holds a usable credential.
  */
@@ -65,7 +65,7 @@ export class FileCredentialStore implements DeviceCredentialStore {
   private chain = Promise.resolve();
 
   constructor(dataDir: string) {
-    this.path = join(dataDir, "pi-host", "credentials.json");
+    this.path = join(dataDir, "aiuo-host", "credentials.json");
   }
 
   private async load(): Promise<CredentialFile> {

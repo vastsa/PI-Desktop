@@ -237,7 +237,7 @@ export async function harness(options: { limits?: Partial<import("@pi-desktop/sh
     operations,
     authenticator,
     hostId: "host_test",
-    kind: "pi-host",
+    kind: "aiuo-host",
     serverVersion: "0.15.0",
     limits: options.limits,
     log: options.log ?? (() => undefined),

@@ -1,11 +1,11 @@
 {
-  "name": "@pi-desktop/pi-host",
+  "name": "@pi-desktop/aiuo-host",
   "version": "0.26.0-beta.6",
   "private": true,
   "type": "module",
-  "description": "Headless PI Agent Host: RACP-WS server over the Agent Host module, the pi sidecar, and host-core",
+  "description": "Headless AIUO Agent Host: RACP-WS server over the Agent Host module, the pi sidecar, and host-core",
   "bin": {
-    "pi-host": "./dist/cli.js"
+    "aiuo-host": "./dist/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

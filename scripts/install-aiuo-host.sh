@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# One-click Linux installer for aiuo-host (headless AIUO Agent Host).
+# Downloads and verifies the published release tarball (or installs a local
+# archive), runs the bundled verified installer, exposes the `aiuo-host`
+# command, and optionally sets up `aiuo-host.service` under systemd.
+set -euo pipefail
+
+REPO="${AIUO_HOST_REPO:-vastsa/PI-Desktop}"
+VERSION="${AIUO_HOST_VERSION:-}"
+ARCHIVE="${AIUO_HOST_ARCHIVE:-}"
+MIRROR="${AIUO_HOST_MIRROR:-}"
+INSTALL_DIR="${AIUO_HOST_INSTALL_DIR:-$HOME/.aiuo-host/runtime}"
+DATA_DIR="${AIUO_HOST_DATA_DIR:-$HOME/.aiuo-host/data}"
+BIN_DIR="${AIUO_HOST_BIN_DIR:-}"
+SETUP_SYSTEMD=0
+START_SERVICE=1
+STABLE_ONLY=0
+BIND_HOST="0.0.0.0"
+BIND_PORT="9443"
+BROWSE_ROOT="$HOME"
+
+usage() {
+  cat <<'EOF'
+Usage: install-aiuo-host.sh [options]
+
+Options:
+  --version <ver>       Install a specific release version (e.g. 0.26.0-beta.6)
+  --stable-only         Query only GitHub /releases/latest (skip prereleases)
+  --archive <file>      Install from a local aiuo-host-*.tar.gz (offline mode)
+  --mirror <prefix>     GitHub download mirror prefix (e.g. https://gh-proxy.com/)
+  --install-dir <dir>   Runtime install directory (default: ~/.aiuo-host/runtime)
+  --data-dir <dir>      Data directory (default: ~/.aiuo-host/data)
+  --bin-dir <dir>       Command directory (default: ~/.local/bin, or /usr/local/bin for root)
+  --systemd             Install and enable systemd service (aiuo-host.service)
+  --host <addr>         Bind address for systemd service (default: 0.0.0.0)
+  --port <port>         Port for systemd service (default: 9443)
+  --browse-root <dir>   Folder picker root for systemd service (default: $HOME)
+  --no-start            Write systemd unit without starting it
+  -h, --help            Show this help
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version)     VERSION="${2:?missing value for --version}"; shift 2 ;;
+    --stable-only) STABLE_ONLY=1; shift ;;
+    --archive)     ARCHIVE="${2:?missing value for --archive}"; shift 2 ;;
+    --mirror)      MIRROR="${2:?missing value for --mirror}"; shift 2 ;;
+    --install-dir) INSTALL_DIR="${2:?missing value for --install-dir}"; shift 2 ;;
+    --data-dir)    DATA_DIR="${2:?missing value for --data-dir}"; shift 2 ;;
+    --bin-dir)     BIN_DIR="${2:?missing value for --bin-dir}"; shift 2 ;;
+    --systemd)     SETUP_SYSTEMD=1; shift ;;
+    --host)        BIND_HOST="${2:?missing value for --host}"; shift 2 ;;
+    --port)        BIND_PORT="${2:?missing value for --port}"; shift 2 ;;
+    --browse-root) BROWSE_ROOT="${2:?missing value for --browse-root}"; shift 2 ;;
+    --no-start)    START_SERVICE=0; shift ;;
+    -h|--help)     usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+log()  { printf '[aiuo-host] %s\n' "$*"; }
+warn() { printf '[aiuo-host] WARN: %s\n' "$*" >&2; }
+die()  { printf '[aiuo-host] ERROR: %s\n' "$*" >&2; exit 1; }
+
+sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+case "$BIND_PORT" in
+  ''|*[!0-9]*) die "Invalid --port: ${BIND_PORT}" ;;
+esac
+[ "$BIND_PORT" -ge 0 ] && [ "$BIND_PORT" -le 65535 ] || die "Invalid --port: ${BIND_PORT} (must be 0-65535)."
+
+# 1. OS & Arch check
+[ "$(uname -s)" = "Linux" ] || die "Only Linux servers are supported (got: $(uname -s))."
+
+case "$(uname -m)" in
+  x86_64|amd64)  ARCH="x64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) die "Unsupported architecture: $(uname -m) (only x64 and arm64 are supported)." ;;
+esac
+
+if [ "$(id -u)" -eq 0 ]; then
+  warn "Running as root is not recommended; prefer a regular user account."
+  BIN_DIR="${BIN_DIR:-/usr/local/bin}"
+else
+  BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
+fi
+
+# 2. Check glibc >= 2.35
+check_glibc() {
+  local raw ver major minor
+  raw="$(getconf GNU_LIBC_VERSION 2>/dev/null || ldd --version 2>/dev/null | head -n 1 || true)"
+  ver="$(printf '%s\n' "$raw" | grep -oE '[0-9]+\.[0-9]+' | tail -n 1 || true)"
+  if [ -z "$ver" ]; then
+    warn "Could not detect glibc version; aiuo-host requires glibc >= 2.35."
+    return 0
+  fi
+  major="${ver%%.*}"
+  minor="${ver#*.}"
+  if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 35 ]; }; then
+    die "glibc $ver is too old; aiuo-host requires glibc >= 2.35 (Ubuntu 22.04+ / Debian 12+ / Fedora 36+)."
+  fi
+  log "Detected Linux ${ARCH} (glibc ${ver})."
+}
+check_glibc
+
+# 3. Check required CLI tools
+command -v tar >/dev/null 2>&1 || die "tar is required."
+command -v flock >/dev/null 2>&1 || die "flock (util-linux) is required."
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA_CMD="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  SHA_CMD="shasum -a 256"
+else
+  die "sha256sum or shasum is required."
+fi
+
+fetch() {
+  local url="$1" out="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 --connect-timeout 15 -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$out" "$url"
+  else
+    die "curl or wget is required."
+  fi
+}
+
+fetch_text() {
+  local url="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 2 --connect-timeout 15 -H "Accept: application/vnd.github+json" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --header="Accept: application/vnd.github+json" "$url"
+  else
+    die "curl or wget is required."
+  fi
+}
+
+apply_mirror() {
+  local url="$1"
+  if [ -n "$MIRROR" ]; then
+    printf '%s/%s' "${MIRROR%/}" "$url"
+  else
+    printf '%s' "$url"
+  fi
+}
+
+download_verified_asset() {
+  local asset_url="$1"
+  local sha_url="${asset_url}.sha256"
+  local archive_name archive_path sha_path expected actual
+  archive_name="$(basename "$asset_url")"
+  archive_path="${TMP_DIR}/${archive_name}"
+  sha_path="${archive_path}.sha256"
+
+  log "Downloading ${archive_name}..."
+  fetch "$(apply_mirror "$asset_url")" "$archive_path" || return 1
+  fetch "$(apply_mirror "$sha_url")" "$sha_path" || return 1
+
+  log "Verifying SHA-256..."
+  expected="$(awk '{print tolower($1)}' "$sha_path" | head -n 1)"
+  printf '%s\n' "$expected" | grep -qE '^[0-9a-f]{64}$' || die "Invalid SHA-256 file downloaded for ${archive_name}."
+  actual="$($SHA_CMD "$archive_path" | awk '{print tolower($1)}')"
+  [ "$expected" = "$actual" ] || die "SHA-256 verification failed for ${archive_name}."
+  ARCHIVE_PATH="$archive_path"
+}
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+chmod 700 "$TMP_DIR"
+
+# 4. Obtain and verify archive
+if [ -n "$ARCHIVE" ]; then
+  [ -f "$ARCHIVE" ] || die "Archive not found: $ARCHIVE"
+  ARCHIVE_PATH="$(cd -- "$(dirname -- "$ARCHIVE")" && pwd -P)/$(basename -- "$ARCHIVE")"
+  if [ -f "${ARCHIVE_PATH}.sha256" ]; then
+    log "Verifying local archive checksum..."
+    expected="$(awk '{print tolower($1)}' "${ARCHIVE_PATH}.sha256" | head -n 1)"
+    printf '%s\n' "$expected" | grep -qE '^[0-9a-f]{64}$' || die "Invalid SHA-256 file: ${ARCHIVE_PATH}.sha256"
+    actual="$($SHA_CMD "$ARCHIVE_PATH" | awk '{print tolower($1)}')"
+    [ "$expected" = "$actual" ] || die "SHA-256 mismatch for $ARCHIVE_PATH"
+  else
+    warn "No .sha256 file beside $ARCHIVE_PATH; skipping outer archive checksum (internal SHA256SUMS will still be verified)."
+  fi
+else
+  if [ -n "$VERSION" ]; then
+    ver="${VERSION#v}"
+    primary_url="https://github.com/${REPO}/releases/download/v${ver}/aiuo-host-${ver}-linux-${ARCH}.tar.gz"
+    legacy_url="https://github.com/${REPO}/releases/download/v${ver}/pi-host-${ver}-linux-${ARCH}.tar.gz"
+    if ! download_verified_asset "$primary_url"; then
+      warn "aiuo-host-${ver} asset not found; trying legacy pi-host-${ver} asset..."
+      download_verified_asset "$legacy_url" || die "Download failed for version ${ver}."
+    fi
+  else
+    api_url="https://api.github.com/repos/${REPO}/releases?per_page=20"
+    [ "$STABLE_ONLY" -eq 1 ] && api_url="https://api.github.com/repos/${REPO}/releases/latest"
+    log "Querying GitHub releases (${REPO})..."
+    releases_json="$(fetch_text "$api_url")" || die "Failed to query GitHub API. Pass --version <ver> or --archive <file>."
+    repo_re="$(printf '%s' "$REPO" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+    ASSET_URL="$(printf '%s\n' "$releases_json" \
+      | grep -oE "https://github\.com/${repo_re}/releases/download/[^\"[:space:]]+/aiuo-host-[^\"[:space:]]+-linux-${ARCH}\.tar\.gz" \
+      | head -n 1 || true)"
+    if [ -z "$ASSET_URL" ]; then
+      ASSET_URL="$(printf '%s\n' "$releases_json" \
+        | grep -oE "https://github\.com/${repo_re}/releases/download/[^\"[:space:]]+/pi-host-[^\"[:space:]]+-linux-${ARCH}\.tar\.gz" \
+        | head -n 1 || true)"
+    fi
+    [ -n "$ASSET_URL" ] || die "No aiuo-host Linux ${ARCH} release asset found. Pass --version <ver> or --archive <file>."
+    download_verified_asset "$ASSET_URL" || die "Download failed: $ASSET_URL"
+  fi
+fi
+
+# 5. Extract and run bundled verified installer
+EXTRACT_DIR="${TMP_DIR}/extract"
+mkdir -p "$EXTRACT_DIR"
+tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
+
+INSTALLER="$(find "$EXTRACT_DIR" -maxdepth 2 -type f -name install.sh | head -n 1 || true)"
+[ -n "$INSTALLER" ] || die "Bundled install.sh not found in archive."
+
+mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$BIN_DIR"
+chmod 700 "$DATA_DIR"
+INSTALL_DIR="$(cd -- "$INSTALL_DIR" && pwd -P)"
+DATA_DIR="$(cd -- "$DATA_DIR" && pwd -P)"
+BIN_DIR="$(cd -- "$BIN_DIR" && pwd -P)"
+if [ -d "$BROWSE_ROOT" ]; then
+  BROWSE_ROOT="$(cd -- "$BROWSE_ROOT" && pwd -P)"
+elif [ "$SETUP_SYSTEMD" -eq 1 ]; then
+  die "--browse-root directory does not exist: ${BROWSE_ROOT}"
+fi
+
+log "Installing runtime into ${INSTALL_DIR}..."
+AIUO_HOST_INSTALL_DIR="$INSTALL_DIR" PI_HOST_INSTALL_DIR="$INSTALL_DIR" sh "$INSTALLER"
+
+if [ -x "${INSTALL_DIR}/current/bin/aiuo-host" ]; then
+  TARGET_BIN="${INSTALL_DIR}/current/bin/aiuo-host"
+elif [ -x "${INSTALL_DIR}/current/bin/pi-host" ]; then
+  TARGET_BIN="${INSTALL_DIR}/current/bin/pi-host"
+else
+  die "Installed launcher not found under ${INSTALL_DIR}/current/bin/"
+fi
+
+# 6. Create aiuo-host command wrapper
+WRAPPER="${BIN_DIR}/aiuo-host"
+DATA_DIR_Q="$(sh_quote "$DATA_DIR")"
+TARGET_BIN_Q="$(sh_quote "$TARGET_BIN")"
+cat >"$WRAPPER" <<EOF
+#!/bin/sh
+set -eu
+if [ -z "\${AIUO_HOST_DATA_DIR:-}" ]; then
+  export AIUO_HOST_DATA_DIR=${DATA_DIR_Q}
+fi
+if [ -z "\${PI_DESKTOP_DATA_DIR:-}" ]; then
+  export PI_DESKTOP_DATA_DIR=${DATA_DIR_Q}
+fi
+exec ${TARGET_BIN_Q} "\$@"
+EOF
+chmod 755 "$WRAPPER"
+log "Installed command: ${WRAPPER}"
+
+# 7. Optional systemd service (aiuo-host.service)
+if [ "$SETUP_SYSTEMD" -eq 1 ]; then
+  if [ "$(id -u)" -eq 0 ]; then
+    UNIT_PATH="/etc/systemd/system/aiuo-host.service"
+    cat >"$UNIT_PATH" <<EOF
+[Unit]
+Description=AIUO Agent Host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
+Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
+ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable aiuo-host.service
+    if [ "$START_SERVICE" -eq 1 ]; then
+      systemctl restart aiuo-host.service
+    fi
+    log "Systemd service configured: ${UNIT_PATH}"
+  else
+    UNIT_DIR="${HOME}/.config/systemd/user"
+    UNIT_PATH="${UNIT_DIR}/aiuo-host.service"
+    mkdir -p "$UNIT_DIR"
+    cat >"$UNIT_PATH" <<EOF
+[Unit]
+Description=AIUO Agent Host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
+Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
+ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable aiuo-host.service
+    if [ "$START_SERVICE" -eq 1 ]; then
+      systemctl --user restart aiuo-host.service
+    fi
+    log "User systemd service configured: ${UNIT_PATH}"
+    log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""
+  fi
+fi
+
+# 8. PATH check & next steps
+case ":${PATH}:" in
+  *":${BIN_DIR}:"*) ;;
+  *)
+    warn "${BIN_DIR} is not in your PATH. Add this to ~/.bashrc or ~/.zshrc:"
+    printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
+    ;;
+esac
+
+printf '\n'
+log "Done! Quick commands:"
+if [ "$SETUP_SYSTEMD" -eq 1 ]; then
+  log "  Generate pairing code : aiuo-host pair"
+  if [ "$(id -u)" -eq 0 ]; then
+    log "  Check service logs    : journalctl -u aiuo-host -f"
+  else
+    log "  Check service logs    : journalctl --user -u aiuo-host -f"
+  fi
+else
+  log "  Start host            : aiuo-host --host ${BIND_HOST} --port ${BIND_PORT}"
+  log "  Generate pairing code : aiuo-host pair"
+fi

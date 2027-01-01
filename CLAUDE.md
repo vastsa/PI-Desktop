@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-12-31.1
+Policy-Sync: 2027-01-01.1
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
@@ -257,7 +257,7 @@ apps/desktop/          Electron app
   electron/main|preload|shared/
   src/                 React renderer (features, components, stores, lib, pages, hooks)
   test/                node --test suites
-apps/pi-host/          headless Agent Host CLI (RACP server)
+apps/aiuo-host/        headless Agent Host CLI (RACP server)
 crates/host-core/      Rust privileged host (binary pi-desktop-host-core)
 packages/
   shared/              IPC/protocol contracts, error codes

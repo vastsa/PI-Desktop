@@ -96,7 +96,7 @@ export const RacpInitializeParamsSchema = Type.Object({
 });
 export type RacpInitializeParams = Static<typeof RacpInitializeParamsSchema>;
 
-export const RacpHostKindSchema = Type.Union([Type.Literal("desktop"), Type.Literal("pi-host")]);
+export const RacpHostKindSchema = Type.Union([Type.Literal("desktop"), Type.Literal("aiuo-host"), Type.Literal("pi-host")]);
 export type RacpHostKind = Static<typeof RacpHostKindSchema>;
 
 export const RacpInitializeResultSchema = Type.Object({
