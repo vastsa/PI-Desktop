@@ -16,6 +16,7 @@
 [![Downloads](https://img.shields.io/github/downloads/vastsa/PI-Desktop/total?label=downloads)](https://github.com/vastsa/PI-Desktop/releases)
 [![Stars](https://img.shields.io/github/stars/vastsa/PI-Desktop?style=flat\&label=stars)](https://github.com/vastsa/PI-Desktop/stargazers)
 [![CI](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml)
+[![Mobile App](https://img.shields.io/badge/%E7%A7%BB%E5%8A%A8%E5%AE%A2%E6%88%B7%E7%AB%AF-AIUO%20%28iOS%20%7C%20Android%29-17181A)](https://github.com/AIUO-Net/aiuo-app)
 [![License](https://img.shields.io/github/license/vastsa/PI-Desktop)](LICENSE)
 [![Reddit](https://img.shields.io/badge/Reddit-r%2FAIUO-FF4500?logo=reddit\&logoColor=white)](https://www.reddit.com/r/AIUO/)
 [![QQ 群：点击加入 PI-Desktop 开发者交流群](https://img.shields.io/badge/QQ-%E5%8A%A0%E5%85%A5%E5%BC%80%E5%8F%91%E8%80%85%E4%BA%A4%E6%B5%81%E7%BE%A4-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/iWP8i0XxIc)
@@ -23,6 +24,7 @@
 <br />
 
 **[立即下载](https://github.com/vastsa/PI-Desktop/releases/latest)** ·
+[移动客户端](https://github.com/AIUO-Net/aiuo-app) ·
 [使用文档](https://pi-docs.aiuo.net/) ·
 [插件开发](docs/plugin-development.md) ·
 [界面预览](docs/guide/screenshots.md) ·
@@ -394,9 +396,10 @@ PI-Desktop 围绕：
 
 ## 在手机上继续工作
 
-让 PI-Desktop 保持运行，就能在同一网络下的手机、平板或其他电脑浏览器上继续同一份工作。
+让 PI-Desktop 保持运行，就能在手机、平板或其他电脑上继续同一份工作 —— 既可使用原生 **[AIUO 移动客户端](https://github.com/AIUO-Net/aiuo-app)**（iOS / Android，基于 RACP over Noise 端到端加密），也可在同一网络下直接通过浏览器访问。
 
-* 在 **设置 → 系统 → 局域网 WebUI** 中开启，默认关闭
+* **原生移动客户端：** 使用 **[AIUO](https://github.com/AIUO-Net/aiuo-app)** 配对 PI-Desktop 或 `pi-host`（[立即下载](https://github.com/AIUO-Net/aiuo-app/releases/latest)）
+* **浏览器 WebUI：** 在 **设置 → 系统 → 局域网 WebUI** 中开启，默认关闭
 * 扫描二维码或输入一次性 6 位配对码完成配对
 * 浏览、搜索和整理 Project 与 Session
 * 新建 Session、发送带文件或图片的消息、排队发送、停止生成
@@ -647,6 +650,13 @@ Agent / PTC / Plan / Goal
 | Linux    | x64 / ARM64   | `.AppImage` / `.deb` / `.rpm` / `.asar` |
 
 macOS Release 使用 Developer ID 签名并经过 Apple Notarization。
+
+### 移动客户端
+
+| 平台 | 分发方式 | 下载 |
+| ---- | -------- | ---- |
+| Android | 正式签名 `.apk` | [AIUO Releases](https://github.com/AIUO-Net/aiuo-app/releases/latest) |
+| iOS | TestFlight / 源码构建 | [AIUO 仓库](https://github.com/AIUO-Net/aiuo-app) |
 
 <details>
 <summary><strong>Linux Compatibility</strong></summary>
