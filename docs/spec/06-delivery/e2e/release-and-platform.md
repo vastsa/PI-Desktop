@@ -328,7 +328,7 @@
   published Release assets for `PI-Desktop-X.Y.Z-linux-arm64.AppImage`,
   `pi-desktop_X.Y.Z_arm64.deb`, `pi-desktop-X.Y.Z-aarch64.rpm`,
   `PI-Desktop-X.Y.Z-linux-arm64.asar`, and
-  `pi-host-X.Y.Z-linux-arm64.tar.gz` with its `.sha256`. 4) Confirm
+  `aiuo-host-X.Y.Z-linux-arm64.tar.gz` with its `.sha256`. 4) Confirm
   `latest-linux.yml` still lists the x64 AppImage while
   `latest-linux-arm64.yml` lists the arm64 one. 5) Install the arm64 AppImage,
   deb, or rpm on an arm64 Linux machine and launch it.

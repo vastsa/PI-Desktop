@@ -59,7 +59,7 @@ function projectSummary(row: ProjectRow): RacpProjectSummary {
 export type HostOperationsDeps = {
   getHost: () => HostRpc | null;
   runtime: Pick<RuntimeService, "compact" | "isBusy">;
-  /** `pi-host` boots the sidecar's session cleanup on delete; the runtime link is optional at boot. */
+  /** `aiuo-host` boots the sidecar's session cleanup on delete; the runtime link is optional at boot. */
   disposeSession?: (sessionId: string) => Promise<void>;
   revokeDevice?: (deviceId: string) => Promise<boolean>;
   /** Root the folder picker may not leave; defaults to the user's home directory. */

@@ -5,7 +5,7 @@ import type { ModelInfo } from "@pi-desktop/shared";
 const MAX_PENDING = 50;
 
 /** The session catalog Desktop shows, over this Host's own runtime. */
-export function createPiHostCatalog({ getHost, agentHost, runtime, launch, organization, changed, log }: {
+export function createAiuoHostCatalog({ getHost, agentHost, runtime, launch, organization, changed, log }: {
   getHost: () => HostRpc | null;
   agentHost: AgentHost;
   runtime: Pick<RuntimeService, "liveTurns">;

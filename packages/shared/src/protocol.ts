@@ -310,7 +310,7 @@ export const IPC = {
      */
     remoteHostList: "pi-desktop/remoteHost/list",
     /**
-     * Pair with a RACP-WS Host (another PI-Desktop or `pi-host`) using an
+     * Pair with a RACP-WS Host (another PI-Desktop or `aiuo-host`) using an
      * `aiuo://pair#...` Noise pairing code or a loopback URL + `ppt1.` token.
      */
     remoteHostPair: "pi-desktop/remoteHost/pair",

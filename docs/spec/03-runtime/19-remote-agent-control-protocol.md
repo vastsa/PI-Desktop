@@ -42,7 +42,7 @@ individually.
 
 RACP 1.0 is a strict subset of what the local desktop can do. The remote-host
 profile in §6.2 is the v1.1 addition that lets the desktop itself act as the
-Remote Client of a `pi-host` on another machine (D375); operations that stay
+Remote Client of a `aiuo-host` on another machine (D375); operations that stay
 deferred are listed in §6.3 so that no binding invents them under another
 name.
 
@@ -164,7 +164,7 @@ client cannot change either value through RACP.
 The initialization result gains two fields:
 
 ```ts
-server: { name: string; version: string; hostId: string; kind: "desktop" | "pi-host" }
+server: { name: string; version: string; hostId: string; kind: "desktop" | "aiuo-host" | "pi-host" }
 operations: string[]
 ```
 
@@ -602,7 +602,7 @@ MUST use capability discovery rather than assuming optional operations exist.
 
 ### 6.2 Remote-host profile (v1.1, required by rollout R2)
 
-When the desktop is the Remote Client of a `pi-host` on another machine, the
+When the desktop is the Remote Client of a `aiuo-host` on another machine, the
 renderer expects the session controls it has locally. These operations are
 part of the contract from v1.1 and are advertised through the
 `remoteHostProfile` capability. Each one keeps its local rule: configuration
@@ -792,10 +792,10 @@ derive from it.
 - `remoteHost/projects|browseProjects|registerProject|sessions|createSession|syncProviders`
   and `projectGroup/createRemote` act on a machine this Host controls. They require
   `owner`, because that machine sees this Host as its owner.
-- `pi-host` offers the session catalog, model services, skills, reviews, usage, queue
+- `aiuo-host` offers the session catalog, model services, skills, reviews, usage, queue
   order and devices. It does not offer MCP, plugins, vendor accounts, goals, settings,
   the embedded browser or live voice: a headless Host would store them without
-  effect. Names, pins and archives are its own, in `pi-host/organization.json`.
+  effect. Names, pins and archives are its own, in `aiuo-host/organization.json`.
 - `browser/*` requires `owner` and names a session and tab
   ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns
   the page state, a `tag` and one JPEG; with `after` set to the last tag it omits an
@@ -1044,7 +1044,7 @@ The three operations share this shape and each returns the current turn state.
   running turn. The message runs under that turn's grants, so a caller whose own
   turn would get another permission mode or ceiling receives `FORBIDDEN`. A turn
   that has ended or does not take the message returns `CONFLICT`; the client then
-  offers to queue it. pi-host takes no attachments this way. The transcript event
+  offers to queue it. aiuo-host takes no attachments this way. The transcript event
   carries the durable row.
 
 A late stop, interrupt or cancel after a terminal event is a successful no-op. None of the three
@@ -1318,7 +1318,7 @@ A token in the URL is rejected in both profiles.
 | Browser, LAN | `ws://`, plaintext | `HttpOnly` cookie and exact Origin |
 | Browser, public | `wss://` through the user's proxy | Cookie from password sign-in and exact Origin |
 | Native app | `ws://` or `wss://`, subprotocol `pi-racp.v1.noise` | Device token inside the Noise channel |
-| Desktop to `pi-host` | Loopback through SSH | `Authorization: Bearer` |
+| Desktop to `aiuo-host` | Loopback through SSH | `Authorization: Bearer` |
 
 - A cookie upgrade without an Origin, or with a foreign one, is refused. That
   check replaces the per-mutation CSRF token on the socket; HTTP `POST` routes
@@ -1330,7 +1330,7 @@ A token in the URL is rejected in both profiles.
 - The Host queues at most 4 MiB per connection. Beyond that it drops ephemeral
   events first and then closes the subscription with `CLIENT_TOO_SLOW` and a cursor.
 
-First deployment (rollout R2): a `pi-host` binds loopback on the remote
+First deployment (rollout R2): a `aiuo-host` binds loopback on the remote
 machine and the desktop reaches it through an SSH port forward on the header
 profile with a device token obtained by the SSH bootstrap pairing. Plain
 `ws://` is accepted on that port only when both the bind address and the peer

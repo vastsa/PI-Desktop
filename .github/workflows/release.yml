@@ -15,12 +15,12 @@
 # (D126/D285/D364/D603). macOS tag artifacts are Developer ID-signed, notarized, and
 # stapled before upload (D450 / ADR 0289).
 #
-# It also builds the headless `pi-host` bundle for both Linux architectures the
+# It also builds the headless `aiuo-host` bundle for both Linux architectures the
 # desktop publishes and publishes each as
-# pi-host-<version>-linux-<arch>.tar.gz plus a .sha256 sidecar. The desktop's
-# SSH bootstrap downloads that asset at the desktop's version and verifies the
-# published checksum before installing on the remote machine (rollout
-# 06-delivery/07-remote-control-rollout.md §6 acceptance 4; D375 / ADR 0284).
+# aiuo-host-<version>-linux-<arch>.tar.gz plus a .sha256 sidecar. Operators and
+# `scripts/install-aiuo-host.sh` verify that checksum before installing on a
+# remote Linux machine (rollout 06-delivery/07-remote-control-rollout.md §6;
+# D375 / ADR 0284).
 
 name: Release
 
@@ -406,18 +406,16 @@ jobs:
             apps/desktop/release/*.blockmap
             apps/desktop/release/latest*.yml
 
-  pi-host-bundle:
-    name: Bundle pi-host (Linux ${{ matrix.arch }})
+  aiuo-host-bundle:
+    name: Bundle aiuo-host (Linux ${{ matrix.arch }})
     needs: verify
     strategy:
       fail-fast: false
       matrix:
         include:
           # Every Linux platform the desktop release publishes. Keep this list
-          # in lockstep with the desktop build matrix above and with
-          # PUBLISHED_TARGETS in apps/desktop/electron/main/remote/pi-host-release.ts:
-          # a bundle the desktop refuses to install is dead weight, and a target
-          # the desktop offers without a bundle fails mid-download.
+          # in lockstep with the desktop build matrix above so every supported
+          # Linux target receives a matching headless aiuo-host bundle.
           - arch: x64
             os: ubuntu-22.04
             runner_arch: x86_64
@@ -476,7 +474,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build:js
           pnpm --filter @pi-desktop/agent-runtime bundle
-          pnpm --filter @pi-desktop/pi-host build
+          pnpm --filter @pi-desktop/aiuo-host build
 
           wait "$host_build_pid"
           trap - EXIT
@@ -484,15 +482,15 @@ jobs:
       - name: Verify host-core glibc floor
         run: node scripts/check-linux-host-glibc.mjs target/release/pi-desktop-host-core
 
-      - name: Assemble pi-host bundle
-        run: node apps/pi-host/scripts/bundle.mjs --platform linux --arch ${{ matrix.arch }}
+      - name: Assemble aiuo-host bundle
+        run: node apps/aiuo-host/scripts/bundle.mjs --platform linux --arch ${{ matrix.arch }}
 
       - name: Archive bundle with checksum
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./apps/pi-host/package.json').version")"
-          name="pi-host-${VERSION}-linux-${{ matrix.arch }}"
-          out="apps/pi-host/dist-bundle"
+          VERSION="$(node -p "require('./apps/aiuo-host/package.json').version")"
+          name="aiuo-host-${VERSION}-linux-${{ matrix.arch }}"
+          out="apps/aiuo-host/dist-bundle"
           if [ ! -d "$out/$name" ]; then
             echo "::error::expected bundle directory $out/$name"
             ls -la "$out" || true
@@ -502,20 +500,20 @@ jobs:
           ( cd "$out" && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256" )
           cat "$out/${name}.tar.gz.sha256"
 
-      - name: Upload pi-host bundle
+      - name: Upload aiuo-host bundle
         uses: actions/upload-artifact@v7
         with:
-          name: pi-host-linux-${{ matrix.arch }}
+          name: aiuo-host-linux-${{ matrix.arch }}
           if-no-files-found: error
           compression-level: 0
           path: |
-            apps/pi-host/dist-bundle/pi-host-*-linux-${{ matrix.arch }}.tar.gz
-            apps/pi-host/dist-bundle/pi-host-*-linux-${{ matrix.arch }}.tar.gz.sha256
+            apps/aiuo-host/dist-bundle/aiuo-host-*-linux-${{ matrix.arch }}.tar.gz
+            apps/aiuo-host/dist-bundle/aiuo-host-*-linux-${{ matrix.arch }}.tar.gz.sha256
 
   publish:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, pi-host-bundle]
+    needs: [build, aiuo-host-bundle]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

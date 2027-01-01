@@ -12,7 +12,7 @@ type ProviderResult = { provider: ProviderPublic | null };
  * vendor accounts and goals need parts only Desktop runs, so they are not
  * offered rather than stored without effect.
  */
-export function createPiHostAdmin({ getHost, agentHost, changed }: {
+export function createAiuoHostAdmin({ getHost, agentHost, changed }: {
   getHost: () => HostRpc | null;
   agentHost: Pick<AgentHost, "reorderTurn">;
   changed(topic: "provider" | "skill" | "session"): void;

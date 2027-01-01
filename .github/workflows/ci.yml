@@ -259,8 +259,8 @@ jobs:
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
 
-      - name: Build Desktop, pi-host and workspace dependencies
-        run: pnpm --filter '@pi-desktop/desktop...' --filter '@pi-desktop/pi-host...' --fail-if-no-match build
+      - name: Build Desktop, aiuo-host and workspace dependencies
+        run: pnpm --filter '@pi-desktop/desktop...' --filter '@pi-desktop/aiuo-host...' --fail-if-no-match build
 
       - name: Bundle agent runtime
         if: matrix.shard != 'transcript'

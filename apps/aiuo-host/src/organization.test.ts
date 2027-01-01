@@ -9,7 +9,7 @@ const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
 
 it("keeps names, pins and archives across a restart and never replaces a damaged file", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "pi-host-org-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "aiuo-host-org-"));
   dirs.push(dataDir);
   const store = createFileOrganization(dataDir);
   expect(store.read()).toEqual({ projectMeta: {}, sessionMeta: {} });
@@ -21,7 +21,7 @@ it("keeps names, pins and archives across a restart and never replaces a damaged
   expect(store.read()).toEqual(expected);
   expect(createFileOrganization(dataDir).read()).toEqual(expected);
 
-  const path = join(dataDir, "pi-host", "organization.json");
+  const path = join(dataDir, "aiuo-host", "organization.json");
   if (process.platform !== "win32") expect((await stat(path)).mode & 0o077).toBe(0);
   await writeFile(path, "{ damaged");
   const damaged = createFileOrganization(dataDir);

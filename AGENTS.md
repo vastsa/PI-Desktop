@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-12-31.1
+Policy-Sync: 2027-01-01.1
 
 Mandatory rules for AI coding agents working in PI-Desktop. This file is
 authoritative; `CLAUDE.md` is the Claude Code / Claude Cowork entry point

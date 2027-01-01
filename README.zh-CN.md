@@ -398,7 +398,7 @@ PI-Desktop 围绕：
 
 让 PI-Desktop 保持运行，就能在手机、平板或其他电脑上继续同一份工作 —— 既可使用原生 **[AIUO 移动客户端](https://github.com/AIUO-Net/aiuo-app)**（iOS / Android，基于 RACP over Noise 端到端加密），也可在同一网络下直接通过浏览器访问。
 
-* **原生移动客户端：** 使用 **[AIUO](https://github.com/AIUO-Net/aiuo-app)** 配对 PI-Desktop 或 `pi-host`（[立即下载](https://github.com/AIUO-Net/aiuo-app/releases/latest)）
+* **原生移动客户端：** 使用 **[AIUO](https://github.com/AIUO-Net/aiuo-app)** 配对 PI-Desktop 或 `aiuo-host`（[立即下载](https://github.com/AIUO-Net/aiuo-app/releases/latest)）
 * **浏览器 WebUI：** 在 **设置 → 系统 → 局域网 WebUI** 中开启，默认关闭
 * 扫描二维码或输入一次性 6 位配对码完成配对
 * 浏览、搜索和整理 Project 与 Session

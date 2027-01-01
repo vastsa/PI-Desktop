@@ -159,7 +159,7 @@ record.
   alongside the existing origin, phase, and optional cause name. No prompt,
   request payload, original exception text, or stack is added; stale events
   remain unable to finalize a newer turn. The headless Host uses its existing
-  `agent turn failed` message in `logs/pi-host.log`: its `data.turnId` is the
+  `agent turn failed` message in `logs/aiuo-host.log`: its `data.turnId` is the
   event's own identifier, and `data.details` contains only local origin,
   preparation phase, and an allowlisted source when known. It does not copy
   arbitrary error details or change turn finalization.

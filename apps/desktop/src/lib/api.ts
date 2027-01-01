@@ -2149,7 +2149,7 @@ export const api = {
   /** Paired RACP-WS Host list, redacted so no device token reaches here. */
   listRemoteHosts: () =>
     invoke<{ hosts: RemoteHostSummary[] }>(IPC.invoke.remoteHostList),
-  /** Pair with another PI-Desktop or `pi-host` using an `aiuo://pair#...` code or loopback URL + token. */
+  /** Pair with another PI-Desktop or `aiuo-host` using an `aiuo://pair#...` code or loopback URL + token. */
   pairRemoteHost: (request: RemoteHostPairRequest) =>
     invoke<RemoteHostPairResult>(IPC.invoke.remoteHostPair, request),
   /** Rename or update the endpoint address of a paired Host (keeping its pinned Host key). */
