@@ -19,7 +19,7 @@ function remoteRelativePath(raw, workspace) {
 /** No Node filesystem or child-process access: the public Host gateway owns remote reads. */
 async function invokeRemote(api, workspace, channel, payload, { isDenied }) {
   if (!workspace.remote?.path || workspace.remote.readOnly !== true) {
-    throw fail("REMOTE_UNSUPPORTED", "Upgrade Desktop and aiuo-host to browse remote files");
+    throw fail("REMOTE_UNSUPPORTED", "Upgrade Desktop and pi-host to browse remote files");
   }
   if (!["fm.list", "fm.read"].includes(channel)) {
     throw fail("REMOTE_READ_ONLY", "Remote workspaces support directory browsing and text/image preview only");
@@ -27,7 +27,7 @@ async function invokeRemote(api, workspace, channel, payload, { isDenied }) {
   const ref = remoteRelativePath(payload.path ?? "", workspace);
   if (isDenied(ref, "read")) throw fail("REMOTE_PATH_FORBIDDEN", "credential paths cannot be read");
   const method = channel === "fm.list" ? "list" : "readPreview";
-  if (typeof api.fs?.[method] !== "function") throw fail("REMOTE_UNSUPPORTED", "Upgrade Desktop and aiuo-host to browse remote files");
+  if (typeof api.fs?.[method] !== "function") throw fail("REMOTE_UNSUPPORTED", "Upgrade Desktop and pi-host to browse remote files");
   const result = await api.fs[method](ref, { workspacePath: workspace.path });
   const current = await api.workspace.get();
   if (current?.path !== workspace.path || current.remote?.path !== workspace.remote.path) {
