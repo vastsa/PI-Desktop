@@ -16,12 +16,14 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 [![Downloads](https://img.shields.io/github/downloads/vastsa/PI-Desktop/total?label=downloads)](https://github.com/vastsa/PI-Desktop/releases)
 [![Stars](https://img.shields.io/github/stars/vastsa/PI-Desktop?style=flat\&label=stars)](https://github.com/vastsa/PI-Desktop/stargazers)
 [![CI](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml)
+[![Mobile App](https://img.shields.io/badge/Mobile%20App-AIUO%20%28iOS%20%7C%20Android%29-17181A)](https://github.com/AIUO-Net/aiuo-app)
 [![License](https://img.shields.io/github/license/vastsa/PI-Desktop)](LICENSE)
 [![Reddit](https://img.shields.io/badge/Reddit-r%2FAIUO-FF4500?logo=reddit\&logoColor=white)](https://www.reddit.com/r/AIUO/)
 
 <br />
 
 **[Download](https://github.com/vastsa/PI-Desktop/releases/latest)** ·
+[Mobile App](https://github.com/AIUO-Net/aiuo-app) ·
 [Documentation](https://pi-docs.aiuo.net/) ·
 [Build a Plugin](docs/plugin-development.md) ·
 [Screenshots](docs/guide/screenshots.md) ·
@@ -393,9 +395,10 @@ You can:
 
 ## Continue from your phone
 
-Leave PI-Desktop running and pick up the same work from a phone, tablet, or another computer's browser on the same network.
+Leave PI-Desktop running and pick up the same work from a phone, tablet, or another computer's browser — via the native **[AIUO Mobile App](https://github.com/AIUO-Net/aiuo-app)** (iOS / Android, end-to-end encrypted RACP over Noise) or directly in the browser on the same network.
 
-* Turn on **Settings → System → LAN WebUI** — it is off by default
+* **Native mobile app:** Pair iOS / Android with PI-Desktop or `pi-host` using **[AIUO](https://github.com/AIUO-Net/aiuo-app)** ([Download](https://github.com/AIUO-Net/aiuo-app/releases/latest))
+* **Browser WebUI:** Turn on **Settings → System → LAN WebUI** — it is off by default
 * Pair a browser by scanning a QR code or entering a one-time 6-digit code
 * Browse, search, and organize projects and sessions
 * Start a new session, send messages with files or images, queue prompts, or stop generation
@@ -646,6 +649,13 @@ Agent / PTC / Plan / Goal
 | Linux    | x64 / ARM64   | `.AppImage` / `.deb` / `.rpm` / `.asar` |
 
 macOS releases are signed with a Developer ID certificate and notarized by Apple.
+
+### Mobile companion
+
+| Platform | Distribution | Download |
+| -------- | ------------ | -------- |
+| Android  | Signed `.apk` | [AIUO Releases](https://github.com/AIUO-Net/aiuo-app/releases/latest) |
+| iOS      | TestFlight / Build from Source | [AIUO Repository](https://github.com/AIUO-Net/aiuo-app) |
 
 <details>
 <summary><strong>Linux Compatibility</strong></summary>
