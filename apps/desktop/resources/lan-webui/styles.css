@@ -61,6 +61,14 @@
   --ds-code-ink: #abb2bf;
   --ds-code-head-bg: color-mix(in oklab, #ffffff 4%, transparent);
   --ds-inline-code-bg: color-mix(in oklab, #ffffff 8%, transparent);
+  --tok-kw: #c678dd;
+  --tok-str: #98c379;
+  --tok-num: #d19a66;
+  --tok-com: #7f848e;
+  --tok-fn: #61afef;
+  --tok-type: #e5c07b;
+  --tok-prop: #e06c75;
+  --tok-hunk: #56b6c2;
   --ds-elevation-stroke: 0 0 0 0.5px color-mix(in oklab, #ffffff 12%, transparent);
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --ds-shadow-float: 0 2px 8px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.4);
@@ -179,6 +187,14 @@
     --ds-code-ink: #383a42;
     --ds-code-head-bg: color-mix(in oklab, #1a1c1f 3.5%, transparent);
     --ds-inline-code-bg: color-mix(in oklab, #1a1c1f 6%, transparent);
+    --tok-kw: #a626a4;
+    --tok-str: #50a14f;
+    --tok-num: #986801;
+    --tok-com: #a0a1a7;
+    --tok-fn: #4078f2;
+    --tok-type: #c18401;
+    --tok-prop: #e45649;
+    --tok-hunk: #0184bc;
     --ds-elevation-stroke: 0 0 0 0.5px color-mix(in oklab, #1a1c1f 12%, transparent);
     --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.12);
     --ds-shadow-float: 0 2px 8px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.1);
@@ -984,11 +1000,232 @@ main:has(> .fab)::after {
 .md blockquote > :last-child {
   margin-bottom: 0;
 }
-/* A thematic break is pure space: no line is drawn (D297). */
 .md hr {
-  height: 0;
-  margin: 1.5em 0;
+  height: 1px;
+  margin: 1.4em 0;
   border: 0;
+  background: var(--ds-hairline);
+}
+.md kbd {
+  display: inline-block;
+  padding: 0.08em 0.42em;
+  border-radius: var(--radius-3xs);
+  background: var(--ds-tile-deep);
+  box-shadow: inset 0 -1px 0 var(--ds-hairline), var(--ds-elevation-stroke);
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  line-height: 1.35;
+  vertical-align: 0.05em;
+}
+.md mark {
+  padding: 0.05em 0.28em;
+  border-radius: var(--radius-3xs);
+  background: color-mix(in oklab, var(--ds-warning) 22%, transparent);
+  color: inherit;
+}
+.md sup,
+.md sub {
+  font-size: 0.76em;
+  line-height: 0;
+}
+.md-fn-ref {
+  margin-left: 1px;
+  padding: 0 3px;
+  border-radius: var(--radius-3xs);
+  background: var(--ds-tile-hover);
+  color: var(--ds-text-secondary);
+  font-size: 0.72em;
+  font-weight: var(--font-weight-medium);
+}
+.md-math-block {
+  margin: 0.9em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  text-align: center;
+}
+.md-math-block::-webkit-scrollbar {
+  display: none;
+}
+.md-math-block math {
+  font-size: 1.08em;
+  line-height: 1.4;
+}
+.md-math-inline math {
+  font-size: 1.02em;
+}
+.md-math-fallback {
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-3xs);
+  background: var(--ds-inline-code-bg);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+.md-math-fallback.block {
+  display: block;
+  margin: 0.9em 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+}
+.md-details {
+  margin: 0.85em 0;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+}
+.md-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  list-style: none;
+  cursor: pointer;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+.md-details-summary::-webkit-details-marker {
+  display: none;
+}
+@media (hover: hover) {
+  .md-details-summary:hover {
+    background: var(--ds-bg-hover);
+  }
+}
+.md-details-summary > .icon {
+  color: var(--ds-text-muted);
+  transition: rotate var(--motion-duration-fast) var(--motion-ease-out);
+}
+.md-details[open] > .md-details-summary > .icon {
+  rotate: 90deg;
+}
+.md-details-body {
+  padding: 2px 14px 12px;
+  border-top: 1px solid var(--ds-hairline);
+}
+.md-details-body > :first-child {
+  margin-top: 8px;
+}
+.md-details-body > :last-child {
+  margin-bottom: 0;
+}
+.md .md-task-list {
+  padding-left: 0;
+  list-style: none;
+}
+.md .md-task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding-left: 0;
+}
+.md-task-box {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 0.28em;
+  border: 1.5px solid var(--ds-text-faint);
+  border-radius: 4px;
+  color: var(--ds-on-accent);
+}
+.md-task-box.checked {
+  border-color: var(--ds-accent);
+  background: var(--ds-accent);
+}
+.md-task-box .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.8;
+}
+.md-task-body {
+  flex: 1;
+  min-width: 0;
+}
+.md-task-body > p {
+  margin: 0.2em 0;
+}
+.md-task-body > :first-child {
+  margin-top: 0;
+}
+.md-task-body > :last-child {
+  margin-bottom: 0;
+}
+.md-task-item.done > .md-task-body {
+  color: var(--ds-text-muted);
+}
+.md-footnotes {
+  margin: 1.2em 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--ds-hairline);
+  list-style: none;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-md);
+}
+.md-footnote-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0.25em 0;
+  padding-left: 0;
+}
+.md-footnote-id {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.md-footnote-body {
+  flex: 1;
+  min-width: 0;
+}
+.md-footnote-body > p {
+  margin: 0;
+}
+.code-block .tok-kw {
+  color: var(--tok-kw);
+}
+.code-block .tok-str {
+  color: var(--tok-str);
+}
+.code-block .tok-num {
+  color: var(--tok-num);
+}
+.code-block .tok-com {
+  color: var(--tok-com);
+  font-style: italic;
+}
+.code-block .tok-fn {
+  color: var(--tok-fn);
+}
+.code-block .tok-type {
+  color: var(--tok-type);
+}
+.code-block .tok-prop {
+  color: var(--tok-prop);
+}
+.code-block .tok-hunk,
+.code-block .tok-meta {
+  color: var(--tok-hunk);
+}
+.code-block .tok-add {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in oklab, var(--ds-success) 16%, transparent);
+  color: var(--ds-success);
+}
+.code-block .tok-del {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in oklab, var(--ds-error) 16%, transparent);
+  color: var(--ds-error);
 }
 .md strong {
   font-weight: var(--font-weight-semibold);
