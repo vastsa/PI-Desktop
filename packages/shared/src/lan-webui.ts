@@ -2,7 +2,7 @@
  * The direct-to-Desktop LAN browser profile (proposed WebUI MVP).
  * No native paths, host RPC or provider secrets cross this boundary.
  */
-import type { RacpDevice, RacpPermissionMode, RacpRole } from "./racp.js";
+import { RACP_WS_PATH, type RacpDevice, type RacpPermissionMode, type RacpRole } from "./racp.js";
 import type { ExpertConfirmationRequest } from "./session-experts.js";
 import type { ProposalKind, SessionThinkingLevel } from "./types.js";
 
@@ -196,17 +196,53 @@ export interface LanInterface {
 }
 export const PUBLIC_WEBUI_DEFAULT_PORT = 37181;
 export const PUBLIC_WEBUI_MIN_PASSWORD = 15;
+
+/** Normalize a user-supplied public HTTPS domain/URL to its canonical `https://<host>` origin. */
+export function normalizePublicUrl(input: string): string | null {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed)) return null;
+  if (/^(?:http|ws):\/\//i.test(trimmed)) return null;
+  const candidate = /^wss:\/\//i.test(trimmed)
+    ? trimmed.replace(/^wss:\/\//i, "https://")
+    : /^https:\/\//i.test(trimmed)
+      ? trimmed
+      : /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+        ? ""
+        : `https://${trimmed}`;
+  if (!candidate) return null;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash) return null;
+  if (!/^[a-z0-9.\-:\[\]]+$/i.test(url.host)) return null;
+  if (url.pathname !== "/" && url.pathname !== RACP_WS_PATH) return null;
+  return url.origin;
+}
+
+/** Convert a normalized `https://<host>` origin into its `wss://<host>/v1/racp/ws` endpoint. */
+export function publicRacpEndpoint(origin: string): string {
+  return `${origin.replace(/^https:/, "wss:")}${RACP_WS_PATH}`;
+}
 export interface PublicWebUiView {
   enabled: boolean;
   running: boolean;
   port: number;
+  /** Saved public HTTPS origin (for example `https://pi.example.com`) for phone app pairing QR codes. */
+  publicUrl?: string | null;
+  /** Single-use QR payload for pairing the phone app over the public HTTPS endpoint. */
+  appPairing?: { uri: string; expiresAt: number } | null;
   devices: LanDevice[];
   error: string | null;
 }
 export type PublicWebUiAction =
   | { kind: "public"; action: "start"; port: number; password: string }
   | { kind: "public"; action: "password"; password: string }
-  | { kind: "public"; action: "stop" | "retry" }
+  | { kind: "public"; action: "stop" | "retry" | "resetAppKey" }
+  | { kind: "public"; action: "issueAppPairing"; publicUrl: string }
   | { kind: "public"; action: "revoke"; id: string }
   | { kind: "public"; action: "setRoles"; id: string; roles: RacpRole[] };
 export interface LanAdminView {

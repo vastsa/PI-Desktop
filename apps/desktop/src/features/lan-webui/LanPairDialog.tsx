@@ -48,7 +48,7 @@ function QrCode({ qr, label }: { qr: ReturnType<typeof qrPath>; label: string })
 export type PairTarget = "browser" | "app";
 
 /** The encrypted pairing code for the phone app. Scanning it is the only step. */
-function AppPairing({ pairing, localOnly, busy, error, issue, reset }: {
+export function AppPairing({ pairing, localOnly, busy, error, issue, reset }: {
   pairing: LanAdminView["appPairing"];
   localOnly: boolean;
   busy: boolean;
