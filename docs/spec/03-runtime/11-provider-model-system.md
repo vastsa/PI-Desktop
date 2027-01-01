@@ -726,6 +726,14 @@ codes map to a canonical parent until emitted (§3.7 there).
 | `PROVIDER_UNSUPPORTED_CAPABILITY` | reserved → `PROVIDER_ERROR` | tools/vision/reasoning unsupported | switch model or disable feature |
 | `PROVIDER_DISABLED` | reserved → `MODEL_NOT_CONFIGURED` | provider exists but disabled | enable provider |
 
+When the provider explicitly returns HTTP 403 with `client_attestation_denied`,
+the chat error summary directs the user to the official client or a key that
+permits third-party API access. This presentation-only guidance preserves
+`PROVIDER_UNAUTHORIZED`, terminal/non-retriable semantics, and raw details.
+Ordinary authorization errors retain their existing summary. It does not add
+support for an unsupported subscription, change model-list discovery, or
+alter request authentication.
+
 ## 16. OpenAI-compatible first-class path
 
 Any vendor can be onboarded without a native SDK if it exposes OpenAI-compatible APIs.

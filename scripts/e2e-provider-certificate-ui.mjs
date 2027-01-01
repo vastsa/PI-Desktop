@@ -13,6 +13,7 @@ const { build } = createRequire(join(root, "packages/agent-runtime/package.json"
 const { electronBinary } = resolveElectronBinary(root);
 const temp = await mkdtemp(join(tmpdir(), "pi-certificate-ui-"));
 const baseline = process.argv.includes("--baseline");
+const clientRestriction = process.argv.includes("--client-restriction");
 const evidence = process.env.PI_CERTIFICATE_EVIDENCE_DIR;
 try {
   await build({
@@ -44,7 +45,7 @@ app.whenReady().then(async () => {
  const window = new BrowserWindow({show:false,width:1100,height:520,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  try {
   await window.loadFile(path.join(__dirname, 'index.html'));
-  const result = await window.webContents.executeJavaScript('globalThis.certificateUiProbe(${baseline})');
+  const result = await window.webContents.executeJavaScript('globalThis.certificateUiProbe(${baseline}, ${clientRestriction})');
   await window.webContents.executeJavaScript('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
   const screenshot = ${JSON.stringify(screenshot ?? null)};
   if (screenshot) await fs.writeFile(screenshot, (await window.webContents.capturePage()).toPNG());

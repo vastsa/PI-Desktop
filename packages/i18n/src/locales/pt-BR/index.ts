@@ -3825,6 +3825,7 @@ export const ptBR = {
     PROVIDER_RATE_LIMITED: "O provedor de IA está limitando o número de solicitações. Aguarde um momento e tente novamente.",
     PROVIDER_ERROR: "O provedor de IA retornou um erro.",
     NETWORK_ERROR: "Não foi possível alcançar o provedor de IA. Verifique sua conexão ou a URL base.",
+    providerClientRestriction: "O provedor restringe esta chave de API ao cliente oficial. Use esse cliente ou uma chave que permita acesso à API por clientes de terceiros.",
     providerCertificate: "Não foi possível verificar o certificado do serviço de IA. Verifique o certificado, o relógio do sistema e as raízes confiáveis usadas pelo seu software de segurança ou proxy. Reinicie o aplicativo após atualizar as configurações de confiança.",
     NETWORK_POLICY_BLOCKED: "A verificação de endereço do aplicativo bloqueou esta solicitação. Em redes com proxy ou VPN, verifique Configurações → Sistema → Rede.",
     TIMEOUT: "A solicitação ao provedor de IA atingiu o tempo limite.",

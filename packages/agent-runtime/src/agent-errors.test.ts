@@ -239,6 +239,16 @@ describe("classifyAgentError", () => {
     });
   });
 
+  it("keeps a provider client restriction terminal with its response details", () => {
+    const message = 'Meta API error (403): {"code":"client_attestation_denied","message":"Use the official client."}';
+    expect(classifyAgentError(message)).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+      message,
+      details: { providerStatus: 403 },
+    });
+  });
+
   it("does not treat TLS authentication wording as an API-key rejection", () => {
     expect(classifyAgentError(new Error("mutual TLS authentication failed")))
       .toMatchObject({

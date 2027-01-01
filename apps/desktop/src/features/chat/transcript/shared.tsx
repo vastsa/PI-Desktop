@@ -34,6 +34,7 @@ import {
   calculateTokenRate,
   turnUsageBreakdown,
 } from "../../../lib/context-usage";
+import { isProviderClientRestriction } from "../../../lib/provider-client-restriction";
 import { useAppStore } from "../../../stores/app-store";
 import { useCopy } from "../../../components/Markdown";
 import {
@@ -245,7 +246,9 @@ export function AssistantErrorMessage({ message }: { message: UiMessage }) {
     );
   const localizedKey = certificateFailure
     ? "errors.providerCertificate"
-    : `errors.${error.code}`;
+    : isProviderClientRestriction(error.code, error.message, error.details)
+      ? "errors.providerClientRestriction"
+      : `errors.${error.code}`;
   const localized = t(localizedKey);
   const summary = localized === localizedKey ? t("chat.responseFailed") : localized;
   const configurationError = [
