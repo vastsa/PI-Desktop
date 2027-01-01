@@ -26,10 +26,13 @@ test("the search channel runs main's listing search and leaves remote sessions o
   ]);
   assert.match(protocol, /fsSearch: "pi-desktop\/fs\/search"/);
   assert.match(api, /invoke<FsIndexResult>\(IPC\.invoke\.fsSearch, \{ \.\.\.\(sessionId \? \{ sessionId \} : \{\}\), query \}\)/);
+  const indexHandler = workspaceIpc.match(/handle\(IPC\.invoke\.fsIndex,[\s\S]*?\n {2}\}\);/)?.[0];
+  assert.ok(indexHandler, "main must register the index channel");
+  assert.match(indexHandler, /return getWorkspaceFileIndex\(projectRootsFor\(root\)\)/);
   const handler = workspaceIpc.match(/handle\(IPC\.invoke\.fsSearch,[\s\S]*?\n {2}\}\);/)?.[0];
   assert.ok(handler, "main must register the search channel");
   assert.match(handler, /remoteFileWorkspace\(input\.sessionId\)\) return \{ entries: \[\], truncated: true \}/);
-  assert.match(handler, /return searchWorkspaceFiles\(root, String\(input\.query \?\? ""\)\)/);
+  assert.match(handler, /return searchWorkspaceFiles\(projectRootsFor\(root\), String\(input\.query \?\? ""\)\)/);
 });
 
 const fixture = String.raw`
@@ -173,7 +176,30 @@ window.deepFileSearchProbe = async () => {
   await settle();
   check(noteShown(), "a failed search must keep the truncation note");
 
-  fileIndex = { entries: ["README.md", UNICODE].map((path) => ({ path, kind: "file" })), truncated: false };
+  fileIndex = {
+    entries: [
+      { path: "README.md", kind: "file" },
+      { path: UNICODE, kind: "file" },
+      { path: "backend/src/handler.ts", kind: "file", absolutePath: "/work/backend/src/handler.ts" },
+      { path: "backend/src", kind: "dir", absolutePath: "/work/backend/src" },
+    ],
+    truncated: false,
+  };
+  api.fsResolveRef = async (ref, _sessionId, opts) => {
+    if (ref === "/work/backend/src" && opts?.allowDirectory) {
+      return {
+        match: {
+          root: "workspace",
+          relativePath: "src",
+          absolutePath: "/work/backend/src",
+          matchedBy: "exact-absolute",
+          target: "directory",
+          projectRoot: { path: "/work/backend", name: "backend", primary: false },
+        },
+      };
+    }
+    return { match: null };
+  };
   useAppStore.setState({ workspace: { path: "/small", name: "small" } });
   await type("");
   await type("@竞赛");
@@ -182,6 +208,25 @@ window.deepFileSearchProbe = async () => {
   await settle();
   check(draft.fileReferencesRef.current.some((reference) => reference.path === UNICODE),
     "accepting the Unicode row changed the file reference");
+  await type("@handler");
+  await until(() => rows().includes("backend/src/handler.ts"), "secondary project-group file was not listed");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle();
+  check(
+    draft.fileReferencesRef.current.some(
+      (reference) => reference.path === "/work/backend/src/handler.ts" && reference.name === "handler.ts",
+    ),
+    "accepting a secondary project-group file must use its absolutePath",
+  );
+  await type("@backend/src");
+  await until(() => rows().includes("backend/src"), "secondary project-group directory was not listed");
+  editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await until(
+    () => draft.fileReferencesRef.current.some(
+      (reference) => reference.kind === "directory" && reference.path === "/work/backend/src",
+    ),
+    "accepting a secondary project-group directory must create its directory reference",
+  );
   await type("@nothing");
   await new Promise((resolve) => setTimeout(resolve, 400));
   check(searches.length === 5, "a complete index must not search: " + searches.map(search => search.query).join(", "));

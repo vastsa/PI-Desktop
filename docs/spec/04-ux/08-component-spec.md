@@ -4227,7 +4227,12 @@ Anatomy:
   does not send. Enter or clicking a local directory creates the same removable
   folder card as pasting it. Tab or the row's browse button continues into
   that directory. Remote directories only support continuation.
-  Entries come from `fs/index` (D124, D209, D362).
+  Entries come from `fs/index` (D124, D209, D362). In a multi-folder logical
+  project group (ADR 0249), `fs/index` and `fs/search` cover every folder of
+  the group: primary-folder entries remain workspace-relative, while
+  non-primary entries carry a unique folder-prefixed display/search `path` and
+  their native `absolutePath` so accepted file chips and directory cards
+  unambiguously address the sibling folder.
   For a non-empty query over a complete local index, all matching paths are
   reachable by scrolling near the end of the list or navigating past its
   loaded tail with ArrowDown. New matches are appended in batches of at most

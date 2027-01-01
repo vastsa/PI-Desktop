@@ -24,6 +24,10 @@ import {
   prewarmComposerCommands,
   readComposerCommandsCache,
 } from "../lib/composer-command-source";
+import {
+  readComposerFileIndexCache,
+  writeComposerFileIndexCache,
+} from "../lib/composer-file-index-cache";
 import { useAppStore } from "../stores/app-store";
 
 /**
@@ -55,18 +59,6 @@ export type AutocompleteItem =
   | { kind: "command"; command: ComposerCommand; match: FuzzyMatch }
   | { kind: "agent"; agent: AutocompleteAgent; match: FuzzyMatch }
   | { kind: "path"; entry: FsIndexEntry; match: FuzzyMatch; directoryAction?: "select" | "select-or-browse" };
-
-/**
- * Module-level TTL cache so re-triggering stays IPC-free. The `/` command
- * source itself lives in `lib/composer-command-source`, because the launch
- * pre-warm (#1543) must seed it before this hook mounts.
- */
-let filesCache: {
-  key: string;
-  at: number;
-  entries: FsIndexEntry[];
-  truncated: boolean;
-} | null = null;
 
 /** The delegation catalog `Task` offers, for the `@` menu's Agents group (ADR 0346). */
 
@@ -179,8 +171,9 @@ function filterFiles(entries: FsIndexEntry[], query: string, local: boolean, aft
       continue;
     }
     const match = fuzzyMatchPath(query, entry.path, entry.kind);
-    if (!match || seen.has(entry.path)) continue;
-    seen.add(entry.path);
+    const identity = entry.absolutePath ?? entry.path;
+    if (!match || seen.has(identity)) continue;
+    seen.add(identity);
     if (!after || compareMatches({ score: match.score, text: entry.path }, after) > 0) {
       matched.push({ entry, match });
     }
@@ -354,24 +347,21 @@ export function useComposerAutocomplete({
       setFiles({ scope: fileScope, entries: [], truncated: false });
       return;
     }
-    if (
-      filesCache &&
-      filesCache.key === fileScope &&
-      now - filesCache.at < SOURCE_TTL_MS
-    ) {
-      setFiles({ scope: fileScope, entries: filesCache.entries, truncated: filesCache.truncated });
+    const cachedFiles = readComposerFileIndexCache(fileScope, now, SOURCE_TTL_MS);
+    if (cachedFiles) {
+      setFiles({ scope: fileScope, entries: cachedFiles.entries, truncated: cachedFiles.truncated });
       return;
     }
     let cancelled = false;
     void api
       .fsIndex(sessionId)
       .then((res) => {
-        filesCache = {
+        writeComposerFileIndexCache({
           key: fileScope,
           at: Date.now(),
           entries: res.entries,
           truncated: res.truncated,
-        };
+        });
         if (!cancelled) setFiles({ scope: fileScope, entries: res.entries, truncated: res.truncated });
       })
       .catch(() => {
@@ -528,6 +518,7 @@ export function useComposerAutocomplete({
           cursor: number;
           fileReference?: { path: string; name: string };
           directoryPath?: string;
+          directoryAbsolute?: boolean;
           mention?: { kind: "agent" | "skill"; id: string; label: string };
           taskChip?: "plan" | "goal";
         }
@@ -561,13 +552,17 @@ export function useComposerAutocomplete({
         return {
           ...applyCompletion(value, trigger, ""),
           fileReference: {
-            path: item.entry.path,
+            path: item.entry.absolutePath ?? item.entry.path,
             name: fileReferenceLabel(item.entry.path),
           },
         };
       }
       if (item.kind === "path" && item.directoryAction && (!browse || item.directoryAction === "select")) {
-        return { ...applyCompletion(value, trigger, ""), directoryPath: item.entry.path };
+        return {
+          ...applyCompletion(value, trigger, ""),
+          directoryPath: item.entry.absolutePath ?? item.entry.path,
+          ...(item.entry.absolutePath ? { directoryAbsolute: true } : {}),
+        };
       }
       const insert =
         item.kind === "command"
