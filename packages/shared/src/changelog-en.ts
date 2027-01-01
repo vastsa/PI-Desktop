@@ -19,6 +19,7 @@ export const enEntries: ChangelogEntry[] = [
       "Choose 日本語 in Settings → Appearance → Language for a Japanese interface and release notes, with automatic selection on Japanese systems.",
       "Summon Expert menus, hover cards and active sessions follow the app language when translations are available, updating live when you switch languages.",
       "Scroll or use ArrowDown past the first 50 @ file matches to lazy-load the rest in complete local workspaces, get clearer notices for official-client-only API keys and image download failures, and keep shared File Manager tabs inactive until selected.",
+      "Replacing an existing project folder no longer creates duplicates, @ file completion now indexes and searches every folder in a project group, and generated image URL downloads honor system, custom and PAC proxy routes.",
     ],
   },
   {

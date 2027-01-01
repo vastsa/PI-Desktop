@@ -19,6 +19,7 @@ export const frEntries: ChangelogEntry[] = [
       "Sélectionnez 日本語 dans Paramètres → Apparence → Langue pour profiter de l’interface et des notes de version en japonais, avec détection automatique sur les systèmes en japonais.",
       "Les menus, cartes au survol et sessions actives des Experts de session suivent la langue de l’application lorsque des traductions existent et se mettent à jour instantanément au changement de langue.",
       "Faites défiler ou utilisez Flèche bas au-delà des 50 premiers résultats @ pour charger la suite à la demande dans un espace local complet ; des messages plus clairs distinguent les clés API réservées au client officiel et les échecs de téléchargement d’image, et les onglets partagés du gestionnaire de fichiers restent inactifs jusqu’à leur sélection.",
+      "Le remplacement d’un dossier de projet existant ne crée plus de doublons, la complétion de fichiers @ indexe et recherche désormais tous les dossiers d’un groupe de projets, et les téléchargements d’URL d’images générées suivent les routes proxy système, personnalisées et PAC.",
     ],
   },
   {

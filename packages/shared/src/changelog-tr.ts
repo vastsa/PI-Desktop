@@ -19,6 +19,7 @@ export const trEntries: ChangelogEntry[] = [
       "Japonca arayüz ve sürüm notları için Ayarlar → Görünüm → Dil bölümünden 日本語 seçeneğini belirleyin; Japonca sistemlerde otomatik olarak seçilir.",
       "Çevirisi bulunan Oturum Uzmanı menüleri, bilgi kartları ve bağlı oturumlar uygulama dilini izler ve dil değiştirildiğinde anında güncellenir.",
       "Tam yerel çalışma alanlarında ilk 50 @ dosya eşleşmesinin ötesini kaydırarak veya Aşağı Ok tuşuyla tembel yükleyin; yalnızca resmi istemciye açık API anahtarları ve görsel indirme hataları için daha net bildirimler alın, paylaşılan Dosya Yöneticisi sekmeleri seçilene kadar etkinleşmesin.",
+      "Mevcut bir proje klasörünü değiştirmek artık yineleme oluşturmaz, @ dosya tamamlama bir proje grubundaki tüm klasörleri dizinleyip arar ve oluşturulan görsel URL indirmeleri sistem, özel ve PAC proxy rotalarına uyar.",
     ],
   },
   {
