@@ -72,6 +72,13 @@ export function currentNetworkProxy(): NetworkProxySettings {
   return applied;
 }
 
+export function resolveDefaultSessionProxy(url: string): Promise<string> {
+  return session.defaultSession.resolveProxy(url);
+}
+
+export const defaultSessionFetch: typeof fetch = ((input: string | URL | Request, init?: RequestInit) =>
+  net.fetch(input instanceof URL ? input.toString() : (input as string), init)) as typeof fetch;
+
 export async function applyNetworkProxy(
   settings: unknown,
 ): Promise<NetworkProxySettings> {

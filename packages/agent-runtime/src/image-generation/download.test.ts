@@ -134,4 +134,94 @@ describe("generated image URL downloads", () => {
     ).rejects.toMatchObject({ errorCode: "IMAGE_UNSAFE_URL" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it("uses proxy-aware fetch when the session route is proxied even with a public DNS answer", async () => {
+    resolver.run = async () => [{ address: "93.184.216.34", family: 4 }];
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(png, { headers: { "content-length": String(png.length) } }),
+    );
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        routeImpl: async () => "PROXY 127.0.0.1:7890",
+        fetchImpl,
+      }),
+    ).resolves.toEqual(Buffer.from(png));
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://images.example.test/result.png");
+    expect(init?.redirect).toBe("error");
+  });
+
+  it("uses proxy-aware fetch on a PAC proxy-with-direct-fallback route after strict DNS validation", async () => {
+    resolver.run = async () => [{ address: "93.184.216.34", family: 4 }];
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(png, { headers: { "content-length": String(png.length) } }),
+    );
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        routeImpl: async () => "PROXY 127.0.0.1:7890; DIRECT",
+        fetchImpl,
+      }),
+    ).resolves.toEqual(Buffer.from(png));
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("still blocks fake-IP without opt-in on a PAC proxy-with-direct-fallback route", async () => {
+    resolver.run = async () => fakeIpAnswer;
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        routeImpl: async () => "PROXY 127.0.0.1:7890; DIRECT",
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ errorCode: "IMAGE_UNSAFE_URL" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("delegates to proxy-aware fetch when local DNS fails on a proxied route", async () => {
+    resolver.run = async () => {
+      throw new Error("ENOTFOUND");
+    };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(png, { headers: { "content-length": String(png.length) } }),
+    );
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        routeImpl: async () => "SOCKS5 127.0.0.1:1080",
+        fetchImpl,
+      }),
+    ).resolves.toEqual(Buffer.from(png));
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("still blocks cloud metadata literals and DNS answers on a proxied route", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      downloadGeneratedImage("http://169.254.169.254/latest/meta-data/", new AbortController().signal, {
+        routeImpl: async () => "PROXY 127.0.0.1:7890",
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ errorCode: "IMAGE_UNSAFE_URL" });
+
+    resolver.run = async () => [{ address: "169.254.169.254", family: 4 }];
+    await expect(
+      downloadGeneratedImage("https://images.example.test/result.png", new AbortController().signal, {
+        routeImpl: async () => "PROXY 127.0.0.1:7890",
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ errorCode: "IMAGE_UNSAFE_URL" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps DIRECT routes on the pinned direct path", async () => {
+    resolver.run = async () => [{ address: "127.0.0.1", family: 4 }];
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      downloadGeneratedImage("http://127.0.0.1:1/view.png", new AbortController().signal, {
+        routeImpl: async () => "DIRECT",
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ errorCode: "IMAGE_DOWNLOAD_FAILED" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
