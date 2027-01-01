@@ -3728,6 +3728,51 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   Electron renderer. The full desktop journey against a large real tree is
   Draft (run only in a capable environment when this surface changes).
 
+## E2E-COMPOSER-complete-index-file-lazy-load: All file matches in a complete local index remain reachable
+
+- **Preconditions**: A complete local single-root index with more than 50
+  matches for a non-empty query, including a deeply nested file beyond the
+  first batch, a directory with more than 49 matching descendants, and an
+  active composer. Repeat with a truncated index and a remote workspace.
+- **Steps**: 1) Type `@composer`; wheel-scroll near the bottom until the deep
+  file appears and until the matches are exhausted. 2) Restart the query and
+  navigate with ArrowDown past the initial batch, then ArrowUp. Select the
+  deep file. 3) From a later batch, refine the query, remove and recreate the
+  trigger at the same position, refresh the same-workspace index and switch
+  workspaces. 4) Accept a directory while its resolve request is pending,
+  load another batch, and let it finish; repeat but edit the query instead.
+  5) With a current-directory row or a synthetic plugin group, check mouse
+  hit testing and keyboard selection before exhausting files; wheel-scroll
+  the file list and confirm the selected action stays visible.
+  6) Exercise duplicate tail events, IME freeze, a 320 px composer, and
+  remote and truncated index behavior.
+- **Expected**:
+  - Initially at most 50 file rows appear; each tail load adds at most 50
+    matches in existing rank order, without pagination controls, omissions,
+    duplicates, scroll jumps or keyboard wrapping at an unexhausted tail.
+    Previously loaded files remain reachable; the current-directory row
+    appears exactly once after the file group. In a batched query, the
+    current-directory action and plugin group are in a separate bounded
+    scroll region; both are reachable by mouse and keyboard before file
+    exhaustion and stay visible when file matches are appended.
+  - The draft, input focus and file scope are unchanged. Accepting the deep
+    file inserts the exact relative-path reference without sending. The
+    complete local index does not issue `fs/search`.
+  - Query, fresh token, workspace and index snapshot changes reset the list.
+    IME composition does not load more; repeated tail events cannot append
+    the same batch twice. Loading more does not cancel an already-accepted
+    directory; editing the query prevents a stale resolve from modifying it.
+  - Remote and truncated indexes retain their existing bounded behavior.
+- **Specs linked**: `04-ux/08-component-spec.md` §11.8,
+  `04-ux/09-interaction-patterns.md` §8a.1, D124 and D669.
+- **Acceptance**: C (conversation & stream), Quality.
+- **Milestone**: M5.
+- **Status**: Automated by `pnpm test:e2e:composer-autocomplete` and
+  `scripts/e2e-composer-file-lazy-load.mjs` (optional `--repo-index` uses
+  the public repository's tracked paths for #3282). The real isolated
+  Electron renderer uses synthetic index and directory-resolution replies,
+  no model calls or personal files. Full cross-platform desktop E2E is separate.
+
 ## E2E-102d: Non-vision and oversized images use the path fallback
 
 - **Preconditions**: One known non-vision model and one known vision-capable
