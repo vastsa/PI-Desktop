@@ -1,3 +1,4 @@
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import {
   classifyIpLiteral,
@@ -16,6 +17,17 @@ export type ImageDownloadOptions = {
 };
 export function imageError(code: string): Error & { errorCode: string } {
   return Object.assign(new Error(code), { errorCode: code });
+}
+
+/** An image host can fail after generation succeeded; never expose transport details. */
+function throwDownloadFailure(error: unknown, signal: AbortSignal): never {
+  signal.throwIfAborted();
+  if (error && typeof error === "object" && "errorCode" in error &&
+    (error.errorCode === "IMAGE_TOO_LARGE" || error.errorCode === "IMAGE_EMPTY_RESPONSE" ||
+      error.errorCode === "IMAGE_DOWNLOAD_FAILED")) throw error;
+  // The generation fetch wrapper can also throw IMAGE_AUTH_FAILED or
+  // IMAGE_HTTP_*. Those describe this download, not the generation account.
+  throw imageError("IMAGE_DOWNLOAD_FAILED");
 }
 
 export async function boundedBytes(
@@ -98,7 +110,13 @@ export async function downloadGeneratedImage(
     throw imageError("IMAGE_INVALID_URL");
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  const answers = await lookup(hostname, { all: true });
+  let answers: LookupAddress[];
+  try {
+    answers = await lookup(hostname, { all: true });
+  } catch {
+    signal.throwIfAborted();
+    throw imageError("IMAGE_DOWNLOAD_FAILED");
+  }
   signal.throwIfAborted();
   const hasUnsafeAddress = answers.some((answer) => !publicImageAddress(answer.address));
   const hasFakeIp = answers.some((answer) => hasFakeIpAddress(answer.address));
@@ -109,12 +127,16 @@ export async function downloadGeneratedImage(
   )
     throw imageError("IMAGE_UNSAFE_URL");
   if (options.allowFakeIp === true && hasFakeIp) {
-    const response = await (options.fetchImpl ?? fetch)(url, {
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
-    return await boundedBytes(response, MAX_IMAGE_BYTES);
+    try {
+      const response = await (options.fetchImpl ?? fetch)(url, {
+        signal,
+        redirect: "error",
+      });
+      if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
+      return await boundedBytes(response, MAX_IMAGE_BYTES);
+    } catch (error) {
+      throwDownloadFailure(error, signal);
+    }
   }
   const address = answers[0];
   const dispatcher = new Agent({
@@ -129,6 +151,8 @@ export async function downloadGeneratedImage(
     const response = await fetchPinned(url, { signal, redirect: "error", dispatcher });
     if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
     return await boundedBytes(response as unknown as Response, MAX_IMAGE_BYTES);
+  } catch (error) {
+    throwDownloadFailure(error, signal);
   } finally {
     await dispatcher.destroy();
   }

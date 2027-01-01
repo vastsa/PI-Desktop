@@ -35,6 +35,16 @@ import { useAppStore } from "../stores/app-store";
  */
 
 const MAX_FILE_ITEMS = 50;
+type FileMatchKey = { score: number; text: string };
+export type FileLoad = {
+  revision: object;
+  hasMore: boolean;
+  /** Keep trailing actions in a separate scroll region for the entire batched query. */
+  batched: boolean;
+  /** New matches are inserted before the current-directory action and plugin rows. */
+  insertAt: number;
+  loadMore: () => number;
+};
 const SOURCE_TTL_MS = 10_000;
 /** Typing pause before a query searches past a truncated file index. */
 const FILE_SEARCH_DEBOUNCE_MS = 150;
@@ -158,7 +168,7 @@ function filterAgents(
   return matched.map(({ agent, match }) => ({ kind: "agent", agent, match }));
 }
 
-function filterFiles(entries: FsIndexEntry[], query: string, local: boolean): AutocompleteItem[] {
+function filterFiles(entries: FsIndexEntry[], query: string, local: boolean, after?: FileMatchKey) {
   let current: FsIndexEntry | undefined;
   const matched: Array<{ entry: FsIndexEntry; match: FuzzyMatch }> = [];
   // Rows found by the main-process search may repeat index entries.
@@ -171,19 +181,24 @@ function filterFiles(entries: FsIndexEntry[], query: string, local: boolean): Au
     const match = fuzzyMatchPath(query, entry.path, entry.kind);
     if (!match || seen.has(entry.path)) continue;
     seen.add(entry.path);
-    matched.push({ entry, match });
+    if (!after || compareMatches({ score: match.score, text: entry.path }, after) > 0) {
+      matched.push({ entry, match });
+    }
   }
-  // The index can hold thousands of entries while the menu shows at most
-  // MAX_FILE_ITEMS, so only the bounded top slice is ever ordered.
-  const rows = selectBestMatches(matched, current ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS, ({ entry, match }) => ({
-    score: match.score,
-    text: entry.path,
-  })).map<AutocompleteItem>(({ entry, match }) => ({
+  // Bound each batch. A look-ahead finds the next cursor without sorting
+  // the entire result set. Reserve one slot for the directory on the first batch.
+  const limit = current && !after ? MAX_FILE_ITEMS - 1 : MAX_FILE_ITEMS;
+  const keyOf = ({ entry, match }: (typeof matched)[number]): FileMatchKey => ({ score: match.score, text: entry.path });
+  const ordered = selectBestMatches(matched, limit + 1, keyOf);
+  const nextCursor = ordered.length > limit ? keyOf(ordered[limit - 1]!) : undefined;
+  const rows = ordered.slice(0, limit).map<AutocompleteItem>(({ entry, match }) => ({
     kind: "path", entry, match,
     directoryAction: local && entry.kind === "dir" ? "select-or-browse" : undefined,
   }));
-  if (current) rows.push({ kind: "path", entry: current, match: { score: 0, ranges: [] }, directoryAction: "select" });
-  return rows;
+  const directory: AutocompleteItem | undefined = current
+    ? { kind: "path", entry: current, match: { score: 0, ranges: [] }, directoryAction: "select" }
+    : undefined;
+  return { rows, nextCursor, directory };
 }
 
 /**
@@ -431,6 +446,39 @@ export function useComposerAutocomplete({
     return prewarmComposerCommands(commandKey, agentMode, target);
   }, [enabled, ready, settingsOpen, commandKey, agentMode, target]);
 
+  // Load more only from a complete local index. A truncated or remote search
+  // retains its original bounded results and never claims completeness.
+  const loadKey = trigger?.mode === "file" && trigger.query && !dismissed && files && !files.truncated && !remoteSession
+    ? JSON.stringify([fileScope, triggerKey, trigger.query]) : null;
+  const revision = useMemo(() => ({}), [loadKey, files?.entries]);
+  const initialMatches = useMemo(() => {
+    if (trigger?.mode !== "file" || dismissed || !files) return null;
+    return filterFiles(
+      foundHere ? [...foundHere.entries, ...files.entries] : files.entries,
+      trigger.query, !remoteSession,
+    );
+  }, [trigger?.mode, trigger?.query, dismissed, files, foundHere, remoteSession]);
+  const [loaded, setLoaded] = useState<{
+    revision: object;
+    rows: AutocompleteItem[];
+    nextCursor: FileMatchKey | undefined;
+  } | null>(null);
+  const loadedHere = loadKey && loaded?.revision === revision ? loaded : null;
+  useEffect(() => { setLoaded(null); }, [revision]);
+  const fileRows = loadedHere?.rows ?? initialMatches?.rows;
+  const nextCursor = loadedHere ? loadedHere.nextCursor : initialMatches?.nextCursor;
+  const loadMore = useCallback(() => {
+    if (composing || !loadKey || !files || !trigger || !nextCursor || !fileRows) return 0;
+    const next = filterFiles(files.entries, trigger.query, true, nextCursor);
+    // Multiple scroll/keyboard events before React renders the next batch
+    // must not append it twice or overwrite a newer batch.
+    setLoaded(previous => {
+      if ((previous?.revision === revision ? previous : null) !== loadedHere) return previous;
+      return { revision, rows: [...fileRows, ...next.rows], nextCursor: next.nextCursor };
+    });
+    return next.rows.length;
+  }, [composing, loadKey, files, trigger, nextCursor, fileRows, revision, loadedHere]);
+
   const items = useMemo<AutocompleteItem[]>(() => {
     if (!trigger || dismissed) return [];
     if (trigger.mode === "slash") {
@@ -447,13 +495,13 @@ export function useComposerAutocomplete({
       agentsEnabled && agents ? filterAgents(agents, trigger.query, files.entries) : [];
     return [
       ...agentItems,
-      ...filterFiles(
-        foundHere ? [...foundHere.entries, ...files.entries] : files.entries,
-        trigger.query,
-        !remoteSession,
-      ),
+      ...(fileRows ?? []),
+      ...(initialMatches?.directory ? [initialMatches.directory] : []),
     ];
-  }, [trigger, dismissed, commands, remoteSession, files, foundHere, agentsEnabled, agents]);
+  }, [trigger, dismissed, commands, remoteSession, files, fileRows, initialMatches?.directory, agentsEnabled, agents]);
+  const fileLoad: FileLoad | undefined = loadKey
+    ? { revision, hasMore: Boolean(nextCursor), batched: Boolean(initialMatches?.nextCursor), insertAt: items.length - (initialMatches?.directory ? 1 : 0), loadMore }
+    : undefined;
 
   // New query or mode restarts keyboard navigation at the top hit.
   const itemsKey = trigger ? `${trigger.mode}:${trigger.query}` : "";
@@ -532,6 +580,7 @@ export function useComposerAutocomplete({
 
   return {
     fileScope,
+    ...(fileLoad ? { fileLoad } : {}),
     open,
     mode: open && trigger ? trigger.mode : null,
     query: open && trigger ? trigger.query : "",

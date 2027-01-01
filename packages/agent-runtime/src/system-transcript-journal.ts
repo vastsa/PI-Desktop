@@ -114,7 +114,7 @@ export class SystemTranscriptJournal {
       } catch (cause) {
         // Stop before dispatch. Retrying the provider cannot repair a failed
         // durable write, and the original host error may contain private paths.
-        throw new LocalRequestError("request-preparation", { cause });
+        throw new LocalRequestError("request-preparation", { cause, source: "system-transcript-write" });
       }
       this.ids.set(message, id);
       this.serializedIds.add(serializedKey);

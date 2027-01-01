@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { register } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,11 +17,13 @@ const { createEventPersistence } = await import(
   "../electron/main/runtime/event-persistence.ts"
 );
 
+const { Logger } = await import("../electron/main/logger.ts");
+
 const SESSION = "s1";
 const LIVE_TURN = "turn-b";
 const OLD_TURN = "turn-a";
 
-function fixture() {
+function fixture(logger = { app() {} }) {
   const activeTurns = new Map([[SESSION, LIVE_TURN]]);
   const coordination = createSessionCoordination({
     activeTurns,
@@ -51,7 +55,7 @@ function fixture() {
       flush: async () => undefined,
     },
     addActiveTurnUsage() {},
-    logger: { app() {} },
+    logger,
     finishTurn: (sessionId, status, errorCode, options) => {
       finished.push({ sessionId, status, errorCode, turnId: options.turnId });
       return Promise.resolve();
@@ -113,6 +117,26 @@ test("an error for a stale turn does not settle the live turn", () => {
   f.persistence.persistAgentEvent(f.envelope(failure, OLD_TURN));
   f.persistence.persistAgentEvent(f.envelope(failure, undefined));
   assert.deepEqual(f.finished, []);
+});
+
+test("failed-turn NDJSON records the event turn, never the current turn fallback", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-turn-error-log-"));
+  try {
+    const f = fixture(new Logger(directory, "info", { mirrorConsole: false }));
+    const failure = { type: "error", error: { code: "INTERNAL", message: "Local request preparation failed.", retriable: false,
+      details: { origin: "local", phase: "request-preparation", causeName: "Error", source: "system-transcript-write" } } };
+    f.persistence.persistAgentEvent(f.envelope(failure, OLD_TURN));
+    f.persistence.persistAgentEvent(f.envelope(failure, undefined));
+    f.persistence.persistAgentEvent(f.envelope(failure, LIVE_TURN));
+    const records = (await readFile(join(directory, "logs", "app", "session.log"), "utf8")).trim().split("\n").map(JSON.parse);
+    assert.equal(records.length, 3);
+    assert.ok(records.every((record) => record.event === "agent.turn.failed"));
+    assert.deepEqual(records.map(({ turnId }) => turnId), [OLD_TURN, undefined, LIVE_TURN]);
+    assert.equal(records[0].data.details.source, "system-transcript-write");
+    assert.deepEqual(f.finished, [{ sessionId: SESSION, status: "error", errorCode: "INTERNAL", turnId: LIVE_TURN }]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("a terminal event for a delegate never ends the parent's turn", () => {
