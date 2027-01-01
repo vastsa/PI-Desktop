@@ -1299,7 +1299,10 @@ test("the shipped Markdown renderer keeps GFM structure and defuses unsafe input
   assert.match(result.table, /^<div class="table-wrap"><table><thead><tr><th>a<\/th><th class="align-right">b<\/th><\/tr><\/thead>/);
   assert.match(result.table, /<tbody><tr><td>1 \| 2<\/td><td class="align-right"><code>x\|y<\/code><\/td><\/tr><\/tbody>/);
   assert.equal(result.inlineFence, "<p><code>code</code> stays inline</p>");
-  assert.match(result.unterminated, /<span class="code-lang">js<\/span>.*<pre><code>let a = 1;<\/code><\/pre>/);
+  assert.match(
+    result.unterminated,
+    /<span class="code-lang">js<\/span>.*<pre><code><span class="tok-kw">let<\/span> a = <span class="tok-num">1<\/span>;<\/code><\/pre>/,
+  );
   assert.equal(result.quote, "<blockquote><p><strong>hi</strong>\nthere</p></blockquote>");
   assert.equal(result.unsafeLink, '<p><span>x</span> <a href="https://ok.test/a" target="_blank" rel="noopener noreferrer">y</a></p>');
   assert.equal(result.arithmetic, "<p>2 * 3 * 4</p>");

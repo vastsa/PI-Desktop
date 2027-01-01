@@ -1066,7 +1066,7 @@
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--ds-raised);
   color: var(--ds-text-primary);
   border: 1px solid var(--ds-border-default);
@@ -1095,7 +1095,7 @@
   max-width: 540px;
   color: var(--ds-text-secondary);
   font-size: var(--text-sm-plus);
-  line-height: 1.5;
+  line-height: var(--leading-relaxed);
   text-wrap: balance;
 }
 
@@ -1119,7 +1119,7 @@
   color: var(--ds-text-muted);
   font-size: var(--text-xs-plus);
   font-weight: var(--font-weight-medium);
-  letter-spacing: 0.01em;
+  letter-spacing: var(--tracking-wide);
 }
 
 .settings-remote-host-guides {
@@ -1148,7 +1148,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   background: var(--ds-raised);
   color: var(--ds-text-secondary);
   flex: 0 0 auto;
@@ -1166,7 +1166,7 @@
   margin: 0;
   color: var(--ds-text-secondary);
   font-size: var(--text-xs-plus);
-  line-height: 1.55;
+  line-height: var(--leading-chat);
 }
 
 .settings-remote-host-guide-foot {
@@ -1195,7 +1195,7 @@
   color: var(--ds-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  line-height: 1.55;
+  line-height: var(--leading-chat);
   user-select: text;
 }
 
@@ -1449,7 +1449,7 @@
   width: 32px;
   height: 32px;
   flex: 0 0 auto;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: color-mix(in oklab, var(--ds-accent) 12%, var(--ds-tile));
   color: var(--ds-accent);
 }
