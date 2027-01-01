@@ -65,7 +65,8 @@ export async function runProviderImport(
 ): Promise<number> {
   try {
     if (argv.length !== 0 && !(argv.length === 2 && argv[0] === "--data-dir" && argv[1])) throw new ImportFailure("INVALID_REQUEST");
-    const dataDir = resolve(argv[1] ?? process.env.AIUO_HOST_DATA_DIR ?? process.env.PI_DESKTOP_DATA_DIR ?? join(homedir(), ".aiuo-host"));
+    const envDataDir = process.env.AIUO_HOST_DATA_DIR?.trim() || process.env.PI_DESKTOP_DATA_DIR?.trim();
+    const dataDir = resolve(argv[1] ?? envDataDir ?? join(homedir(), ".aiuo-host"));
     const raw = await readCapped(io.stdin);
     let payload: ProviderImportPayload;
     try { payload = parseProviderImportPayload(JSON.parse(raw)); } catch { throw new ImportFailure("INVALID_REQUEST"); }

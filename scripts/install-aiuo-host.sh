@@ -63,6 +63,15 @@ log()  { printf '[aiuo-host] %s\n' "$*"; }
 warn() { printf '[aiuo-host] WARN: %s\n' "$*" >&2; }
 die()  { printf '[aiuo-host] ERROR: %s\n' "$*" >&2; exit 1; }
 
+sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+case "$BIND_PORT" in
+  ''|*[!0-9]*) die "Invalid --port: ${BIND_PORT}" ;;
+esac
+[ "$BIND_PORT" -ge 0 ] && [ "$BIND_PORT" -le 65535 ] || die "Invalid --port: ${BIND_PORT} (must be 0-65535)."
+
 # 1. OS & Arch check
 [ "$(uname -s)" = "Linux" ] || die "Only Linux servers are supported (got: $(uname -s))."
 
@@ -152,9 +161,10 @@ download_verified_asset() {
   fetch "$(apply_mirror "$sha_url")" "$sha_path" || return 1
 
   log "Verifying SHA-256..."
-  expected="$(awk '{print $1}' "$sha_path" | head -n 1)"
-  actual="$($SHA_CMD "$archive_path" | awk '{print $1}')"
-  [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "SHA-256 verification failed for ${archive_name}."
+  expected="$(awk '{print tolower($1)}' "$sha_path" | head -n 1)"
+  printf '%s\n' "$expected" | grep -qE '^[0-9a-f]{64}$' || die "Invalid SHA-256 file downloaded for ${archive_name}."
+  actual="$($SHA_CMD "$archive_path" | awk '{print tolower($1)}')"
+  [ "$expected" = "$actual" ] || die "SHA-256 verification failed for ${archive_name}."
   ARCHIVE_PATH="$archive_path"
 }
 
@@ -168,8 +178,9 @@ if [ -n "$ARCHIVE" ]; then
   ARCHIVE_PATH="$(cd -- "$(dirname -- "$ARCHIVE")" && pwd -P)/$(basename -- "$ARCHIVE")"
   if [ -f "${ARCHIVE_PATH}.sha256" ]; then
     log "Verifying local archive checksum..."
-    expected="$(awk '{print $1}' "${ARCHIVE_PATH}.sha256" | head -n 1)"
-    actual="$($SHA_CMD "$ARCHIVE_PATH" | awk '{print $1}')"
+    expected="$(awk '{print tolower($1)}' "${ARCHIVE_PATH}.sha256" | head -n 1)"
+    printf '%s\n' "$expected" | grep -qE '^[0-9a-f]{64}$' || die "Invalid SHA-256 file: ${ARCHIVE_PATH}.sha256"
+    actual="$($SHA_CMD "$ARCHIVE_PATH" | awk '{print tolower($1)}')"
     [ "$expected" = "$actual" ] || die "SHA-256 mismatch for $ARCHIVE_PATH"
   else
     warn "No .sha256 file beside $ARCHIVE_PATH; skipping outer archive checksum (internal SHA256SUMS will still be verified)."
@@ -215,7 +226,11 @@ chmod 700 "$DATA_DIR"
 INSTALL_DIR="$(cd -- "$INSTALL_DIR" && pwd -P)"
 DATA_DIR="$(cd -- "$DATA_DIR" && pwd -P)"
 BIN_DIR="$(cd -- "$BIN_DIR" && pwd -P)"
-[ -d "$BROWSE_ROOT" ] && BROWSE_ROOT="$(cd -- "$BROWSE_ROOT" && pwd -P)"
+if [ -d "$BROWSE_ROOT" ]; then
+  BROWSE_ROOT="$(cd -- "$BROWSE_ROOT" && pwd -P)"
+elif [ "$SETUP_SYSTEMD" -eq 1 ]; then
+  die "--browse-root directory does not exist: ${BROWSE_ROOT}"
+fi
 
 log "Installing runtime into ${INSTALL_DIR}..."
 AIUO_HOST_INSTALL_DIR="$INSTALL_DIR" PI_HOST_INSTALL_DIR="$INSTALL_DIR" sh "$INSTALLER"
@@ -230,12 +245,18 @@ fi
 
 # 6. Create aiuo-host command wrapper
 WRAPPER="${BIN_DIR}/aiuo-host"
+DATA_DIR_Q="$(sh_quote "$DATA_DIR")"
+TARGET_BIN_Q="$(sh_quote "$TARGET_BIN")"
 cat >"$WRAPPER" <<EOF
 #!/bin/sh
 set -eu
-export AIUO_HOST_DATA_DIR="\${AIUO_HOST_DATA_DIR:-${DATA_DIR}}"
-export PI_DESKTOP_DATA_DIR="\${PI_DESKTOP_DATA_DIR:-${DATA_DIR}}"
-exec "${TARGET_BIN}" "\$@"
+if [ -z "\${AIUO_HOST_DATA_DIR:-}" ]; then
+  export AIUO_HOST_DATA_DIR=${DATA_DIR_Q}
+fi
+if [ -z "\${PI_DESKTOP_DATA_DIR:-}" ]; then
+  export PI_DESKTOP_DATA_DIR=${DATA_DIR_Q}
+fi
+exec ${TARGET_BIN_Q} "\$@"
 EOF
 chmod 755 "$WRAPPER"
 log "Installed command: ${WRAPPER}"
@@ -252,8 +273,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=AIUO_HOST_DATA_DIR=${DATA_DIR}
-Environment=PI_DESKTOP_DATA_DIR=${DATA_DIR}
+Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
+Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
 ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
 Restart=on-failure
 RestartSec=3
@@ -262,10 +283,9 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
+    systemctl enable aiuo-host.service
     if [ "$START_SERVICE" -eq 1 ]; then
-      systemctl enable --now aiuo-host.service
-    else
-      systemctl enable aiuo-host.service
+      systemctl restart aiuo-host.service
     fi
     log "Systemd service configured: ${UNIT_PATH}"
   else
@@ -280,8 +300,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=AIUO_HOST_DATA_DIR=${DATA_DIR}
-Environment=PI_DESKTOP_DATA_DIR=${DATA_DIR}
+Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
+Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
 ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
 Restart=on-failure
 RestartSec=3
@@ -290,10 +310,9 @@ RestartSec=3
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload
+    systemctl --user enable aiuo-host.service
     if [ "$START_SERVICE" -eq 1 ]; then
-      systemctl --user enable --now aiuo-host.service
-    else
-      systemctl --user enable aiuo-host.service
+      systemctl --user restart aiuo-host.service
     fi
     log "User systemd service configured: ${UNIT_PATH}"
     log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""

@@ -119,7 +119,7 @@ type SessionCatalogOperations = { [K in CatalogOperation]: (input: RacpParams<K>
 
 /**
  * Projects, conversations and their choices as every remote view shows them.
- * Desktop and pi-host both offer it over their own host-core and Agent Host.
+ * Desktop and aiuo-host both offer it over their own host-core and Agent Host.
  */
 export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();

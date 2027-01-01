@@ -22,6 +22,10 @@ test("install-aiuo-host.sh passes bash syntax check and prints usage on --help",
   assert.match(help.stdout, /Usage: install-aiuo-host\.sh/);
   assert.match(help.stdout, /--archive <file>/);
   assert.match(help.stdout, /--systemd/);
+
+  const badPort = spawnSync("bash", [installerScript, "--port", "70000"], { encoding: "utf8" });
+  assert.notEqual(badPort.status, 0);
+  assert.match(badPort.stderr, /Invalid --port/);
 });
 
 test("install-aiuo-host.sh refuses non-Linux hosts before downloading", { skip: process.platform === "linux" }, () => {

@@ -83,27 +83,31 @@ export function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
+function nonEmpty(value: string | boolean | undefined): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
 export const resolveDataDir = (args: CliArgs, env: NodeJS.ProcessEnv = process.env): string =>
-  resolve(String(args["data-dir"] ?? env.AIUO_HOST_DATA_DIR ?? env.PI_DESKTOP_DATA_DIR ?? join(homedir(), ".aiuo-host")));
+  resolve(nonEmpty(args["data-dir"]) ?? nonEmpty(env.AIUO_HOST_DATA_DIR) ?? nonEmpty(env.PI_DESKTOP_DATA_DIR) ?? join(homedir(), ".aiuo-host"));
 
 export function resolveConfig(args: CliArgs, env: NodeJS.ProcessEnv = process.env): AiuoHostConfig {
   const dataDir = resolveDataDir(args, env);
-  const rawPort = args.port ?? env.AIUO_HOST_PORT ?? env.PI_HOST_PORT ?? DEFAULT_PORT;
+  const rawPort = nonEmpty(args.port) ?? nonEmpty(env.AIUO_HOST_PORT) ?? nonEmpty(env.PI_HOST_PORT) ?? DEFAULT_PORT;
   const port = Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw Object.assign(new Error(`invalid port ${String(rawPort)}`), { errorCode: "INVALID_ARGUMENT" });
   }
-  const level = String(args["log-level"] ?? env.AIUO_HOST_LOG_LEVEL ?? env.PI_HOST_LOG_LEVEL ?? "info");
+  const level = nonEmpty(args["log-level"]) ?? nonEmpty(env.AIUO_HOST_LOG_LEVEL) ?? nonEmpty(env.PI_HOST_LOG_LEVEL) ?? "info";
   return {
     dataDir,
-    host: String(args.host ?? env.AIUO_HOST_BIND ?? env.PI_HOST_BIND ?? "127.0.0.1"),
+    host: nonEmpty(args.host) ?? nonEmpty(env.AIUO_HOST_BIND) ?? nonEmpty(env.PI_HOST_BIND) ?? "127.0.0.1",
     port,
-    hostCoreBinary: args["host-core"] ? resolve(String(args["host-core"])) : firstExisting(hostCoreCandidates(), "host-core binary"),
-    sidecarEntry: args.sidecar ? resolve(String(args.sidecar)) : firstExisting(sidecarCandidates(), "agent sidecar entry"),
-    nodeBinary: String(args.node ?? env.AIUO_HOST_NODE ?? env.PI_HOST_NODE ?? process.execPath),
+    hostCoreBinary: nonEmpty(args["host-core"]) ? resolve(String(args["host-core"])) : firstExisting(hostCoreCandidates(), "host-core binary"),
+    sidecarEntry: nonEmpty(args.sidecar) ? resolve(String(args.sidecar)) : firstExisting(sidecarCandidates(), "agent sidecar entry"),
+    nodeBinary: nonEmpty(args.node) ?? nonEmpty(env.AIUO_HOST_NODE) ?? nonEmpty(env.PI_HOST_NODE) ?? process.execPath,
     pair: args.pair === true || args.pair === "true",
-    pairingLifetimeMs: Number(args["pairing-lifetime-ms"] ?? DEFAULT_PAIRING_LIFETIME_MS),
-    browseRoot: resolve(String(args["browse-root"] ?? env.AIUO_HOST_BROWSE_ROOT ?? env.PI_HOST_BROWSE_ROOT ?? homedir())),
+    pairingLifetimeMs: Number(nonEmpty(args["pairing-lifetime-ms"]) ?? DEFAULT_PAIRING_LIFETIME_MS),
+    browseRoot: resolve(nonEmpty(args["browse-root"]) ?? nonEmpty(env.AIUO_HOST_BROWSE_ROOT) ?? nonEmpty(env.PI_HOST_BROWSE_ROOT) ?? homedir()),
     logLevel: level === "warn" || level === "error" ? level : "info",
   };
 }

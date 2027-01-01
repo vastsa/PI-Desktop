@@ -45,6 +45,12 @@ describe("config", () => {
       },
     );
     expect(preferred).toMatchObject({ dataDir: "/aiuo-data", host: "10.0.0.2", port: 9444, browseRoot: "/aiuo-root", logLevel: "error" });
+
+    const blankPreferred = resolveConfig(
+      { "host-core": "/bin/hc", sidecar: "/s.js" },
+      { AIUO_HOST_DATA_DIR: "", PI_DESKTOP_DATA_DIR: "/legacy-data", AIUO_HOST_PORT: "", PI_HOST_PORT: "9443" },
+    );
+    expect(blankPreferred).toMatchObject({ dataDir: "/legacy-data", port: 9443 });
   });
 });
 
