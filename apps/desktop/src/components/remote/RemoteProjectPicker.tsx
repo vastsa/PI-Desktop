@@ -6,6 +6,9 @@ import { remoteHostErrorKey } from "../../lib/remote-host-errors";
 import { Button, Field, Input, Select } from "../ui";
 import { RemoteFolderDialog } from "./RemoteFolderDialog";
 
+/** POSIX, or a Windows drive or UNC path: a paired RACP-WS Host may run on macOS, Linux, or Windows. */
+const isAbsoluteHostPath = (path: string) => /^(\/|\\\\|[a-z]:[\\/])/i.test(path);
+
 export type RemoteProjectSelection = { hostKey: string; hostLabel: string; path: string };
 
 export function RemoteProjectPicker({ busy, initialHostKey, onChange, onBrowsingChange }: {
@@ -31,8 +34,9 @@ export function RemoteProjectPicker({ busy, initialHostKey, onChange, onBrowsing
     let active = true;
     void api.listRemoteHosts().then(({ hosts }) => {
       if (!active) return;
-      setHosts(hosts);
-      setHostKey(hosts.find((host) => host.hostKey === initialHostKey)?.hostKey ?? hosts.find((host) => host.connected)?.hostKey ?? hosts[0]?.hostKey ?? "");
+      const directHosts = hosts.filter((entry) => !entry.legacySsh);
+      setHosts(directHosts);
+      setHostKey(directHosts.find((entry) => entry.hostKey === initialHostKey)?.hostKey ?? directHosts.find((entry) => entry.connected)?.hostKey ?? directHosts[0]?.hostKey ?? "");
     }).catch((error: unknown) => {
       if (active) setError(t(remoteHostErrorKey(error)));
     }).finally(() => { if (active) setLoading(false); });
@@ -40,7 +44,7 @@ export function RemoteProjectPicker({ busy, initialHostKey, onChange, onBrowsing
   }, [initialHostKey, t]);
 
   useEffect(() => {
-    selectionCallback.current(host && path.trim().startsWith("/") ? { hostKey, hostLabel: host.label, path: path.trim() } : null);
+    selectionCallback.current(host && isAbsoluteHostPath(path.trim()) ? { hostKey, hostLabel: host.label, path: path.trim() } : null);
   }, [host, hostKey, path]);
 
   const setBrowsing = (open: boolean) => { setBrowseOpen(open); browsingCallback.current(open); };
@@ -50,7 +54,7 @@ export function RemoteProjectPicker({ busy, initialHostKey, onChange, onBrowsing
         selectionCallback.current(null); setPath(""); setHostKey(event.target.value); setBrowsing(false);
       }}>
         {!hosts.length ? <option value="">{t("remote:noConnectedHosts")}</option> : null}
-        {hosts.map((host) => <option key={host.hostKey} value={host.hostKey}>{host.connected ? host.label : t("remote:offlineHost", { label: host.label })}</option>)}
+        {hosts.map((entry) => <option key={entry.hostKey} value={entry.hostKey}>{entry.connected ? entry.label : t("remote:offlineHost", { label: entry.label })}</option>)}
       </Select>
     </Field>
     {host ? <>
@@ -62,7 +66,7 @@ export function RemoteProjectPicker({ busy, initialHostKey, onChange, onBrowsing
           <Button type="button" disabled={busy} onClick={(event) => { event.currentTarget.focus(); setBrowsing(true); }}>{t("remote:browseFolders")}</Button>
         </div>
       </Field>
-      {path && !path.trim().startsWith("/") ? <p className="remote-project-error" role="alert">{t("remote:REMOTE_ABSOLUTE_PATH_REQUIRED")}</p> : null}
+      {path && !isAbsoluteHostPath(path.trim()) ? <p className="remote-project-error" role="alert">{t("remote:REMOTE_ABSOLUTE_PATH_REQUIRED")}</p> : null}
     </> : null}
     {loading ? <p role="status">{t("remote:loading")}</p> : null}
     {error ? <p className="remote-project-error" role="alert">{error}</p> : null}

@@ -11,7 +11,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.26.0-beta.2";
+export const APP_VERSION = "0.26.0-beta.3";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -248,7 +248,6 @@ export const IPC = {
     projectMemoryGet: "pi-desktop/project/memory/get",
     projectMemorySave: "pi-desktop/project/memory/save",
     projectGroupList: "pi-desktop/project-group/list",
-    projectGroupCreateRemote: "pi-desktop/project-group/createRemote",
     projectGroupCreate: "pi-desktop/project-group/create",
     projectGroupRename: "pi-desktop/project-group/rename",
     projectGroupUpdate: "pi-desktop/project-group/update",
@@ -306,32 +305,25 @@ export const IPC = {
     goalsSetStatus: "pi-desktop/goals/setStatus",
     goalsClear: "pi-desktop/goals/clear",
     /**
-     * List every paired remote `pi-host` this desktop knows, redacted so no
-     * device token reaches the renderer. See ADR 0286 (R2b pairing UX).
+     * List every paired RACP-WS Host this desktop knows, redacted so no
+     * device token reaches the renderer.
      */
     remoteHostList: "pi-desktop/remoteHost/list",
     /**
-     * Pair with a `pi-host` at `url` using a single-use `pairingToken`, mint
-     * a device token, persist it encrypted, and open the live connection.
+     * Pair with a RACP-WS Host (another PI-Desktop or `pi-host`) using an
+     * `aiuo://pair#...` Noise pairing code or a loopback URL + `ppt1.` token.
      */
     remoteHostPair: "pi-desktop/remoteHost/pair",
-    /** Close the live connection for `hostKey` and drop its persisted record. */
+    /** Update a paired Host's display label or endpoint address (keeping its pinned Host key). */
+    remoteHostUpdate: "pi-desktop/remoteHost/update",
+    /** Revoke (best-effort), close, and forget the paired Host for `hostKey`. */
     remoteHostRemove: "pi-desktop/remoteHost/remove",
-    /**
-     * Install and pair a `pi-host` on a machine the user reaches over SSH:
-     * upload the bootstrap script, download and verify the published bundle
-     * there, start the host, forward its loopback port, and exchange the
-     * pairing token (spec §5.2). Uses the user's own SSH keys; no credential
-     * crosses this channel.
-     */
-    remoteHostBootstrap: "pi-desktop/remoteHost/bootstrap",
     remoteHostReconnect: "pi-desktop/remoteHost/reconnect",
     remoteHostProjects: "pi-desktop/remoteHost/projects",
     remoteHostBrowseProjects: "pi-desktop/remoteHost/browseProjects",
     remoteHostRegisterProject: "pi-desktop/remoteHost/registerProject",
     remoteHostSessions: "pi-desktop/remoteHost/sessions",
     remoteHostCreateSession: "pi-desktop/remoteHost/createSession",
-    remoteHostSyncProviders: "pi-desktop/remoteHost/syncProviders",
     providersList: "pi-desktop/providers/list",
     providersReorder: "pi-desktop/providers/reorder",
     providersCreate: "pi-desktop/providers/create",

@@ -1,34 +1,26 @@
 /**
- * Renderer IPC for the R2b pairing UX (ADR 0286 §Registry) and the SSH
- * bootstrap (spec `02-architecture/05-remote-agent-control.md` §5.2).
+ * Renderer IPC for paired RACP-WS Hosts (another PI-Desktop or a headless
+ * `pi-host`).
  *
- * Four channels sit between the renderer's Settings page and the remote-hosts
- * boot hook: `list` reports the currently paired hosts with their live status,
- * `pair` exchanges a pasted `ppt1.` pairing token for a durable device token,
- * `bootstrap` installs and pairs a host on a machine the user reaches over
- * SSH, and `remove` closes and forgets one host.
- *
- * The renderer never sees a device token: the pairing exchange, the encrypted
- * write to `<dataDir>/remote-hosts.json`, and every subsequent live connection
- * live inside Electron main. `list` is safe to expose to any renderer surface.
- * The bootstrap channel never sees an SSH secret either — it passes a host,
- * and the system `ssh` client supplies the credentials from the user's own
- * configuration and agent.
+ * The renderer never sees a device token: pairing over the Noise channel (or
+ * loopback), encrypted storage in `<dataDir>/remote-hosts.json`, and every live
+ * RACP-WS connection stay inside Electron main.
  */
 import {
   ErrorCodes,
   IPC,
-  type RemoteHostBootstrapRequest,
-  type RemoteHostBootstrapResult,
   type RemoteHostPairRequest,
   type RemoteHostPairResult,
   type RemoteHostRemoveRequest,
   type RemoteHostSummary,
+  type RemoteHostUpdateRequest,
+  type RemoteHostUpdateResult,
 } from "@pi-desktop/shared";
 import { parsePairingUri } from "@pi-desktop/racp-client";
 import { app } from "electron";
 import {
   getActiveRemoteHostsBoot,
+  noiseMetadataOf,
   type RemoteHostsBoot,
 } from "../bootstrap/remote-hosts";
 import { pairDirectHost } from "../remote/direct-pairing";
@@ -38,11 +30,6 @@ import { registerRemoteSessionIpc } from "./remote-session-ipc.js";
 
 export type RegisterRemoteHostIpcOptions = {
   registrar: IpcRegistrar;
-  /**
-   * Optional overrides for tests. Production reads the boot singleton set by
-   * `bootstrap/startup.ts` (so no new field flows through `index.ts`) and
-   * derives `clientInfo` from Electron's app name/version.
-   */
   getRemoteHostsBoot?: () => RemoteHostsBoot | null;
   clientInfo?: { name: string; version: string };
   log?: (level: "info" | "warn" | "error", message: string, data?: unknown) => void;
@@ -68,12 +55,6 @@ function invalid(message: string, field?: string): Error {
   });
 }
 
-/**
- * Derive a routing key from a URL and a label when the renderer did not
- * supply one. The URL's hostname keeps the key readable in logs; the label's
- * ASCII-safe slug disambiguates two hosts on the same machine (e.g., a WSL
- * and a native install of `pi-host` on `localhost`).
- */
 function synthesizeHostKey(url: string, label: string): string {
   let hostname = "host";
   try {
@@ -88,6 +69,12 @@ function synthesizeHostKey(url: string, label: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 24);
   return slug ? `${hostname}-${slug}` : hostname;
+}
+
+/** Extract an `aiuo://pair#...` code even when pasted with surrounding text. */
+function extractPairingCode(text: string): ReturnType<typeof parsePairingUri> {
+  const match = /aiuo:\/\/pair#[A-Za-z0-9_-]+/.exec(text);
+  return match ? parsePairingUri(match[0]) : null;
 }
 
 export function registerRemoteHostIpc(options: RegisterRemoteHostIpcOptions): void {
@@ -112,26 +99,31 @@ export function registerRemoteHostIpc(options: RegisterRemoteHostIpcOptions): vo
       const boot = requireBoot(getRemoteHostsBoot());
       const url = trim(request?.url);
       const pairingToken = trim(request?.pairingToken);
-      const label = trim(request?.label) || "desktop";
-      const code = parsePairingUri(url);
-      if (code) {
-        const record = await pairDirectHost(code, { label, clientInfo });
-        const hostKey = trim(request?.hostKey) || synthesizeHostKey(record.url, label);
-        return { host: await boot.addHost({ ...record, hostKey }) };
-      }
-      if (!url || !pairingToken) {
-        throw invalid("url and pairingToken are required");
-      }
-      const hostKey = trim(request?.hostKey) || synthesizeHostKey(url, label);
-      if (hostKey.includes(":")) {
+      const requestedLabel = trim(request?.label);
+      const requestedKey = trim(request?.hostKey);
+      if (requestedKey.includes(":")) {
         throw invalid("hostKey must not contain ':'", "hostKey");
       }
 
-      // Pair on a throwaway connection whose transport authenticates with the
-      // single-use pairing token; call `connection/pair` for the device token,
-      // then close it. The durable connection reopens under the device token
-      // via `boot.addHost` below.
-      const deviceToken = await exchangePairingToken({
+      const code = extractPairingCode(url);
+      if (code) {
+        const existing = (await boot.registry.list()).find((entry) => {
+          try { return noiseMetadataOf(entry)?.hostId === code.hostId; }
+          catch { return false; }
+        });
+        const label = requestedLabel || existing?.label || "desktop";
+        const record = await pairDirectHost(code, { label, clientInfo });
+        const hostKey = requestedKey || existing?.hostKey || synthesizeHostKey(record.url, label);
+        return { host: await boot.addHost({ ...record, hostKey }) };
+      }
+
+      if (!url || !pairingToken) {
+        throw invalid("pairing code or url and pairingToken are required");
+      }
+      const label = requestedLabel || "desktop";
+      const hostKey = requestedKey || synthesizeHostKey(url, label);
+
+      const { deviceToken, deviceId } = await exchangePairingToken({
         url,
         pairingToken,
         label,
@@ -139,22 +131,40 @@ export function registerRemoteHostIpc(options: RegisterRemoteHostIpcOptions): vo
         log: (level, message, data) => log(level, message, data),
       });
 
-      const summary = await boot.addHost({ hostKey, label, url, deviceToken });
+      const summary = await boot.addHost({
+        hostKey,
+        label,
+        url,
+        deviceToken,
+        metadata: {
+          transport: "direct",
+          endpoints: [url],
+          ...(deviceId ? { deviceId } : {}),
+        },
+      });
       return { host: summary };
     },
   );
 
   registrar.handle(
-    IPC.invoke.remoteHostBootstrap,
-    async (request: RemoteHostBootstrapRequest): Promise<RemoteHostBootstrapResult> => {
+    IPC.invoke.remoteHostUpdate,
+    async (request: RemoteHostUpdateRequest): Promise<RemoteHostUpdateResult> => {
       const boot = requireBoot(getRemoteHostsBoot());
-      const host = trim(request?.host);
-      if (!host) throw invalid("host is required", "host");
-      const label = trim(request?.label) || host;
-      // The descriptor's own validation (empty and leading-dash fields, port
-      // range) lives with the bootstrap, which is the only place that knows
-      // how the values reach the `ssh` command line.
-      return await boot.bootstrapHost({ ...request, host, label });
+      const hostKey = trim(request?.hostKey);
+      if (!hostKey || hostKey.includes(":")) {
+        throw invalid("hostKey is required", "hostKey");
+      }
+      const label = request?.label === undefined ? undefined : trim(request.label);
+      const endpoint = request?.endpoint === undefined ? undefined : trim(request.endpoint);
+      if (label === undefined && endpoint === undefined) {
+        throw invalid("label or endpoint is required");
+      }
+      const host = await boot.updateHost({
+        hostKey,
+        ...(label !== undefined ? { label } : {}),
+        ...(endpoint !== undefined ? { endpoint } : {}),
+      });
+      return { host };
     },
   );
 

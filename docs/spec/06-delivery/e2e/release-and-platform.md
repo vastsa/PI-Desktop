@@ -222,8 +222,12 @@
   A new recording cancels the timer and its terminal phase starts a fresh
   window. A rejected start does not strand the unload. An active phase at the
   callback or service disposal prevents unloading.
+  With the renderer subscriptions connected to a stub window, a simulated
+  download followed by start and stop delivers the model ID and progress,
+  then the listening and done phases on the shared Dictation event channels.
 - **Coverage:** `apps/desktop/test/voice-service-idle-unload.test.mjs` runs the
-  production `VoiceService` lifecycle with only the runtime and clock mocked.
+  production `VoiceService` lifecycle and renderer subscriptions with a
+  stubbed window, audio runtime and controlled idle clock.
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
@@ -1164,7 +1168,7 @@
   snapshot. Invalid or unauthorized writes do not mutate or emit. TodoDock
   renders plain text, separates collapsed progress from the current item,
   uses glyph status marks in a flat expanded list, does not take focus,
-  strikes through completed task text, sweeps a light band across the working
+  strikes through completed task text, pulses the opacity of the working
   step's text only (the header line while collapsed, its row while expanded),
   resets expansion on session changes,
   lists every ordered row with the dock's

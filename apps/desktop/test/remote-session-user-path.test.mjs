@@ -118,21 +118,22 @@ test("late session list after host removal cannot resurrect cached rows", async 
 test("remote entry IPC validates fields and strips unrelated model settings", async () => {
   const handlers = new Map();
   const calls = [];
+  const registered = [];
   const boot = {
     createSession: async (input) => { calls.push(input); return session(); },
-    registerProject: async () => { throw new Error("must not dispatch"); },
-    syncProviders: async () => { throw new Error("must not dispatch"); },
+    registerProject: async (hostKey, path) => { registered.push({ hostKey, path }); return { id: "p", label: "repo", archived: false, path }; },
   };
   registerRemoteSessionIpc({ handle: (channel, fn) => handlers.set(channel, fn) }, () => boot);
   await handlers.get(IPC.invoke.remoteHostCreateSession)({ hostKey: "h", projectId: "p", providerId: "local", modelId: "local" });
   assert.deepEqual(calls[0], { hostKey: "h", projectId: "p" });
-  for (const request of [{ hostKey: "h" }, { hostKey: "bad:key", projectId: "p" }, { hostKey: "h", projectId: "p", mode: "unknown" }]) {
+  await handlers.get(IPC.invoke.remoteHostCreateSession)({ hostKey: "h" });
+  assert.deepEqual(calls[1], { hostKey: "h" });
+  for (const request of [{ hostKey: "bad:key", projectId: "p" }, { hostKey: "h", projectId: "p", mode: "unknown" }]) {
     await assert.rejects(handlers.get(IPC.invoke.remoteHostCreateSession)(request), { errorCode: "INVALID_ARGUMENT" });
   }
   await assert.rejects(handlers.get(IPC.invoke.remoteHostRegisterProject)({ hostKey: "h", path: "relative" }), { errorCode: "INVALID_ARGUMENT" });
-  for (const providerIds of [[], ["x", "x"], [null]]) {
-    await assert.rejects(handlers.get(IPC.invoke.remoteHostSyncProviders)({ hostKey: "h", providerIds, setDefault: true }), { errorCode: "INVALID_ARGUMENT" });
-  }
+  await handlers.get(IPC.invoke.remoteHostRegisterProject)({ hostKey: "h", path: "C:\\work\\repo" });
+  assert.deepEqual(registered[0], { hostKey: "h", path: "C:\\work\\repo" });
 });
 
 

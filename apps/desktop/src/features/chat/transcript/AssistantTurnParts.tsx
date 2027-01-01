@@ -7,6 +7,7 @@ import { useAppStore } from "../../../stores/app-store";
 import { TranscriptProse } from "./TranscriptProse";
 import { TranscriptImageGallery } from "./transcript-image-gallery";
 import { useSmoothText } from "../../../hooks/useSmoothText";
+import { useWindowActive } from "../../../lib/window-activity";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { GenUiCards } from "../gen-ui/GenUiCard";
 import { useGenUiSplit } from "../gen-ui/gen-ui-split";
@@ -23,9 +24,9 @@ const SmoothMessageBubble = memo(function SmoothMessageBubble({ message, streami
   const { t } = useTranslation();
   // Opt-in feature: an absent setting keeps cards out of the transcript.
   const inlineVisualizations = useAppStore((s) => s.settings?.inlineVisualizations === true);
-  const prefersReducedMotion = typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const enabled = !prefersReducedMotion;
+  // Inactive panes paint the latest source directly. Never hold up a real
+  // message (including errors and completion) for a decorative animation.
+  const enabled = useWindowActive(streaming) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const displayContent = useSmoothText(message.content || "", streaming, enabled);
   const showCursor = streaming && enabled && Boolean(displayContent);
   const genUi = useGenUiSplit(displayContent, streaming, inlineVisualizations);

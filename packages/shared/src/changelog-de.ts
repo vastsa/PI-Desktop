@@ -12,6 +12,10 @@ export const deEntries: ChangelogEntry[] = [
       "Erledige mehr im gekoppelten Browser: Pläne prüfen, Projekte, geplante Aufgaben und Plugins verwalten und den integrierten Browser des Computers nutzen.",
       "Verbindungen zum Browser und zu Remote-Hosts werden nach dem Ruhezustand oder einem Netzwerkwechsel automatisch wiederhergestellt.",
       "Drücke bei leerem Eingabefeld Alt+Enter (Option+Enter auf dem Mac), um die erste normale Nachricht in der Warteschlange zu senden.",
+      "Remote-Hosts sind nicht mehr experimentell: Kopple ein weiteres PI-Desktop oder pi-host direkt über verschlüsseltes RACP in den neu gestalteten Remote-Host-Einstellungen.",
+      "Die WebUI nutzt mit der Maus die kompakte Desktop-Dichte, bewahrt Entwürfe auf dem Smartphone mit Touch-Gesten und rendert Sitzungsbilder, LaTeX-Formeln, Fußnoten und hervorgehobenen Code.",
+      "Alt+Space findet Windows-Apps über lokalisierte Namen, Pinyin und Dateinamen mit schärferen Symbolen, bis zu 64 angehefteten Einträgen und einem mattierten Hintergrund unter Windows und macOS.",
+      "Wähle bei unterstützten Modellen Bildgröße, Qualität, Hintergrund oder Format und sieh bei Fehlern bereinigte Fehlermeldungen des Anbieters.",
     ],
   },
   {

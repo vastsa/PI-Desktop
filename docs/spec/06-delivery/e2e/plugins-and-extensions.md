@@ -287,6 +287,22 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Acceptance**: G (Extensions page) + Security
 - **Status**: Automated fixture (`node scripts/e2e-plugin-reviews-drawer.mjs`: three probes — full path with card chip, section order, paging/dedup, filter stale-drop, error+retry, link href/middle-click-only/failure toast, Tab trap + inert, Escape/focus/scroll restoration; stale-summary replacement; unavailable-summary drawer entry + retry + fallback link) plus unit-covered (`plugin-reviews-logic.test.mjs`, `plugin-reviews-surface.test.mjs`)
 
+## E2E-PLUGIN-market-browse: Page, sort and retry without stale answers
+
+- **Preconditions**: An isolated Extensions page with 60 plugins supplied by a
+  fixture at the `market.browse` IPC boundary; no network access.
+- **Steps**: Scroll through the recommended pages. Hold the second name-sorted
+  page, arrange a failure for Popular page two before switching to Popular,
+  then release the old page. Scroll away and back, retry, filter by category
+  and complete two searches out of order.
+- **Expected**: Pages append once in order. The failed page stays paused even
+  when the list end re-enters the viewport; Retry requests page two again.
+  Category counts match the results. Neither stale answer changes the new list.
+- **Specs linked**: `07-plugins/07-plugin-marketplace.md` §7
+- **Acceptance**: G (Extensions page), Quality
+- **Milestone**: M6+
+- **Status**: Automated (`apps/desktop/test/market-browse-user-path.test.mjs`).
+
 ## E2E-024F: Refresh the official marketplace catalog
 
 - **Preconditions**: Network available to `plugins.aiuo.net`.
@@ -404,7 +420,8 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Expected**: The failure is classified as catalog data, fetch/cache,
   host comparison, IPC propagation, or renderer presentation before code is
   changed; the preflight reports every missing checksum, URL, package size, or
-  permissions field; an incomplete release may be shown for discovery but is
+  permissions field and distinguishes a missing or blank author from a
+  non-string author; an incomplete release may be shown for discovery but is
   not installable; a valid `0.5.1` is detected regardless of catalog ordering;
   the final fix includes a regression test for the diagnosed boundary.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md`,
@@ -3898,7 +3915,7 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   queues behind A and must retain its own invocation after the first finishes.
   Switch or clear the visible project, reject an A invocation targeting B,
   cancel A while B searches, and verify both original bodies and B's saved
-  revision. No live provider, installed user instance or `verify:ui:*` is used.
+  revision. No live provider or installed user instance is used.
 - The full two-live-session shell journey remains separate; the child-process
   tests establish the actual host/plugin/filesystem boundary without requiring
   a foreground Electron app or changing permission semantics.

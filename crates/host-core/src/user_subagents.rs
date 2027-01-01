@@ -13,7 +13,6 @@ use crate::agent_capabilities::{
     CapabilityState,
 };
 use anyhow::{bail, Result};
-use chrono::Utc;
 use extension_loading::SubagentExtensionLoading;
 use private_skills::{Binding, PrivateSkill, PrivateSkills};
 use serde::{Deserialize, Serialize};
@@ -412,8 +411,8 @@ impl UserSubagentRegistry {
                 .map(|value| value.min(MAX_TOKENS_CEILING)),
             path: String::new(),
             size_bytes: 0,
-            created_at: Utc::now().to_rfc3339(),
-            updated_at: Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::utc_now(),
+            updated_at: crate::timestamps::utc_now(),
             private_skills: Vec::new(),
             binding: None,
         };

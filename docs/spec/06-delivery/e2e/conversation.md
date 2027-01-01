@@ -552,6 +552,24 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   default silently. Persisted bindings retain their existing behavior.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
 - **Milestone:** Maintenance. **Status:** Automated by
+
+## E2E-IMAGES-output-controls
+
+- **Steps:** Run `scripts/e2e-image-generation.mjs` against its isolated host.
+  Request two high-quality 2160x3840 covers, a default icon and a rejected icon.
+- **Expected:** The HTTP fixture receives size and quality only for the covers.
+  Its 1x1 result reports 1x1, with no resize or retry. The saved original can
+  be used for a subsequent edit.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
+## E2E-IMAGES-provider-error
+
+- **Steps:** Render a mixed batch with a preview, a timeout and a provider
+  rejection in `scripts/e2e-image-generation-ui.mjs`.
+- **Expected:** The rejection shows the stable code, provider code and message
+  as plain text. The timeout remains code-only and the preview stays usable.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
 ## E2E-IMAGES-remove-configured-model
 
 - **Preconditions:** API-boundary fixture with an image-marked model and another
@@ -4569,23 +4587,25 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-SESSION-collaboration-sidebar: Open a worker from its creator
 
-- **Preconditions**: A retained project has a creator, an idle worker, a failed
-  worker and a worker waiting for permission. A second project and temporary
+- **Preconditions**: A retained project has a creator, an idle worker, two failed
+  workers and a worker waiting for permission. A second project and temporary
   chats also have creator/worker pairs. No plugin has opted in initially.
 - **Steps**: Enable a loaded opt-in scoped to the first project. In its history,
   inspect the folded counts and open the permission-waiting worker directly.
   Use the disclosure with the keyboard; selecting the creator must still open
   the creator. Pin a worker or its creator; page through Recent with the creator
-  initially outside its limit. Switch to global scope, then disable the plugin,
-  including while a list read is still in flight.
+  initially outside its limit. Switch to global scope and back, fail a list
+  read, then recover. Fold the restored creator and open its failure picker
+  during a pending list read. Disable the plugin before releasing the reply.
 - **Expected**: Only same-page, unpinned, in-scope pairs nest, one level deep;
   each session occurs at most once per list. Counts distinguish failed from
   waiting workers. Shortcuts open the correct session, and selecting a group
   member reveals its group. The second project and temporary chats remain flat
   until covered. Pins retain direct access; an independently visible worker
   stays reachable when its creator is pinned, filtered or outside the page.
-  Disabling restores the flat rows and their selection immediately; no stale
-  reply restores the group and no new collaboration-list reads are issued.
+  The picker receives focus and offers only the two failed workers. Disabling
+  removes the open picker and restores flat rows and their selection immediately;
+  no stale reply restores the group and no new collaboration-list reads are issued.
 - **Specs linked**: `04-ux/09-interaction-patterns.md` §1.6
 - **Automation**: `apps/desktop/test/sidebar-collaboration-user-path.test.mjs`
   (renderer interaction with fixture IPC); bounded and malformed relationship

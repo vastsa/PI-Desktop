@@ -4,45 +4,32 @@
  * `RemoteHostConnection` consumes. This is the only file in
  * `electron/main/remote/` that speaks the `@pi-desktop/racp` protocol
  * package; everything above it is transport-agnostic.
- *
- * Ownership stays inside Electron Main. The transport factory is injected —
- * production wires it to {@link wsClientTransport} against a paired host, and
- * tests wire it to the in-memory `MemoryLink` from
- * `packages/racp/src/test-harness.ts` so the adapter exercises the real
- * `RacpClient` state machine without a socket.
  */
 import { wsClientTransport } from "@pi-desktop/racp";
 import { RacpClient, type ClientTransportFactory, type RacpClientState } from "@pi-desktop/racp-client";
-import { ErrorCodes, type RacpEventEnvelope } from "@pi-desktop/shared";
+import { ErrorCodes, rolesAllowOperation, type RacpEventEnvelope, type RacpInitializeResult, type RacpOperation } from "@pi-desktop/shared";
 import type { RemoteHostClient, RemoteSubscriptionClosed } from "./remote-host-connection.js";
 
 export type PairingExchangeOptions = {
-  /** Loopback RACP endpoint, either pasted by the user or forwarded by us. */
+  /** Loopback RACP endpoint for local pairing. */
   url: string;
   /** Single-use `ppt1.` token the host printed at start. */
   pairingToken: string;
   /** Device label the host records against the minted device. */
   label: string;
   clientInfo: { name: string; version: string };
-  /** New SSH workspace installs require both additive workspace services. */
-  requireWorkspace?: boolean;
   expectedHostId?: string;
   log?: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
 };
 
 /**
  * Spend a single-use pairing token on a throwaway connection and return the
- * durable `pdt1.` device token the host minted (spec §3.4).
- *
- * The connection is closed on every path — success, refusal, and transport
- * failure — because the token is consumed by the exchange and a lingering
- * unprivileged socket would only keep a half-paired session open.
+ * durable `pdt1.` device token the host minted.
  */
-export async function exchangePairingToken(options: PairingExchangeOptions): Promise<string> {
+export async function exchangePairingToken(options: PairingExchangeOptions): Promise<{ deviceToken: string; deviceId?: string }> {
   const pairing = createRacpRemoteHostClient({
     transport: wsClientTransport({ url: options.url, token: options.pairingToken }),
     clientInfo: options.clientInfo,
-    requireWorkspace: options.requireWorkspace,
     expectedHostId: options.expectedHostId,
     log: options.log,
   });
@@ -50,13 +37,18 @@ export async function exchangePairingToken(options: PairingExchangeOptions): Pro
     await pairing.connect();
     const result = (await pairing.client.request("connection/pair", {
       deviceLabel: options.label,
-    })) as { deviceToken?: unknown };
+    })) as { deviceToken?: unknown; device?: { id?: unknown }; deviceId?: unknown };
     if (typeof result?.deviceToken !== "string" || result.deviceToken.length === 0) {
-      throw Object.assign(new Error("pi-host did not return a device token"), {
+      throw Object.assign(new Error("remote host did not return a device token"), {
         errorCode: ErrorCodes.PAIRING_FAILED,
       });
     }
-    return result.deviceToken;
+    const deviceId = typeof result.deviceId === "string"
+      ? result.deviceId
+      : typeof result.device?.id === "string"
+        ? result.device.id
+        : undefined;
+    return { deviceToken: result.deviceToken, ...(deviceId ? { deviceId } : {}) };
   } finally {
     await pairing.close().catch(() => undefined);
   }
@@ -64,10 +56,8 @@ export async function exchangePairingToken(options: PairingExchangeOptions): Pro
 
 export type RacpRemoteHostClientOptions = {
   transport: ClientTransportFactory;
-  /** Identity sent in `connection/initialize`; the host records it as the device label. */
+  /** Identity sent in `connection/initialize`. */
   clientInfo: { name: string; version: string };
-  /** Leave false for legacy remote-Agent histories and manual pairing. */
-  requireWorkspace?: boolean;
   expectedHostId?: string;
   /** Deadline for a single request; the RACP default of 15s is used when omitted. */
   requestTimeoutMs?: number;
@@ -87,36 +77,20 @@ export type RacpRemoteHostClientOptions = {
 export type RacpRemoteHostClient = {
   /** The multi-listener {@link RemoteHostClient} the connection module consumes. */
   readonly client: RemoteHostClient;
-  /** Underlying RACP client state, for boot diagnostics and the future host card. */
+  /** Underlying RACP client state. */
   readonly state: () => RacpClientState;
+  /** Live `connection/initialize` handshake metadata, when connected. */
+  initialized?(): RacpInitializeResult | undefined;
+  /** Whether the connected Host advertises `operation` and permits it for this device's roles. */
+  supports?(operation: RacpOperation): boolean;
   /** Open the transport and initialize the RACP session. */
   connect(): Promise<void>;
   /** Verify the connection, or retry now, after sleep or a network change. */
   wake?(): void;
   /** Close the transport; safe to call before {@link connect} and after failure. */
-  /**
-   * Workspace capabilities the live handshake advertised, or `undefined`
-   * before `connection/initialize` completes. Callers use the distinction to
-   * tell "not known yet" from "this Host does not offer them", which is the
-   * same-version mismatch the desktop must realign (ADR 0327).
-   */
-  workspaceCapabilities?(): RemoteWorkspaceCapabilities | undefined;
-  /** Close the transport; safe to call before {@link connect} and after failure. */
   close(): Promise<void>;
 };
 
-/** The two additive services a remote workspace install must advertise. */
-export type RemoteWorkspaceCapabilities = {
-  workspaceTools: boolean;
-  workspaceFiles: boolean;
-};
-
-/**
- * The adapter multiplexes {@link RacpClient.onEvent} — a single-slot callback
- * — into the `subscribe()` API {@link RemoteHostConnection} expects. Fan-out
- * is intentional: Stage 5 (terminal) and Stage 3b (resync watchdog) will
- * attach their own listeners on the same client.
- */
 export function createRacpRemoteHostClient(
   options: RacpRemoteHostClientOptions,
 ): RacpRemoteHostClient {
@@ -139,25 +113,6 @@ export function createRacpRemoteHostClient(
     try { options.onStateChange?.(state); }
     catch (error) { options.log?.("warn", "remote state listener threw", { error: String(error) }); }
   };
-  const workspaceCapabilities = (): RemoteWorkspaceCapabilities | undefined => {
-    const capabilities = racp.initialized?.capabilities;
-    if (!capabilities) return undefined;
-    return {
-      workspaceTools: capabilities.workspaceTools === true,
-      workspaceFiles: capabilities.workspaceFiles === true,
-    };
-  };
-  const requireWorkspace = (capability?: keyof RemoteWorkspaceCapabilities) => {
-    const capabilities = workspaceCapabilities();
-    const supported = capability ? capabilities?.[capability] === true
-      : capabilities?.workspaceTools === true && capabilities?.workspaceFiles === true;
-    if (!supported) {
-      throw Object.assign(new Error("Upgrade pi-host to a matching Desktop release with workspace tools and files support"), {
-        errorCode: ErrorCodes.HOST_VERSION_MISMATCH,
-        retriable: false,
-      });
-    }
-  };
   const validateIdentity = () => {
     if (options.expectedHostId !== undefined && racp.initialized?.server.hostId !== options.expectedHostId) {
       throw Object.assign(new Error("Remote Host identity changed; pair the intended Host again"), {
@@ -170,16 +125,13 @@ export function createRacpRemoteHostClient(
     client: options.clientInfo,
     onStateChange: state => {
       if (closed && state !== "disconnected") return;
-      // The socket is initialized before onReconnected runs. Do not advertise
-      // readiness until subscription/snapshot recovery has also completed.
-      if (state === "connected" && (visibleState === "reconnecting" || options.requireWorkspace || options.expectedHostId)) return;
+      if (state === "connected" && (visibleState === "reconnecting" || options.expectedHostId)) return;
       publishState(state);
     },
     onSubscriptionClosed: notice => { if (!closed) notify(closedListeners, notice); },
     onReconnected: async () => {
       if (closed) return;
       validateIdentity();
-      if (options.requireWorkspace) requireWorkspace();
       const token = generation;
       const results = await Promise.allSettled([...reconnectListeners].map(listener => Promise.resolve().then(listener)));
       if (closed || token !== generation) return;
@@ -204,19 +156,6 @@ export function createRacpRemoteHostClient(
   });
   const client: RemoteHostClient = {
     async request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
-      // Offline errors remain offline errors; capabilities belong to the live handshake.
-      if (racp.state === "connected") {
-        if (method === "workspace/pluginFiles") {
-          if (!racp.initialized?.capabilities.workspacePluginFiles) {
-            throw Object.assign(new Error("Upgrade pi-host to a matching Desktop release with plugin file browsing support"), {
-              errorCode: ErrorCodes.HOST_VERSION_MISMATCH, retriable: false,
-            });
-          }
-        } else if (method === "workspace/files") requireWorkspace("workspaceFiles");
-        else if (["workspace/toolExecute", "workspace/toolAbort", "workspace/toolShell"].includes(method)) {
-          requireWorkspace("workspaceTools");
-        }
-      }
       return racp.request<T>(method, params, timeoutMs);
     },
     state: () => visibleState,
@@ -233,13 +172,17 @@ export function createRacpRemoteHostClient(
   return {
     client,
     state: () => visibleState,
-    workspaceCapabilities,
+    initialized: () => racp.initialized ?? undefined,
+    supports: (operation) => {
+      const roles = racp.initialized?.principal.roles ?? [];
+      return racp.supports(operation) && rolesAllowOperation([...roles], operation);
+    },
     wake: () => racp.wake(),
     async connect() {
       closed = false;
       await racp.connect();
-      if (options.requireWorkspace || options.expectedHostId) {
-        try { validateIdentity(); if (options.requireWorkspace) requireWorkspace(); }
+      if (options.expectedHostId) {
+        try { validateIdentity(); }
         catch (error) { await racp.close(); throw error; }
         if (!closed && racp.state === "connected") publishState("connected");
       }

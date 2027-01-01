@@ -879,7 +879,7 @@ fn apply_bundle_locked(
     baseline::store(st, key, &next_base, &observed)?;
     config.last_local_digest = Some(domains::snapshot_digest(&after));
     config.local_change_seen_at = None;
-    config.last_success_at = Some(Utc::now().to_rfc3339());
+    config.last_success_at = Some(utc_now());
     config.last_revision_id = Some(bundle.remote_revision_id.clone());
     clear_error(config);
     save_config(st, config)?;

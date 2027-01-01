@@ -12,6 +12,10 @@ export const ptBREntries: ChangelogEntry[] = [
       "Faça mais em um navegador pareado: revise planos, gerencie projetos, tarefas agendadas e plugins e use o navegador integrado do computador.",
       "As conexões do navegador e dos hosts remotos se recuperam sozinhas após a suspensão ou uma troca de rede.",
       "Com o campo de mensagem vazio, pressione Alt+Enter (Option+Enter no Mac) para enviar a primeira mensagem comum da fila.",
+      "Hosts remotos saíram da fase experimental: pareie outro PI-Desktop ou pi-host diretamente via RACP criptografado na página redesenhada de Hosts remotos.",
+      "A WebUI mantém a densidade compacta do app de desktop com mouse, preserva rascunhos no celular com gestos de toque e renderiza imagens da sessão, fórmulas LaTeX, notas de rodapé e código com destaque de sintaxe.",
+      "Alt+Space encontra aplicativos do Windows por nome localizado, pinyin e executável, com ícones mais nítidos, até 64 itens fixados e superfície fosca no Windows e macOS.",
+      "Escolha tamanho, qualidade, fundo ou formato ao gerar ou editar imagens em modelos compatíveis e veja mensagens de erro do provedor com dados sensíveis ocultados em caso de falha.",
     ],
   },
   {

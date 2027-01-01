@@ -201,6 +201,11 @@ underlying Dictation capability remain unchanged and are not deleted or rewritte
 by the UI. Old settings with no `liveVoice` value read as disabled with no
 bindings.
 
+The retained Dictation service sends controller state and model download
+progress to the main window on `IPC.event.voiceStateChanged` and
+`IPC.event.voiceModelProgress`, respectively. Both use the existing preload
+allowlist; neither enables a hidden UI entry or a Live Voice session.
+
 When the hidden local Dictation capability loads an STT model, it releases the
 model after ten minutes in a terminal phase without a new recording. Starting a
 recording cancels a pending unload; a later recording lazily reloads the model

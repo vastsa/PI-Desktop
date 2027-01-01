@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Ask for a specific image size, quality, background or file format when
+  generating or editing images on supported models. The agent can check the
+  actual dimensions returned by the provider.
+
+- Failed image generations and edits now show the provider's error message
+  alongside the error code when available, with sensitive details redacted.
+
 - WebUI in a desktop browser is as compact as the Desktop app: menus, the
   project and model pickers, buttons, lists, dialogs and the composer no longer
   use phone sizes under a mouse. Touch screens keep their large targets.
@@ -14,6 +21,10 @@
 
 - Choose 日本語 in Settings → Appearance → Language for a Japanese interface
   and release notes. Auto also picks Japanese on Japanese systems (#3344).
+
+- LAN and Public WebUI settings, device pairing warnings and remote host
+  controls now follow your chosen language.
+  Traditional Chinese no longer shows Simplified Chinese on these screens.
 
 - In an empty WebUI chat, click the underlined project name or “temporarily”
   in the greeting to search and switch projects, just like on Desktop.

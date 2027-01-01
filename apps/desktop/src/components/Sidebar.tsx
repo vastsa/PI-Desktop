@@ -440,9 +440,7 @@ export function Sidebar({
       // Right-click must not dismiss first; contextmenu handlers reopen create menus.
       if (e.button === 2 || (e.pointerType === "mouse" && e.buttons === 2)) return;
       const target = e.target as Node;
-      if ((target as Element)?.closest?.(
-        ".sidebar-popover, .sidebar-row-menu, .notification-popover-portaled",
-      )) return;
+      if ((target as Element)?.closest?.(".sidebar-popover, .sidebar-row-menu")) return;
       closeMenus(false);
     };
     const onKey = (e: KeyboardEvent) => {

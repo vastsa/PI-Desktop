@@ -12,6 +12,10 @@ export const trEntries: ChangelogEntry[] = [
       "Eşleştirilmiş bir tarayıcıdan daha fazlasını yapın: planları inceleyin, projeleri, zamanlanmış görevleri ve eklentileri yönetin, bilgisayarın yerleşik tarayıcısını kullanın.",
       "Tarayıcı ve uzak ana bilgisayar bağlantıları, uyku veya ağ değişikliği sonrasında kendiliğinden yeniden kurulur.",
       "Mesaj alanı boşken Alt+Enter (Mac'te Option+Enter) tuşlarına basarak kuyruktaki ilk normal mesajı gönderin.",
+      "Uzak ana bilgisayarlar deneysel aşamadan çıktı: yenilenen Uzak Ana Bilgisayarlar ayarlarından şifreli RACP üzerinden başka bir PI-Desktop veya pi-host ile doğrudan eşleştirin.",
+      "WebUI fare ile masaüstü yoğunluğunu korur, telefonda taslakları ve dokunma hareketlerini destekler; oturum görsellerini, LaTeX formüllerini, dipnotları ve sözdizimi vurgulu kodu işler.",
+      "Alt+Space, Windows uygulamalarını yerelleştirilmiş ad, pinyin ve yürütülebilir dosya adıyla bulur; daha keskin simgeler, 64 sabit öğe ve Windows ile macOS'ta buzlu cam yüzeyi sunar.",
+      "Desteklenen modellerde görsel boyutu, kalitesi, arka planı veya biçimini seçin; oluşturma ya da düzenleme başarısız olduğunda hassas bilgileri gizlenmiş sağlayıcı hata mesajlarını görün.",
     ],
   },
   {

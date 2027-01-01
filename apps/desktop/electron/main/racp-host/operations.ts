@@ -126,7 +126,7 @@ export function createDesktopOperations(deps: DesktopOperationsDeps): RacpHostOp
       },
       browse: (path) => browseDirectories(path, deps.browseRoot),
     },
-    workspace: sessionWorkspaceAccess(record),
+    workspace: sessionWorkspaceAccess(record, { dataDir: deps.dataDir }),
     attachments: {
       create: (input, owner) => uploads.create(input, owner),
       append: (id, offset, bytes, owner) => uploads.append(id, offset, bytes, owner),

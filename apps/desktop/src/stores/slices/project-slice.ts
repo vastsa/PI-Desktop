@@ -337,14 +337,12 @@ export function createProjectSlice({
       const normalizedName = normalizeProjectName(name);
       if (!normalizedName) throw new Error(i18n.t("errors.projectNameLength"));
       const intent = runtime.beginNavigationIntent();
-      const { group } = await api.createRemoteProjectGroup(normalizedName, hostKey, path);
+      const { project } = await api.registerRemoteProject(hostKey, path);
       if (!runtime.navigationIntentIsCurrent(intent)) return;
-      const workspace = await get().activateProject(group.primaryPath, { navigationIntent: intent });
-      if (!workspace || !runtime.navigationIntentIsCurrent(intent)) return;
-      get().renameProject(group.primaryPath, normalizedName);
-      const onboarding = await api.getOnboarding();
-      if (!runtime.navigationIntentIsCurrent(intent)) return;
-      set({ createProjectDialogOpen: false, createProjectDialogRemoteHostKey: undefined, onboarding, page: "chat", settingsOpen: false });
+      await get().newSession({
+        remoteProject: { hostKey, projectId: project.id, label: project.label || normalizedName },
+      });
+      set({ createProjectDialogOpen: false, createProjectDialogRemoteHostKey: undefined, page: "chat", settingsOpen: false });
     },
     createProjectFromGit: async ({ name, url, parentPath }) => {
       // Clone first, then create the project through the same group path, so a

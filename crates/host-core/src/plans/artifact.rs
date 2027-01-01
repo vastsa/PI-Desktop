@@ -33,9 +33,14 @@ pub(crate) fn title_slug(value: &str, fallback: &str) -> String {
     }
 }
 
-pub(crate) fn plan_filename(kind: &str, title: &str, now: DateTime<Local>, suffix: u32) -> String {
+pub(crate) fn plan_filename(
+    kind: &str,
+    title: &str,
+    now: jiff::civil::DateTime,
+    suffix: u32,
+) -> String {
     let slug = title_slug(title, kind);
-    let stamp = now.format("%Y%m%d-%H%M");
+    let stamp = now.strftime("%Y%m%d-%H%M");
     if suffix == 1 {
         format!("{slug}-{stamp}.md")
     } else {
@@ -111,7 +116,7 @@ pub(crate) fn publish_artifact(
         return Err(plan_error("PLAN_MARKDOWN_TOO_LARGE"));
     }
     let (_root, directory) = plan_directory(workspace_root, kind, true)?;
-    let now = Local::now();
+    let now = crate::local_time::now();
     for suffix in 1..=10_000u32 {
         let filename = plan_filename(kind, title, now, suffix);
         let path = directory.join(&filename);

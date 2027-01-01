@@ -12,6 +12,10 @@ export const enEntries: ChangelogEntry[] = [
       "Do more from a paired browser: review plans, manage projects, scheduled tasks and plugins, and use the computer's built-in Browser.",
       "Browser and remote host connections recover by themselves after sleep or a network switch.",
       "With an empty composer, press Alt+Enter (Option+Enter on Mac) to send the first ordinary queued message.",
+      "Remote hosts are out of experimental: pair another PI-Desktop or pi-host directly over encrypted RACP from the redesigned Remote Hosts settings.",
+      "WebUI matches Desktop density under a mouse, preserves phone drafts with touch gestures, and renders session images, LaTeX math, footnotes and syntax-highlighted code.",
+      "Alt+Space finds Windows apps by localized names, pinyin and executable names with sharper icons, up to 64 pins and a frosted surface on Windows and macOS.",
+      "Choose image size, quality, background or format on supported models, and see redacted provider error messages when generation or editing fails.",
     ],
   },
   {

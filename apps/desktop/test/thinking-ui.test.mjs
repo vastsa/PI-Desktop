@@ -280,22 +280,14 @@ test("the thinking excerpt spends the row's free width", () => {
     /\.thinking-excerpt\.is-unpainted\s*\{[\s\S]*?visibility:\s*hidden;/,
   );
 
-test("the live thinking label shimmers until the reasoning stops", () => {
+test("the live thinking label pulses until the reasoning stops", () => {
   assert.match(
     thinkingRowSource,
     /<TextShimmer text=\{t\("chat\.thinking"\)\} active=\{active && !expanded\} \/>/,
   );
-  assert.match(
-    stylesSource,
-    /\.text-shimmer-peak\s*\{[\s\S]*?animation:\s*text-shimmer-sweep 1\.2s linear infinite;/,
-  );
-  assert.match(stylesSource, /@keyframes text-shimmer-sweep/);
-  // The resting label paints, the sweep hides; reduced motion keeps it static.
-  assert.match(stylesSource, /\.text-shimmer\[data-active="true"\] \.text-shimmer-base\s*\{[\s\S]*?opacity: 0;/);
-  assert.match(
-    stylesSource,
-    /@media \(prefers-reduced-motion: reduce\) \{\s*\.text-shimmer-peak \{\s*animation: none !important;/,
-  );
+  assert.match(stylesSource, /\.text-shimmer\[data-active="true"\]\s*\{[^}]*animation: status-text-pulse 1\.2s/);
+  assert.doesNotMatch(stylesSource, /text-shimmer-peak|text-shimmer-sweep/);
+  assert.match(stylesSource, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.text-shimmer\[data-active="true"\]\s*\{\s*animation: none;/);
 });
 });
 
