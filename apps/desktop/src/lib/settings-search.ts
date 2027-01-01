@@ -386,7 +386,6 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
     labelKey: "settings.nav.remoteHosts",
     titleKey: "settings.remoteHosts.title",
     group: "system",
-    experimentalBadgeKey: "settings.remoteHosts.experimental",
     keywordKeys: [
       "settings.remoteHosts.title",
       "settings.remoteHosts.addTitle",
@@ -397,7 +396,6 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.remoteHosts.fieldAddress",
       "settings.remoteHosts.statusOnline",
       "settings.remoteHosts.statusOffline",
-      "settings.remoteHosts.experimental",
     ],
   },
   {

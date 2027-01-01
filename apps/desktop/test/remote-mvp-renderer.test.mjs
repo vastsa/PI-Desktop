@@ -70,9 +70,9 @@ function defaultRead(channel) {
   return {};
 }
 
-test("packaged non-developer Settings exposes experimental Remote Hosts", () => {
+test("packaged non-developer Settings exposes Remote Hosts without an experimental badge", () => {
   const nav = visibleSettingsNav(false, false).find((item) => item.id === "remoteHosts");
-  assert.ok(nav); assert.equal(nav.experimentalBadgeKey, "settings.remoteHosts.experimental");
+  assert.ok(nav); assert.equal(nav.experimentalBadgeKey, undefined);
 });
 
 test("legacy history opens through the regular store without project or model transfer", async () => {

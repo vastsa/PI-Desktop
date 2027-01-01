@@ -9,7 +9,6 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadStylesSync } from "./helpers/styles.mjs";
-import { readSettingsSourceSync } from "./helpers/source-contracts.mjs";
 
 const page = readFileSync(
   new URL("../src/components/settings/RemoteHostsPage.tsx", import.meta.url),
@@ -27,7 +26,6 @@ const settingsNav = readFileSync(
   new URL("../src/lib/settings-search.ts", import.meta.url),
   "utf8",
 );
-const settings = readSettingsSourceSync();
 const styles = loadStylesSync();
 
 function cssRule(selector) {
@@ -80,15 +78,11 @@ test("remote host cards open project creation instead of a session workbench", (
   assert.doesNotMatch(page, /RemoteHostSessions|selectedHost|remoteT\("sessions"\)/);
 });
 
-test("the remote-hosts destination is marked experimental", () => {
-  assert.match(
+test("the remote-hosts destination is a regular system destination without an experimental badge", () => {
+  assert.doesNotMatch(
     settingsNav,
-    /\{\s*id: "remoteHosts",[\s\S]*?experimentalBadgeKey: "settings\.remoteHosts\.experimental",/,
+    /\{\s*id: "remoteHosts",[\s\S]*?experimentalBadgeKey:/,
   );
-  assert.match(settings, /item\.experimentalBadgeKey \? \(/);
-  assert.match(settings, /activeNavItem\?\.experimentalBadgeKey \? \(/);
-  assert.match(settings, /className="settings-nav-experimental"/);
-  assert.match(cssRule(".settings-nav-experimental"), /font-size:\s*var\(--text-2xs\)/);
   assert.doesNotMatch(page, /EXPERIMENTAL_FEATURES/);
   assert.doesNotMatch(page, /experimentalLan/);
   assert.doesNotMatch(page, /experimentalGateway/);
