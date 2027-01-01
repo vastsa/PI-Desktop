@@ -16,6 +16,9 @@ export const ptBREntries: ChangelogEntry[] = [
       "A WebUI mantém a densidade compacta do app de desktop com mouse, preserva rascunhos no celular com gestos de toque e renderiza imagens da sessão, fórmulas LaTeX, notas de rodapé e código com destaque de sintaxe.",
       "Alt+Space encontra aplicativos do Windows por nome localizado, pinyin e executável, com ícones mais nítidos, até 64 itens fixados e superfície fosca no Windows e macOS.",
       "Escolha tamanho, qualidade, fundo ou formato ao gerar ou editar imagens em modelos compatíveis e veja mensagens de erro do provedor com dados sensíveis ocultados em caso de falha.",
+      "Escolha 日本語 em Configurações → Aparência → Idioma para usar a interface e as notas de versão em japonês, com seleção automática em sistemas em japonês.",
+      "Os menus, cartões suspensos e sessões ativas de Especialistas de sessão acompanham o idioma do app quando há traduções disponíveis e atualizam na hora ao trocar de idioma.",
+      "Role ou pressione Seta para baixo além dos 50 primeiros arquivos @ para carregar o restante sob demanda em workspaces locais completos; avisos mais claros para chaves de API restritas ao cliente oficial e falhas de download de imagem, e abas compartilhadas do gerenciador de arquivos permanecem inativas até serem selecionadas.",
     ],
   },
   {

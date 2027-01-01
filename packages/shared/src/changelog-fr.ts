@@ -16,6 +16,9 @@ export const frEntries: ChangelogEntry[] = [
       "La WebUI adopte la densité de l’application de bureau à la souris, conserve vos brouillons sur mobile avec des gestes tactiles et affiche images de session, formules LaTeX, notes de bas de page et code coloré.",
       "Alt+Space trouve les applications Windows par nom localisé, pinyin ou nom d’exécutable, avec des icônes plus nettes, jusqu’à 64 raccourcis épinglés et un effet givré sous Windows et macOS.",
       "Choisissez la taille, la qualité, l’arrière-plan ou le format des images sur les modèles compatibles, et consultez les messages d’erreur expurgés du fournisseur en cas d’échec.",
+      "Sélectionnez 日本語 dans Paramètres → Apparence → Langue pour profiter de l’interface et des notes de version en japonais, avec détection automatique sur les systèmes en japonais.",
+      "Les menus, cartes au survol et sessions actives des Experts de session suivent la langue de l’application lorsque des traductions existent et se mettent à jour instantanément au changement de langue.",
+      "Faites défiler ou utilisez Flèche bas au-delà des 50 premiers résultats @ pour charger la suite à la demande dans un espace local complet ; des messages plus clairs distinguent les clés API réservées au client officiel et les échecs de téléchargement d’image, et les onglets partagés du gestionnaire de fichiers restent inactifs jusqu’à leur sélection.",
     ],
   },
   {

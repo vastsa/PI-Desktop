@@ -16,6 +16,9 @@ export const deEntries: ChangelogEntry[] = [
       "Die WebUI nutzt mit der Maus die kompakte Desktop-Dichte, bewahrt Entwürfe auf dem Smartphone mit Touch-Gesten und rendert Sitzungsbilder, LaTeX-Formeln, Fußnoten und hervorgehobenen Code.",
       "Alt+Space findet Windows-Apps über lokalisierte Namen, Pinyin und Dateinamen mit schärferen Symbolen, bis zu 64 angehefteten Einträgen und einem mattierten Hintergrund unter Windows und macOS.",
       "Wähle bei unterstützten Modellen Bildgröße, Qualität, Hintergrund oder Format und sieh bei Fehlern bereinigte Fehlermeldungen des Anbieters.",
+      "Wähle 日本語 unter Einstellungen → Erscheinungsbild → Sprache für eine japanische Oberfläche samt Versionshinweisen, einschließlich automatischer Erkennung auf japanischen Systemen.",
+      "Menüs, Hover-Karten und aktive Sitzungen von Sitzungsexperten folgen jetzt der App-Sprache, sobald Übersetzungen vorhanden sind, und aktualisieren sich beim Sprachwechsel sofort.",
+      "Scrolle oder drücke Pfeil-nach-unten über die ersten 50 @-Dateitreffer hinaus, um weitere Ergebnisse in vollständigen lokalen Arbeitsbereichen nachzuladen; klarere Hinweise bei nur für offizielle Clients zugelassenen API-Schlüsseln und Bild-Download-Fehlern, und geteilte Dateimanager-Tabs bleiben bis zur Auswahl inaktiv.",
     ],
   },
   {
