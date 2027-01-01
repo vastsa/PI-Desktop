@@ -2,7 +2,8 @@
 # One-click Linux installer for aiuo-host (headless AIUO Agent Host).
 # Downloads and verifies the published release tarball (or installs a local
 # archive), runs the bundled verified installer, exposes the `aiuo-host`
-# command, and optionally sets up `aiuo-host.service` under systemd.
+# command, and starts it in the background (systemd when available, otherwise
+# a detached background daemon).
 set -euo pipefail
 
 REPO="${AIUO_HOST_REPO:-vastsa/PI-Desktop}"
@@ -12,7 +13,8 @@ MIRROR="${AIUO_HOST_MIRROR:-}"
 INSTALL_DIR="${AIUO_HOST_INSTALL_DIR:-$HOME/.aiuo-host/runtime}"
 DATA_DIR="${AIUO_HOST_DATA_DIR:-$HOME/.aiuo-host/data}"
 BIN_DIR="${AIUO_HOST_BIN_DIR:-}"
-SETUP_SYSTEMD=0
+PUBLIC_URL="${AIUO_HOST_PUBLIC_URL:-}"
+SERVICE_MODE="auto" # auto | systemd | none
 START_SERVICE=1
 STABLE_ONLY=0
 BIND_HOST="0.0.0.0"
@@ -24,18 +26,21 @@ usage() {
 Usage: install-aiuo-host.sh [options]
 
 Options:
-  --version <ver>       Install a specific release version (e.g. 0.26.0-beta.6)
+  --version <ver>       Install a specific release version (e.g. 0.26.0-beta.7)
   --stable-only         Query only GitHub /releases/latest (skip prereleases)
   --archive <file>      Install from a local aiuo-host-*.tar.gz (offline mode)
-  --mirror <prefix>     GitHub download mirror prefix (e.g. https://gh-proxy.com/)
+  --mirror <prefix>     GitHub download mirror prefix (e.g. https://v6.gh-proxy.org/)
   --install-dir <dir>   Runtime install directory (default: ~/.aiuo-host/runtime)
   --data-dir <dir>      Data directory (default: ~/.aiuo-host/data)
   --bin-dir <dir>       Command directory (default: ~/.local/bin, or /usr/local/bin for root)
-  --systemd             Install and enable systemd service (aiuo-host.service)
-  --host <addr>         Bind address for systemd service (default: 0.0.0.0)
-  --port <port>         Port for systemd service (default: 9443)
-  --browse-root <dir>   Folder picker root for systemd service (default: $HOME)
-  --no-start            Write systemd unit without starting it
+  --host <addr>         Bind address (default: 0.0.0.0)
+  --port <port>         Listen port (default: 9443)
+  --public-url <url>    Public HTTPS domain/URL behind a reverse proxy or Cloudflare Tunnel
+  --browse-root <dir>   Folder picker root (default: $HOME)
+  --systemd             Require systemd service setup (default: auto systemd or background daemon)
+  --no-service          Install the command only; do not configure or start a background service
+  --no-systemd          Alias for --no-service
+  --no-start            Configure systemd unit without starting it
   -h, --help            Show this help
 EOF
 }
@@ -49,9 +54,11 @@ while [ $# -gt 0 ]; do
     --install-dir) INSTALL_DIR="${2:?missing value for --install-dir}"; shift 2 ;;
     --data-dir)    DATA_DIR="${2:?missing value for --data-dir}"; shift 2 ;;
     --bin-dir)     BIN_DIR="${2:?missing value for --bin-dir}"; shift 2 ;;
-    --systemd)     SETUP_SYSTEMD=1; shift ;;
+    --systemd)     SERVICE_MODE="systemd"; shift ;;
+    --no-service|--no-systemd) SERVICE_MODE="none"; shift ;;
     --host)        BIND_HOST="${2:?missing value for --host}"; shift 2 ;;
     --port)        BIND_PORT="${2:?missing value for --port}"; shift 2 ;;
+    --public-url)  PUBLIC_URL="${2:?missing value for --public-url}"; shift 2 ;;
     --browse-root) BROWSE_ROOT="${2:?missing value for --browse-root}"; shift 2 ;;
     --no-start)    START_SERVICE=0; shift ;;
     -h|--help)     usage; exit 0 ;;
@@ -71,6 +78,14 @@ case "$BIND_PORT" in
   ''|*[!0-9]*) die "Invalid --port: ${BIND_PORT}" ;;
 esac
 [ "$BIND_PORT" -ge 0 ] && [ "$BIND_PORT" -le 65535 ] || die "Invalid --port: ${BIND_PORT} (must be 0-65535)."
+
+if [ -n "$PUBLIC_URL" ]; then
+  case "$PUBLIC_URL" in
+    http://*|HTTP://*|ws://*|WS://*|*[[:space:]]*)
+      die "Invalid --public-url: ${PUBLIC_URL} (use an HTTPS domain or URL, e.g. https://pi.example.com)."
+      ;;
+  esac
+fi
 
 # 1. OS & Arch check
 [ "$(uname -s)" = "Linux" ] || die "Only Linux servers are supported (got: $(uname -s))."
@@ -118,11 +133,19 @@ else
 fi
 
 fetch() {
-  local url="$1" out="$2"
+  local url="$1" out="$2" show_progress="${3:-0}"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 15 -o "$out" "$url"
+    if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
+      curl -fL --progress-bar --retry 3 --connect-timeout 15 -o "$out" "$url"
+    else
+      curl -fsSL --retry 3 --connect-timeout 15 -o "$out" "$url"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$out" "$url"
+    if [ "$show_progress" -eq 1 ] && [ -t 2 ]; then
+      wget --show-progress -O "$out" "$url"
+    else
+      wget -qO "$out" "$url"
+    fi
   else
     die "curl or wget is required."
   fi
@@ -157,8 +180,8 @@ download_verified_asset() {
   sha_path="${archive_path}.sha256"
 
   log "Downloading ${archive_name}..."
-  fetch "$(apply_mirror "$asset_url")" "$archive_path" || return 1
-  fetch "$(apply_mirror "$sha_url")" "$sha_path" || return 1
+  fetch "$(apply_mirror "$asset_url")" "$archive_path" 1 || return 1
+  fetch "$(apply_mirror "$sha_url")" "$sha_path" 0 || return 1
 
   log "Verifying SHA-256..."
   expected="$(awk '{print tolower($1)}' "$sha_path" | head -n 1)"
@@ -228,7 +251,7 @@ DATA_DIR="$(cd -- "$DATA_DIR" && pwd -P)"
 BIN_DIR="$(cd -- "$BIN_DIR" && pwd -P)"
 if [ -d "$BROWSE_ROOT" ]; then
   BROWSE_ROOT="$(cd -- "$BROWSE_ROOT" && pwd -P)"
-elif [ "$SETUP_SYSTEMD" -eq 1 ]; then
+elif [ "$SERVICE_MODE" != "none" ]; then
   die "--browse-root directory does not exist: ${BROWSE_ROOT}"
 fi
 
@@ -261,11 +284,22 @@ EOF
 chmod 755 "$WRAPPER"
 log "Installed command: ${WRAPPER}"
 
-# 7. Optional systemd service (aiuo-host.service)
-if [ "$SETUP_SYSTEMD" -eq 1 ]; then
-  if [ "$(id -u)" -eq 0 ]; then
-    UNIT_PATH="/etc/systemd/system/aiuo-host.service"
-    cat >"$UNIT_PATH" <<EOF
+# 7. Configure and start background service (systemd by default, or detached daemon fallback)
+BACKGROUND_KIND="none"
+PID_FILE="${DATA_DIR}/aiuo-host.pid"
+LOG_FILE="${DATA_DIR}/aiuo-host.log"
+
+systemd_available() {
+  [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1
+}
+
+write_systemd_unit() {
+  local unit_path="$1" wanted_by="$2"
+  local public_env=""
+  if [ -n "$PUBLIC_URL" ]; then
+    public_env="$(printf '\nEnvironment="AIUO_HOST_PUBLIC_URL=%s"' "$PUBLIC_URL")"
+  fi
+  cat >"$unit_path" <<EOF
 [Unit]
 Description=AIUO Agent Host
 After=network-online.target
@@ -274,48 +308,121 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
-Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
+Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"${public_env}
 ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
-Restart=on-failure
+Restart=always
 RestartSec=3
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=${wanted_by}
 EOF
-    systemctl daemon-reload
-    systemctl enable aiuo-host.service
-    if [ "$START_SERVICE" -eq 1 ]; then
-      systemctl restart aiuo-host.service
+}
+
+wait_for_admin_socket() {
+  local sock="${DATA_DIR}/aiuo-host/admin.sock"
+  local i=0
+  while [ "$i" -lt 25 ]; do
+    [ -S "$sock" ] && return 0
+    sleep 0.2
+    i=$((i + 1))
+  done
+  return 1
+}
+
+start_detached_daemon() {
+  if [ -f "$PID_FILE" ]; then
+    local old_pid
+    old_pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      if grep -qa "aiuo-host" "/proc/${old_pid}/cmdline" 2>/dev/null; then
+        log "Stopping previous background aiuo-host (PID ${old_pid})..."
+        kill "$old_pid" 2>/dev/null || true
+        sleep 1
+      fi
     fi
-    log "Systemd service configured: ${UNIT_PATH}"
+    rm -f "$PID_FILE"
+  fi
+  if [ "$START_SERVICE" -eq 0 ]; then
+    return 0
+  fi
+  log "systemd is unavailable; starting aiuo-host as a detached background process..."
+  if [ -n "$PUBLIC_URL" ]; then
+    AIUO_HOST_DATA_DIR="$DATA_DIR" PI_DESKTOP_DATA_DIR="$DATA_DIR" AIUO_HOST_PUBLIC_URL="$PUBLIC_URL" \
+      nohup "$WRAPPER" --host "$BIND_HOST" --port "$BIND_PORT" --browse-root "$BROWSE_ROOT" \
+      >>"$LOG_FILE" 2>&1 </dev/null &
   else
-    UNIT_DIR="${HOME}/.config/systemd/user"
-    UNIT_PATH="${UNIT_DIR}/aiuo-host.service"
-    mkdir -p "$UNIT_DIR"
-    cat >"$UNIT_PATH" <<EOF
-[Unit]
-Description=AIUO Agent Host
-After=network-online.target
-Wants=network-online.target
+    AIUO_HOST_DATA_DIR="$DATA_DIR" PI_DESKTOP_DATA_DIR="$DATA_DIR" \
+      nohup "$WRAPPER" --host "$BIND_HOST" --port "$BIND_PORT" --browse-root "$BROWSE_ROOT" \
+      >>"$LOG_FILE" 2>&1 </dev/null &
+  fi
+  local pid=$!
+  printf '%s\n' "$pid" >"$PID_FILE"
+  sleep 1
+  if ! kill -0 "$pid" 2>/dev/null; then
+    warn "Background aiuo-host exited early; recent log:"
+    tail -n 20 "$LOG_FILE" >&2 || true
+    die "Failed to keep aiuo-host running in background."
+  fi
+  wait_for_admin_socket || true
+  BACKGROUND_KIND="daemon"
+  log "Background daemon running (PID ${pid}), logs: ${LOG_FILE}"
+}
 
-[Service]
-Type=simple
-Environment="AIUO_HOST_DATA_DIR=${DATA_DIR}"
-Environment="PI_DESKTOP_DATA_DIR=${DATA_DIR}"
-ExecStart="${WRAPPER}" --host "${BIND_HOST}" --port "${BIND_PORT}" --browse-root "${BROWSE_ROOT}"
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-EOF
-    systemctl --user daemon-reload
-    systemctl --user enable aiuo-host.service
-    if [ "$START_SERVICE" -eq 1 ]; then
-      systemctl --user restart aiuo-host.service
+if [ "$SERVICE_MODE" != "none" ]; then
+  if [ "$(id -u)" -eq 0 ]; then
+    if systemd_available; then
+      UNIT_PATH="/etc/systemd/system/aiuo-host.service"
+      write_systemd_unit "$UNIT_PATH" "multi-user.target"
+      systemctl daemon-reload
+      systemctl enable aiuo-host.service
+      if [ "$START_SERVICE" -eq 1 ]; then
+        systemctl restart aiuo-host.service
+        sleep 1
+        if ! systemctl is-active --quiet aiuo-host.service; then
+          warn "aiuo-host.service failed to stay active; recent logs:"
+          journalctl -u aiuo-host -n 20 --no-pager >&2 || true
+          die "aiuo-host.service is not running."
+        fi
+        wait_for_admin_socket || true
+      fi
+      BACKGROUND_KIND="systemd-system"
+      log "Systemd service configured and running: ${UNIT_PATH}"
+    elif [ "$SERVICE_MODE" = "systemd" ]; then
+      die "systemd is not running in this environment. Re-run without --systemd to use the background daemon fallback."
+    else
+      start_detached_daemon
     fi
-    log "User systemd service configured: ${UNIT_PATH}"
-    log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""
+  else
+    if systemd_available && systemctl --user show-environment >/dev/null 2>&1; then
+      UNIT_DIR="${HOME}/.config/systemd/user"
+      UNIT_PATH="${UNIT_DIR}/aiuo-host.service"
+      mkdir -p "$UNIT_DIR"
+      write_systemd_unit "$UNIT_PATH" "default.target"
+      systemctl --user daemon-reload
+      systemctl --user enable aiuo-host.service
+      if [ "$START_SERVICE" -eq 1 ]; then
+        systemctl --user restart aiuo-host.service
+        sleep 1
+        if ! systemctl --user is-active --quiet aiuo-host.service; then
+          warn "aiuo-host.service failed to stay active; recent logs:"
+          journalctl --user -u aiuo-host -n 20 --no-pager >&2 || true
+          die "aiuo-host.service is not running."
+        fi
+        wait_for_admin_socket || true
+      fi
+      if command -v loginctl >/dev/null 2>&1; then
+        loginctl enable-linger "$USER" >/dev/null 2>&1 || true
+      fi
+      BACKGROUND_KIND="systemd-user"
+      log "User systemd service configured and running: ${UNIT_PATH}"
+      if [ ! -f "/var/lib/systemd/linger/${USER}" ]; then
+        log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""
+      fi
+    elif [ "$SERVICE_MODE" = "systemd" ]; then
+      die "User systemd bus is not available in this session. Re-run without --systemd to use the background daemon fallback."
+    else
+      start_detached_daemon
+    fi
   fi
 fi
 
@@ -330,14 +437,24 @@ esac
 
 printf '\n'
 log "Done! Quick commands:"
-if [ "$SETUP_SYSTEMD" -eq 1 ]; then
-  log "  Generate pairing code : aiuo-host pair"
-  if [ "$(id -u)" -eq 0 ]; then
+case "$BACKGROUND_KIND" in
+  systemd-system)
+    log "  Generate pairing code : aiuo-host pair"
+    log "  Check service status  : systemctl status aiuo-host"
     log "  Check service logs    : journalctl -u aiuo-host -f"
-  else
+    ;;
+  systemd-user)
+    log "  Generate pairing code : aiuo-host pair"
+    log "  Check service status  : systemctl --user status aiuo-host"
     log "  Check service logs    : journalctl --user -u aiuo-host -f"
-  fi
-else
-  log "  Start host            : aiuo-host --host ${BIND_HOST} --port ${BIND_PORT}"
-  log "  Generate pairing code : aiuo-host pair"
-fi
+    ;;
+  daemon)
+    log "  Generate pairing code : aiuo-host pair"
+    log "  Check daemon logs     : tail -f ${LOG_FILE}"
+    log "  Stop daemon           : kill \$(cat ${PID_FILE})"
+    ;;
+  *)
+    log "  Start host            : aiuo-host --host ${BIND_HOST} --port ${BIND_PORT}"
+    log "  Generate pairing code : aiuo-host pair"
+    ;;
+esac
