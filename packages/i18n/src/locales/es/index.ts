@@ -553,6 +553,7 @@ export const es = {
     "servedByModel": "Solicitado: {{requested}}; atendido por {{served}}",
     "previewFile": "Vista previa en el panel lateral",
     "fileRefMissing": "Ningún archivo coincide con {{name}}",
+    "fileRefAmbiguous": "Varios archivos coinciden con «{{name}}». Usa la ruta completa.",
     "fileRefRestricted": "{{name}} está fuera de las ubicaciones a las que puede acceder la aplicación",
     "fileRefLookupFailed": "No se pudo comprobar esta referencia de archivo.",
     "fileManagerUnavailable": "El administrador de archivos no está disponible. El archivo se abrió en el visor integrado.",

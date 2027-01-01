@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
-const { isChatRefOutsideRoots, parseChatRef, resolveChatFileRef } = await import(
+const { isChatRefOutsideRoots, parseChatRef, resolveChatFileRef, resolveChatFileRefResult } = await import(
   "../../../packages/host-runtime/src/chat-ref-resolve.ts"
 );
 
@@ -218,8 +218,12 @@ test("ambiguous basename and directory suffix references do not guess", async ()
     "src/deep/file.ts",
     "other/deep/file.ts",
   ]);
-  assert.equal(await resolve("main.rs", { workspace }), null);
-  assert.equal(await resolve("deep/file.ts", { workspace }), null);
+  for (const ref of ["main.rs", "deep/file.ts"]) {
+    assert.equal(await resolve(ref, { workspace }), null);
+    assert.deepEqual(await resolveChatFileRefResult(ref, roots({ workspace })), {
+      match: null, reason: "ambiguous",
+    });
+  }
 });
 
 test("a partial path never degrades to a matching basename", async () => {

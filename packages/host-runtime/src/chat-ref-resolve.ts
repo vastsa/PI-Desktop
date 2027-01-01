@@ -439,6 +439,24 @@ export async function resolveChatFileRef(
   roots: ChatRefRoots,
   options: ChatRefResolveOptions = {},
 ): Promise<FsChatRefMatch | null> {
+  return (await resolveChatFileRefResult(ref, roots, options)).match;
+}
+
+/** Both hosts report ambiguity without exposing the candidate paths. */
+export async function resolveChatFileRefResult(
+  ref: string,
+  roots: ChatRefRoots,
+  options: ChatRefResolveOptions = {},
+): Promise<FsChatRefResolveResult> {
+  const match = await findChatFileRef(ref, roots, options);
+  return match === "ambiguous" ? { match: null, reason: match } : { match };
+}
+
+async function findChatFileRef(
+  ref: string,
+  roots: ChatRefRoots,
+  options: ChatRefResolveOptions,
+): Promise<FsChatRefMatch | "ambiguous" | null> {
   const parsed = parseChatRef(ref);
   if (!parsed) return null;
   const rootList = orderedRoots(roots);
@@ -554,14 +572,12 @@ export async function resolveChatFileRef(
       files,
       parsed.segments,
     );
-    const safeCandidates: FuzzyCandidate[] = [];
-    for (const candidate of candidates) {
-      if (await isContainedRegularFile(root.path, candidate.relativePath)) {
-        safeCandidates.push(candidate);
-        if (safeCandidates.length > 1) return null;
-      }
+    let candidate: FuzzyCandidate | undefined;
+    for (const file of candidates) {
+      if (!(await isContainedRegularFile(root.path, file.relativePath))) continue;
+      if (candidate) return "ambiguous";
+      candidate = file;
     }
-    const candidate = safeCandidates[0];
     if (candidate) {
       return {
         root: root.kind,

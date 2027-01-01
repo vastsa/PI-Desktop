@@ -4265,6 +4265,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
     searched to exhaustion before the scratch store is considered at all.
   - `dir/a.ts` matches both `src/dir/a.ts` and
     `packages/app/dir/a.ts`, so the shorthand is ambiguous and opens nothing.
+    The toast says `Multiple files match “dir/a.ts”. Use the full path.`
     The unique suffix `app/dir/a.ts` opens `packages/app/dir/a.ts`, and the
     exact reference `src/dir/a.ts` opens that path.
   - `FeatureController.cs` opens its deep workspace path beyond the composer's
