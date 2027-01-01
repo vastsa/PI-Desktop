@@ -1937,6 +1937,13 @@ sklm: {
       "sshSucceeded": "{{label}} installiert.",
       "sshFailed": "Installation fehlgeschlagen: {{message}}",
       "transportSsh": "SSH",
+      "edit": "Bearbeiten",
+      "editTitle": "Host bearbeiten",
+      "fieldAddress": "Adresse",
+      "saving": "Speichern…",
+      "updated": "{{label}} aktualisiert.",
+      "updateFailed": "Aktualisierung fehlgeschlagen: {{message}}",
+      "legacySshNotice": "Veralteter SSH-Host — bitte erneut mit einem RACP-Kopplungscode koppeln",
       "experimental": "Experimentell"
     },
     "importTitle": "Import aus anderen Tools",

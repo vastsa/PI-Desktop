@@ -1936,6 +1936,13 @@ sklm: {
       "sshSucceeded": "{{label}} instalado.",
       "sshFailed": "Error de instalación: {{message}}",
       "transportSsh": "SSH",
+      "edit": "Editar",
+      "editTitle": "Editar host",
+      "fieldAddress": "Dirección",
+      "saving": "Guardando…",
+      "updated": "{{label}} actualizado.",
+      "updateFailed": "Error al actualizar: {{message}}",
+      "legacySshNotice": "Host SSH heredado — vuelve a emparejarlo con un código RACP",
       "experimental": "Experimental"
     },
     "importTitle": "Importar desde otras herramientas",

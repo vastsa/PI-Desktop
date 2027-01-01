@@ -1,34 +1,29 @@
 /**
- * Settings destination for paired remote `pi-host` machines (R2b pairing UX,
- * ADR 0286 §Registry).
+ * Settings destination for paired RACP-WS Hosts (another PI-Desktop or a
+ * headless `pi-host`).
  *
- * Inventory of `<dataDir>/remote-hosts.json` plus two Add actions that reveal
- * the SSH install or URL + pairing-token form on demand. Instructional copy
- * stays out of the renderer. The destination is marked Experimental on the
- * rail and page title; pairing and SSH bootstrap still call the same IPC. A password
- * typed into the SSH form lives in this component's state only; it is never
- * persisted or logged here.
+ * Inventory of `<dataDir>/remote-hosts.json` plus direct RACP-WS pairing
+ * (`aiuo://pair#...` Noise pairing code, or a loopback RACP URL + token),
+ * host editing (label / endpoint address while preserving the pinned Host key),
+ * reconnection, project opening, and removal.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { RemoteHostSshAuth, RemoteHostSummary } from "@pi-desktop/shared";
+import type { RemoteHostSummary } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { isRemoteClient } from "../../lib/client-surface";
 import { remoteHostErrorKey } from "../../lib/remote-host-errors";
 import { useAppStore } from "../../stores/app-store";
-import { OverlayBackdrop,
+import {
+  OverlayBackdrop,
   Badge,
   Button,
   Field,
   Input,
-  PasswordInput,
-  SegmentedControl,
   cx,
   portalOverlay,
 } from "../ui";
-import { IconLink, IconPlus } from "../icons";
-
-type AddMode = "ssh" | "pair";
+import { IconLink } from "../icons";
 
 type PairForm = {
   url: string;
@@ -36,8 +31,14 @@ type PairForm = {
   label: string;
 };
 
-/** A code from `pi-host pair` already holds the address, the Host key and the token. */
-const isPairingCode = (value: string) => value.trim().startsWith("aiuo://pair#");
+type EditForm = {
+  hostKey: string;
+  label: string;
+  endpoint: string;
+};
+
+/** A code from PI-Desktop or `pi-host pair` already holds the endpoints, Host key, and token. */
+const isPairingCode = (value: string) => /aiuo:\/\/pair#[A-Za-z0-9_-]+/.test(value);
 
 const EMPTY_FORM: PairForm = { url: "", pairingToken: "", label: "" };
 
@@ -48,25 +49,16 @@ function remoteHostStatusKey(host: RemoteHostSummary) {
   return host.connected ? "settings.remoteHosts.statusOnline" : "settings.remoteHosts.statusOffline";
 }
 
-type SshForm = {
-  label: string;
-  host: string;
-  user: string;
-  port: string;
-  identityFile: string;
-  auth: RemoteHostSshAuth;
-  password: string;
-};
+function displayEndpoint(url: string): string {
+  return url.replace(/^ws:\/\//, "").replace(/\/v1\/racp\/ws$/, "");
+}
 
-const EMPTY_SSH_FORM: SshForm = {
-  label: "",
-  host: "",
-  user: "",
-  port: "",
-  identityFile: "",
-  auth: "key",
-  password: "",
-};
+function hostMetaLine(host: RemoteHostSummary, legacyHint: string): string {
+  if (host.legacySsh) return legacyHint;
+  const parts = [displayEndpoint(host.url)];
+  if (host.serverVersion) parts.push(`v${host.serverVersion.replace(/^v/, "")}`);
+  return parts.join(" · ");
+}
 
 export function RemoteHostsPage() {
   const { t } = useTranslation();
@@ -81,13 +73,11 @@ export function RemoteHostsPage() {
   const [form, setForm] = useState<PairForm>(EMPTY_FORM);
   const [pairing, setPairing] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [sshForm, setSshForm] = useState<SshForm>(EMPTY_SSH_FORM);
-  const [installing, setInstalling] = useState(false);
-  const [addMode, setAddMode] = useState<AddMode | null>(null);
-  const sshAddActionRef = useRef<HTMLButtonElement>(null);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const pairAddActionRef = useRef<HTMLButtonElement>(null);
-  const pendingAddFocus = useRef<HTMLButtonElement | null>(null);
-  const sshIdentityFileInput = useRef<HTMLInputElement>(null);
+  const pendingFocus = useRef<HTMLButtonElement | null>(null);
 
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
@@ -110,12 +100,15 @@ export function RemoteHostsPage() {
     return () => { alive.current = false; refreshGeneration.current++; unsubscribe(); };
   }, [refresh]);
 
-  const closeAddForm = useCallback(() => {
-    pendingAddFocus.current = addMode === "pair" ? pairAddActionRef.current : sshAddActionRef.current;
-    setAddMode(null);
+  const closePairDialog = useCallback(() => {
+    pendingFocus.current = pairAddActionRef.current;
+    setPairOpen(false);
     setForm(EMPTY_FORM);
-    setSshForm(EMPTY_SSH_FORM);
-  }, [addMode]);
+  }, []);
+
+  const closeEditDialog = useCallback(() => {
+    setEditForm(null);
+  }, []);
 
   const reconnect = async (host: RemoteHostSummary) => {
     if (reconnecting) return;
@@ -131,7 +124,7 @@ export function RemoteHostsPage() {
     }
   };
 
-  const submit = useCallback(
+  const submitPair = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const url = form.url.trim();
@@ -144,7 +137,7 @@ export function RemoteHostsPage() {
         showToast(t("settings.remoteHosts.pairSucceeded", { label: result.host.label }), {
           variant: "info",
         });
-        closeAddForm();
+        closePairDialog();
         await refresh();
       } catch (caught) {
         const message = t(remoteHostErrorKey(caught));
@@ -153,7 +146,36 @@ export function RemoteHostsPage() {
         setPairing(false);
       }
     },
-    [closeAddForm, form, refresh, showToast, t],
+    [closePairDialog, form, refresh, showToast, t],
+  );
+
+  const submitEdit = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (!editForm) return;
+      const label = editForm.label.trim();
+      const endpoint = editForm.endpoint.trim();
+      if (!label || !endpoint) return;
+      setSavingEdit(true);
+      try {
+        const result = await api.updateRemoteHost({
+          hostKey: editForm.hostKey,
+          label,
+          endpoint,
+        });
+        showToast(t("settings.remoteHosts.updated", { label: result.host.label }), {
+          variant: "info",
+        });
+        closeEditDialog();
+        await refresh();
+      } catch (caught) {
+        const message = t(remoteHostErrorKey(caught));
+        showToast(t("settings.remoteHosts.updateFailed", { message }), { variant: "error" });
+      } finally {
+        setSavingEdit(false);
+      }
+    },
+    [closeEditDialog, editForm, refresh, showToast, t],
   );
 
   const remove = useCallback(
@@ -175,101 +197,31 @@ export function RemoteHostsPage() {
     [refresh, showToast, t],
   );
 
-  // Switching back to a key drops the secret from the draft: it is only ever
-  // held while password mode is selected.
-  const selectSshAuth = useCallback((auth: RemoteHostSshAuth) => {
-    setSshForm((prev) => ({
-      ...prev,
-      auth,
-      password: auth === "key" ? "" : prev.password,
-    }));
-  }, []);
-
-  const handleSshIdentityFileChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      const input = event.currentTarget;
-      const file = input.files?.[0] ?? null;
-      // Reset so the same identity file can be selected again after a change.
-      input.value = "";
-      if (!file) return;
-
-      const identityFile = api.getDroppedFilePath(file);
-      if (!identityFile) {
-        showToast(t("settings.remoteHosts.sshIdentityFileError"), { variant: "error" });
-        return;
-      }
-      setSshForm((prev) => ({ ...prev, identityFile }));
-    },
-    [showToast, t],
-  );
-
-  const submitSsh = useCallback(
-    async (event: React.FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      const label = sshForm.label.trim();
-      const host = sshForm.host.trim();
-      if (!host || !label) return;
-      const passwordMode = sshForm.auth === "password";
-      // Never trimmed: leading and trailing spaces can be part of a password,
-      // so emptiness is tested separately from the value that is sent.
-      const password = sshForm.password;
-      if (passwordMode && !password) return;
-      const user = sshForm.user.trim();
-      const port = sshForm.port.trim();
-      const identityFile = sshForm.identityFile;
-      setInstalling(true);
-      try {
-        // Empty optional fields are dropped rather than sent blank, so main
-        // falls back to the SSH config and the local user name. A password
-        // replaces the key, so no `-i` is sent alongside it.
-        const result = await api.bootstrapRemoteHost({
-          label,
-          host,
-          ...(user ? { user } : {}),
-          ...(port ? { port: Number(port) } : {}),
-          ...(!passwordMode && identityFile ? { identityFile } : {}),
-          ...(passwordMode && password ? { password } : {}),
-        });
-        showToast(t("settings.remoteHosts.sshSucceeded", { label: result.host.label }), {
-          variant: "info",
-        });
-        closeAddForm();
-        await refresh();
-      } catch (caught) {
-        const message = t(remoteHostErrorKey(caught));
-        showToast(t("settings.remoteHosts.sshFailed", { message }), { variant: "error" });
-      } finally {
-        setInstalling(false);
-      }
-    },
-    [closeAddForm, sshForm, refresh, showToast, t],
-  );
-  const busy = installing || pairing;
+  const busy = pairing || savingEdit;
 
   useEffect(() => {
-    if (addMode !== null || busy) return;
-    const trigger = pendingAddFocus.current;
+    if (pairOpen || busy) return;
+    const trigger = pendingFocus.current;
     if (!trigger) return;
-    pendingAddFocus.current = null;
+    pendingFocus.current = null;
     trigger.focus();
-  }, [addMode, busy]);
+  }, [pairOpen, busy]);
 
   useEffect(() => {
-    if (addMode === null) return;
+    if (!pairOpen && !editForm) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) closeAddForm();
+      if (event.key !== "Escape" || busy) return;
+      if (editForm) closeEditDialog();
+      else if (pairOpen) closePairDialog();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addMode, busy, closeAddForm]);
+  }, [pairOpen, editForm, busy, closeEditDialog, closePairDialog]);
 
-  const sshSubmitDisabled =
-    installing ||
-    !sshForm.host.trim() ||
-    !sshForm.label.trim() ||
-    (sshForm.auth === "password" && sshForm.password === "");
   const pairSubmitDisabled =
     pairing || !form.url.trim() || (!form.pairingToken.trim() && !isPairingCode(form.url)) || !form.label.trim();
+  const editSubmitDisabled =
+    savingEdit || !editForm?.label.trim() || !editForm?.endpoint.trim();
 
   return (
     <div className="settings-stack">
@@ -279,26 +231,12 @@ export function RemoteHostsPage() {
           <h3 className="settings-card-heading">{t("settings.remoteHosts.addTitle")}</h3>
           <div className="settings-remote-host-add-actions">
             <Button
-              ref={sshAddActionRef}
-              id="remote-host-add-ssh"
-              type="button"
-              variant="primary"
-              aria-haspopup="dialog"
-              onClick={() => setAddMode("ssh")}
-              disabled={busy}
-            >
-              <span className="settings-remote-host-add-button-content">
-                <IconPlus size={14} />
-                <span>{t("settings.remoteHosts.addSsh")}</span>
-              </span>
-            </Button>
-            <Button
               ref={pairAddActionRef}
               id="remote-host-add-pair"
               type="button"
-              variant="secondary"
+              variant="primary"
               aria-haspopup="dialog"
-              onClick={() => setAddMode("pair")}
+              onClick={() => setPairOpen(true)}
               disabled={busy}
             >
               <span className="settings-remote-host-add-button-content">
@@ -340,21 +278,33 @@ export function RemoteHostsPage() {
               <div className="settings-remote-host-copy">
                 <div className="settings-remote-host-name">{host.label}</div>
                 <div className="settings-remote-host-meta">
-                  {host.transport === "ssh"
-                    ? t("settings.remoteHosts.transportSsh")
-                    : host.url}
+                  {hostMetaLine(host, t("settings.remoteHosts.legacySshNotice"))}
                 </div>
               </div>
               <span className="settings-remote-host-card-actions">
                 <Badge tone={host.connected ? "success" : host.status === "action-required" ? "warning" : "neutral"}>
                   {t(remoteHostStatusKey(host))}
                 </Badge>
-                {isRemoteClient() ? null : <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
-                  {remoteT("newProject")}
-                </Button>}
-                <Button variant="ghost" disabled={reconnecting !== null} onClick={() => void reconnect(host)}>
-                  {reconnecting === host.hostKey ? remoteT("loading") : remoteT("reconnect")}
-                </Button>
+                {!host.legacySsh && !isRemoteClient() ? (
+                  <Button variant="secondary" onClick={() => void openProject({ remoteHostKey: host.hostKey })}>
+                    {remoteT("newProject")}
+                  </Button>
+                ) : null}
+                {!host.legacySsh ? (
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setEditForm({ hostKey: host.hostKey, label: host.label, endpoint: displayEndpoint(host.url) })}
+                  >
+                    {t("settings.remoteHosts.edit")}
+                  </Button>
+                ) : null}
+                {!host.legacySsh ? (
+                  <Button variant="ghost" disabled={reconnecting !== null} onClick={() => void reconnect(host)}>
+                    {reconnecting === host.hostKey ? remoteT("loading") : remoteT("reconnect")}
+                  </Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   type="button"
@@ -371,13 +321,13 @@ export function RemoteHostsPage() {
         )}
       </div>
 
-      {addMode !== null &&
+      {pairOpen &&
         portalOverlay(
           <OverlayBackdrop
             className="overlay settings-remote-host-add-overlay"
             role="presentation"
             onClick={(event) => {
-              if (event.target === event.currentTarget && !busy) closeAddForm();
+              if (event.target === event.currentTarget && !busy) closePairDialog();
             }}
           >
             <div
@@ -391,180 +341,19 @@ export function RemoteHostsPage() {
                 id="settings-remote-host-add-dialog-title"
                 className="settings-remote-host-add-dialog-title"
               >
-                {t("settings.remoteHosts.addTitle")} · {t(
-                  addMode === "ssh" ? "settings.remoteHosts.addSsh" : "settings.remoteHosts.addPair",
-                )}
+                {t("settings.remoteHosts.addTitle")} · {t("settings.remoteHosts.addPair")}
               </h3>
-              <form
-                id="remote-host-add-panel-ssh"
-                aria-labelledby="settings-remote-host-add-dialog-title"
-                hidden={addMode !== "ssh"}
-                className="settings-remote-host-form settings-remote-host-add-panel"
-                onSubmit={submitSsh}
-              >
-                <div className="settings-remote-host-form-row">
-                  <Field label={t("settings.remoteHosts.fieldLabel")}>
-                    <Input
-                      value={sshForm.label}
-                      autoFocus={addMode === "ssh"}
-                      onChange={(event) =>
-                        setSshForm((prev) => ({ ...prev, label: event.target.value }))
-                      }
-                      placeholder={t("settings.remoteHosts.fieldLabelPlaceholder")}
-                      aria-label={t("settings.remoteHosts.fieldLabel")}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={installing}
-                    />
-                  </Field>
-                  <Field label={t("settings.remoteHosts.sshHost")}>
-                    <Input
-                      value={sshForm.host}
-                      onChange={(event) =>
-                        setSshForm((prev) => ({ ...prev, host: event.target.value }))
-                      }
-                      placeholder={t("settings.remoteHosts.sshHostPlaceholder")}
-                      aria-label={t("settings.remoteHosts.sshHost")}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      disabled={installing}
-                    />
-                  </Field>
-                </div>
-
-                <div className="settings-remote-host-form-row is-narrow-port">
-                  <Field label={t("settings.remoteHosts.sshUser")}>
-                    <Input
-                      value={sshForm.user}
-                      onChange={(event) =>
-                        setSshForm((prev) => ({ ...prev, user: event.target.value }))
-                      }
-                      aria-label={t("settings.remoteHosts.sshUser")}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      disabled={installing}
-                    />
-                  </Field>
-                  <Field label={t("settings.remoteHosts.sshPort")}>
-                    <Input
-                      value={sshForm.port}
-                      onChange={(event) =>
-                        setSshForm((prev) => ({ ...prev, port: event.target.value }))
-                      }
-                      aria-label={t("settings.remoteHosts.sshPort")}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={installing}
-                    />
-                  </Field>
-                </div>
-
-                <div className="settings-remote-host-form-auth">
-                  <div
-                    className="text-sm text-text-secondary"
-                    id="settings-remote-host-auth-label"
-                  >
-                    {t("settings.remoteHosts.sshAuthMode")}
-                  </div>
-                  <SegmentedControl
-                    value={sshForm.auth}
-                    onChange={(auth) => selectSshAuth(auth)}
-                    options={[
-                      { value: "key", label: t("settings.remoteHosts.sshAuthKey") },
-                      { value: "password", label: t("settings.remoteHosts.sshAuthPassword") },
-                    ]}
-                    label={t("settings.remoteHosts.sshAuthMode")}
-                    disabled={installing}
-                  />
-                </div>
-
-                {/* A key file is on the computer, whose SSH configuration then decides. */}
-                {sshForm.auth === "key" ? isRemoteClient() ? null : (
-                  <Field label={t("settings.remoteHosts.sshIdentityFile")}>
-                    <div className="settings-remote-host-identity-file">
-                      <Input
-                        value={sshForm.identityFile}
-                        placeholder={t("settings.remoteHosts.sshIdentityFilePlaceholder")}
-                        aria-label={t("settings.remoteHosts.sshIdentityFile")}
-                        autoComplete="off"
-                        readOnly
-                        disabled={installing}
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => sshIdentityFileInput.current?.click()}
-                        disabled={installing}
-                      >
-                        {t("settings.remoteHosts.sshIdentityFileChoose")}
-                      </Button>
-                      {sshForm.identityFile && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => setSshForm((prev) => ({ ...prev, identityFile: "" }))}
-                          disabled={installing}
-                        >
-                          {t("settings.remoteHosts.sshIdentityFileClear")}
-                        </Button>
-                      )}
-                      {/* Key files often have no extension, so do not restrict file types. */}
-                      <input
-                        ref={sshIdentityFileInput}
-                        className="settings-remote-host-identity-file-input"
-                        type="file"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        onChange={handleSshIdentityFileChange}
-                        disabled={installing}
-                      />
-                    </div>
-                  </Field>
-                ) : (
-                  <Field label={t("settings.remoteHosts.sshPassword")}>
-                    <PasswordInput
-                      value={sshForm.password}
-                      onChange={(event) =>
-                        setSshForm((prev) => ({ ...prev, password: event.target.value }))
-                      }
-                      placeholder={t("settings.remoteHosts.sshPasswordPlaceholder")}
-                      aria-label={t("settings.remoteHosts.sshPassword")}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={installing}
-                      showLabel={t("settings.remoteHosts.sshShowPassword")}
-                      hideLabel={t("settings.remoteHosts.sshHidePassword")}
-                    />
-                  </Field>
-                )}
-
-                <div className="settings-remote-host-form-actions">
-                  <Button type="button" variant="ghost" disabled={installing} onClick={closeAddForm}>
-                    {t("common.cancel")}
-                  </Button>
-                  <Button type="submit" variant="primary" disabled={sshSubmitDisabled}>
-                    {installing
-                      ? t("settings.remoteHosts.sshRunning")
-                      : t("settings.remoteHosts.sshAction")}
-                  </Button>
-                </div>
-              </form>
-
               <form
                 id="remote-host-add-panel-pair"
                 aria-labelledby="settings-remote-host-add-dialog-title"
-                hidden={addMode !== "pair"}
                 className="settings-remote-host-form settings-remote-host-add-panel"
-                onSubmit={submit}
+                onSubmit={submitPair}
               >
                 <div className="settings-remote-host-form-row">
                   <Field label={t("settings.remoteHosts.fieldLabel")}>
                     <Input
                       value={form.label}
-                      autoFocus={addMode === "pair"}
+                      autoFocus
                       onChange={(event) =>
                         setForm((prev) => ({ ...prev, label: event.target.value }))
                       }
@@ -591,29 +380,103 @@ export function RemoteHostsPage() {
                     />
                   </Field>
                 </div>
-                {isPairingCode(form.url) ? null : <Field label={t("settings.remoteHosts.fieldPairingToken")}>
-                  <Input
-                    value={form.pairingToken}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, pairingToken: event.target.value }))
-                    }
-                    placeholder={t("settings.remoteHosts.fieldPairingTokenPlaceholder")}
-                    aria-label={t("settings.remoteHosts.fieldPairingToken")}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    type="password"
-                    disabled={pairing}
-                  />
-                </Field>}
+                {isPairingCode(form.url) ? null : (
+                  <Field label={t("settings.remoteHosts.fieldPairingToken")}>
+                    <Input
+                      value={form.pairingToken}
+                      onChange={(event) =>
+                        setForm((prev) => ({ ...prev, pairingToken: event.target.value }))
+                      }
+                      placeholder={t("settings.remoteHosts.fieldPairingTokenPlaceholder")}
+                      aria-label={t("settings.remoteHosts.fieldPairingToken")}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      type="password"
+                      disabled={pairing}
+                    />
+                  </Field>
+                )}
                 <div className="settings-remote-host-form-actions">
-                  <Button type="button" variant="ghost" disabled={pairing} onClick={closeAddForm}>
+                  <Button type="button" variant="ghost" disabled={pairing} onClick={closePairDialog}>
                     {t("common.cancel")}
                   </Button>
                   <Button type="submit" variant="primary" disabled={pairSubmitDisabled}>
                     {pairing
                       ? t("settings.remoteHosts.pairing")
                       : t("settings.remoteHosts.pair")}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </OverlayBackdrop>,
+        )}
+
+      {editForm &&
+        portalOverlay(
+          <OverlayBackdrop
+            className="overlay settings-remote-host-add-overlay"
+            role="presentation"
+            onClick={(event) => {
+              if (event.target === event.currentTarget && !busy) closeEditDialog();
+            }}
+          >
+            <div
+              className="dialog settings-remote-host-add-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="settings-remote-host-edit-dialog-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h3
+                id="settings-remote-host-edit-dialog-title"
+                className="settings-remote-host-add-dialog-title"
+              >
+                {t("settings.remoteHosts.editTitle")}
+              </h3>
+              <form
+                id="remote-host-edit-panel"
+                aria-labelledby="settings-remote-host-edit-dialog-title"
+                className="settings-remote-host-form settings-remote-host-add-panel"
+                onSubmit={submitEdit}
+              >
+                <div className="settings-remote-host-form-row">
+                  <Field label={t("settings.remoteHosts.fieldLabel")}>
+                    <Input
+                      value={editForm.label}
+                      autoFocus
+                      onChange={(event) =>
+                        setEditForm((prev) => (prev ? { ...prev, label: event.target.value } : prev))
+                      }
+                      aria-label={t("settings.remoteHosts.fieldLabel")}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={savingEdit}
+                    />
+                  </Field>
+                  <Field label={t("settings.remoteHosts.fieldAddress")}>
+                    <Input
+                      value={editForm.endpoint}
+                      onChange={(event) =>
+                        setEditForm((prev) => (prev ? { ...prev, endpoint: event.target.value } : prev))
+                      }
+                      aria-label={t("settings.remoteHosts.fieldAddress")}
+                      inputMode="url"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      disabled={savingEdit}
+                    />
+                  </Field>
+                </div>
+                <div className="settings-remote-host-form-actions">
+                  <Button type="button" variant="ghost" disabled={savingEdit} onClick={closeEditDialog}>
+                    {t("common.cancel")}
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={editSubmitDisabled}>
+                    {savingEdit
+                      ? t("settings.remoteHosts.saving")
+                      : t("common.save")}
                   </Button>
                 </div>
               </form>

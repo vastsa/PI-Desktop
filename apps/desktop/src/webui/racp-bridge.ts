@@ -144,11 +144,6 @@ const routes: Record<string, Route> = {
   [invoke.configSyncReject]: (call, input: RacpParams<"configSync/reject">["input"]) => call("configSync/reject", { input }),
   [invoke.configSyncRestore]: (call, input: RacpParams<"configSync/restore">["input"]) => call("configSync/restore", { input }),
   [invoke.configSyncChangePassword]: (call, input: RacpParams<"configSync/changePassword">["input"]) => call("configSync/changePassword", { input }),
-  [invoke.remoteHostList]: same("remoteHost/list"),
-  [invoke.remoteHostReconnect]: same("remoteHost/reconnect"),
-  [invoke.remoteHostRemove]: same("remoteHost/remove"),
-  [invoke.remoteHostPair]: (call, input: RacpParams<"remoteHost/pair">["input"]) => call("remoteHost/pair", { input }, crypto.randomUUID()),
-  [invoke.remoteHostBootstrap]: (call, input: RacpParams<"remoteHost/bootstrap">["input"]) => call("remoteHost/bootstrap", { input }, crypto.randomUUID()),
   [invoke.projectGroupCreate]: once("projectGroup/create"),
   [invoke.projectGroupRename]: same("projectGroup/rename"),
   [invoke.projectGroupUpdate]: same("projectGroup/update"),
@@ -194,7 +189,7 @@ const INSTALL_MS = 15 * 60_000;
 const TARGETS_MS = 60_000;
 /** Downloads, and an import that waits for the computer's keychain prompt. */
 const LONG = new Set<RacpOperation>(["market/applyUpdates", "update/download", "browserCookie/import",
-  "configSync/configure", "configSync/syncNow", "configSync/restore", "configSync/changePassword", "remoteHost/bootstrap", "project/clone"]);
+  "configSync/configure", "configSync/syncNow", "configSync/restore", "configSync/changePassword", "project/clone"]);
 /** The Host answers, then restarts. */
 const RESTARTS = new Map<string, RacpOperation>([
   [invoke.updatesInstall, "update/install"], [invoke.storageClearCache, "storage/clearCache"], [invoke.storageRemoveBackup, "storage/removeBackup"],

@@ -1,4 +1,4 @@
-/** Configuration sync and paired remote hosts for the owner's devices. */
+/** Configuration sync for the owner's devices. */
 import { RacpError } from "@pi-desktop/agent-host";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import { IPC, type ConfigSyncHistoryEntry, type ConfigSyncProgress } from "@pi-desktop/shared";
@@ -41,12 +41,6 @@ export function createSyncOperations({ invoke, scrub }: { invoke: Invoke; scrub:
       "configSync/restore": ({ input }) => invoke(IPC.invoke.configSyncRestore, input),
       "configSync/changePassword": ({ input }) => quiet([input.currentPassword, input.newPassword], () => invoke(IPC.invoke.configSyncChangePassword, input)),
       "configSync/disconnect": () => invoke(IPC.invoke.configSyncDisconnect),
-      "remoteHost/list": () => invoke(IPC.invoke.remoteHostList),
-      // The whole code `pi-host pair` prints stands in for the address and holds the token.
-      "remoteHost/pair": ({ input }) => quiet([input.pairingToken, ...(/^aiuo:/i.test(input.url?.trim() ?? "") ? [input.url.trim()] : [])], () => invoke(IPC.invoke.remoteHostPair, input)),
-      "remoteHost/bootstrap": ({ input }) => quiet([input.password], () => invoke(IPC.invoke.remoteHostBootstrap, input)),
-      "remoteHost/reconnect": (input) => invoke(IPC.invoke.remoteHostReconnect, input),
-      "remoteHost/remove": (input) => invoke(IPC.invoke.remoteHostRemove, input),
     } satisfies RacpAdminAccess,
   };
 }

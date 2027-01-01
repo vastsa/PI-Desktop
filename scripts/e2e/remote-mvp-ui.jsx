@@ -52,7 +52,6 @@ window.piDesktop = {
     else if (channel === IPC.invoke.remoteHostPair) data = { host: { ...host, hostKey: "paired-fixture", label: input.label, url: input.url, transport: "direct" } };
     else if (channel === IPC.invoke.remoteHostProjects) data = { projects: [] };
     else if (channel === IPC.invoke.remoteHostSessions) data = { sessions: [session] };
-    else if (channel === IPC.invoke.remoteHostSyncProviders) data = { imported: [{ sourceId: provider.id, providerId: "remote-provider" }], skipped: [], defaultSet: true };
     else if (channel === IPC.invoke.remoteHostRegisterProject) data = { project: { id: "project", label: "Project" } };
     else if (channel === IPC.invoke.remoteHostCreateSession) data = { session };
     else if (channel === IPC.invoke.sessionGet) data = { session: { ...session, messages: [] } };
@@ -151,7 +150,7 @@ globalThis.remoteMvpProbe = async () => {
     assert(!button(remote.sync) && !button(remote.create), "legacy history exposes remote model or project creation");
   }
   await applyAppLanguage("en");
-  assert(!calls.some(call => call.channel === IPC.invoke.remoteHostProjects || call.channel === IPC.invoke.remoteHostSyncProviders), "history fetched project or model state");
+  assert(!calls.some(call => call.channel === IPC.invoke.remoteHostProjects), "history fetched project state");
   button(`${session.title} · ${session.remoteWorkspaceLabel}`).click();
   await until(() => document.querySelector(".chat-surface"), "existing session did not open");
   assert(useAppStore.getState().workspace.path === "/local/private", "remote selection changed local workspace");

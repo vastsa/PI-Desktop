@@ -41,16 +41,22 @@ const group = { id: "local-group", name: "My server app", primaryPath: "remote-p
 window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; },
  async invoke(channel, input) {
   calls.push({ channel, input });
-  if ((channel === IPC.invoke.remoteHostBrowseProjects || channel === IPC.invoke.projectGroupCreateRemote) && input.path === "/home") {
+  if ((channel === IPC.invoke.remoteHostBrowseProjects || channel === IPC.invoke.remoteHostRegisterProject) && input.path === "/home") {
    return { ok: false, error: { code: "REMOTE_PATH_FORBIDDEN", message: "private diagnostic ppt1.secret" } };
   }
   const data = await (async () => { switch (channel) {
-   case IPC.invoke.remoteHostList: return { hosts: [{ hostKey: "h1", label: "Server 1", connected: true }, { hostKey: "h2", label: "Server 2", connected: true }, { hostKey: "offline", label: "Offline", connected: false }] };
+   case IPC.invoke.remoteHostList: return { hosts: [{ hostKey: "h1", label: "Server 1", url: "ws://s1:3712/v1/racp/ws", connected: true }, { hostKey: "h2", label: "Server 2", url: "ws://s2:3712/v1/racp/ws", connected: true }, { hostKey: "offline", label: "Offline", url: "ws://off:3712/v1/racp/ws", connected: false }] };
    case IPC.invoke.remoteHostBrowseProjects:
     if (input.hostKey === "h1") return new Promise((resolve) => { releaseOldBrowse = () => resolve({ path: "/old", entries: [{ name: "stale", path: "/old/stale" }] }); });
     if (input.path === "/missing") throw Object.assign(new Error("private diagnostic ppt1.secret"), { errorCode: "REMOTE_PATH_NOT_FOUND" });
     return { path: input.path ?? "/home/user", parent: input.path === "/home/user/app" ? "/home/user" : undefined, entries: input.path === "/home/user/app" ? [] : [{ name: "app", path: "/home/user/app" }] };
-   case IPC.invoke.projectGroupCreateRemote: return new Promise((resolve) => { releaseCreate = () => resolve({ group: { ...group, name: input.name } }); });
+   case IPC.invoke.remoteHostRegisterProject: return new Promise((resolve) => { releaseCreate = () => resolve({ project: { id: "proj-h2-app", label: "app", archived: false, path: input.path } }); });
+   case IPC.invoke.remoteHostCreateSession: return { session: { id: "remote:h2:s1", source: "remote", remoteHostKey: "h2", remoteHostLabel: "Server 2", remoteProjectId: input.projectId, remoteWorkspaceLabel: "app", title: "New chat", messageCount: 0, mode: "agent", thinkingLevel: "off", permissionMode: "ask", createdAt: "2026-10-11T00:00:00Z", updatedAt: "2026-10-11T00:00:00Z" } };
+   case IPC.invoke.sessionGet: return { session: { id: input.id, source: "remote", remoteHostKey: "h2", remoteHostLabel: "Server 2", remoteProjectId: "proj-h2-app", remoteWorkspaceLabel: "app", title: "New chat", messageCount: 0, mode: "agent", thinkingLevel: "off", permissionMode: "ask", createdAt: "2026-10-11T00:00:00Z", updatedAt: "2026-10-11T00:00:00Z", messages: [] } };
+   case IPC.invoke.sessionList: return { sessions: [{ id: "remote:h2:s1", source: "remote", remoteHostKey: "h2", remoteHostLabel: "Server 2", remoteProjectId: "proj-h2-app", remoteWorkspaceLabel: "app", title: "New chat", messageCount: 0, mode: "agent", thinkingLevel: "off", permissionMode: "ask", createdAt: "2026-10-11T00:00:00Z", updatedAt: "2026-10-11T00:00:00Z" }] };
+   case IPC.invoke.agentQueueList: return { entries: [] };
+   case IPC.invoke.plansPending: return { plans: [] };
+   case IPC.invoke.pendingInteractive: return { permissions: [], asks: [] };
    case IPC.invoke.projectSet: return { workspace: { path: input, name: group.name, remote: group.remote, projectGroup: group } };
    case IPC.invoke.appGetOnboarding: return { completed: true };
    case IPC.invoke.fsList: return { entries: [{ name: "README.md", kind: "file", size: 11 }, { name: "old.txt", kind: "file", size: 9 }] };
@@ -159,14 +165,14 @@ window.remoteProjectProbe = async () => {
  input(document.querySelector(".remote-project-picker input"), "/home/user/app"); await settle();
  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
- await until(() => releaseCreate, "local remote-bound project creation did not start");
- const creations = calls.filter((entry) => entry.channel === IPC.invoke.projectGroupCreateRemote && entry.input.path !== "/home");
- check(creations.length === 1, "duplicate project creation");
- check(creations[0].input.name === "My server app" && creations[0].input.hostKey === "h2" && creations[0].input.path === "/home/user/app", "local name and remote path not saved together");
+ await until(() => releaseCreate, "remote RACP project registration did not start");
+ const registrations = calls.filter((entry) => entry.channel === IPC.invoke.remoteHostRegisterProject && entry.input.path !== "/home");
+ check(registrations.length === 1, "duplicate remote project registration");
+ check(registrations[0].input.hostKey === "h2" && registrations[0].input.path === "/home/user/app", "hostKey and remote path not sent to RACP host");
  releaseCreate();
- await until(() => useAppStore.getState().activeProjectPath === group.primaryPath && !document.querySelector('[role="dialog"]'), "normal project activation failed");
- check(useAppStore.getState().workspace?.path === group.primaryPath && useAppStore.getState().page === "chat", "remote-bound group did not use normal project state");
- check(!calls.some((entry) => [IPC.invoke.remoteHostRegisterProject, IPC.invoke.remoteHostCreateSession].includes(entry.channel)), "remote project/session catalog managed creation");
+ await until(() => useAppStore.getState().activeSessionId === "remote:h2:s1" && !document.querySelector('[role="dialog"]'), "remote RACP session activation failed");
+ check(useAppStore.getState().page === "chat", "remote project did not open chat surface");
+ check(calls.some((entry) => entry.channel === IPC.invoke.remoteHostCreateSession && entry.input.hostKey === "h2" && entry.input.projectId === "proj-h2-app"), "remote session was not created on RACP host");
  flushSync(() => view.render(React.createElement(ProjectEditDialog, { project: { path: group.primaryPath, name: group.name, groupId: group.id }, onClose() {}, onSaved(next) { savedGroup = next; }, onError(error) { throw error; } })));
  await until(() => document.querySelector('#project-edit-name:not([disabled])'), "edit project did not load");
  check(document.querySelector('.project-create-folder-path').textContent === "/home/user/app", "remote folder path not shown");
@@ -177,7 +183,7 @@ window.remoteProjectProbe = async () => {
  await until(() => savedGroup?.name === "Renamed server app", "remote-bound project rename failed");
  check(calls.some((entry) => entry.channel === IPC.invoke.projectGroupRename && entry.input.name === "Renamed server app"), "rename did not use local project storage");
  check(!calls.some((entry) => entry.channel === IPC.invoke.projectGroupUpdate), "rename sent synthetic folder to local fs validation");
- useAppStore.setState({ activeSessionId: "local-persisted-session" });
+ useAppStore.setState({ activeSessionId: "local-persisted-session", workspace: { path: group.primaryPath, name: group.name, remote: group.remote, projectGroup: group } });
  flushSync(() => view.render(React.createElement(FilesTab)));
  await until(() => document.querySelector('.file-tree-name')?.textContent === "README.md", "normal Files list did not load remote workspace");
  [...document.querySelectorAll('.file-tree-name')].find((node) => node.textContent === "old.txt").closest('button').click();

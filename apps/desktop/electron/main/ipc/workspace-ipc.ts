@@ -240,22 +240,6 @@ export function registerWorkspaceIpc({
     }
     return { workspace: await withGitBranch(res.workspace) };
   });
-  handle(IPC.invoke.projectGroupCreateRemote, async (input: { name?: unknown; hostKey?: unknown; path?: unknown } = {}) => {
-    if (!host) throw new Error("host unavailable");
-    const name = typeof input.name === "string" ? input.name.trim() : "";
-    const hostKey = typeof input.hostKey === "string" ? input.hostKey.trim() : "";
-    const path = typeof input.path === "string" ? input.path.trim() : "";
-    if (!name || Array.from(name).length > 80 || !hostKey || hostKey.length > 200 || hostKey.includes(":")
-      || !path.startsWith("/") || path.length > 4096 || /[\u0000-\u001f]/.test(hostKey + path)) {
-      throw Object.assign(new Error("invalid remote project"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
-    }
-    const boot = getActiveRemoteHostsBoot();
-    if (!boot) throw new Error("remote hosts unavailable");
-    const directory = await boot.browseProjects(hostKey, path);
-    const created = await host.call("project.group.createRemote", { name, remote: { hostKey, path: directory.path } });
-    void refreshProjectGroups(host);
-    return created;
-  });
   handle(IPC.invoke.projectList, async () => {
     if (!host) throw new Error("host unavailable");
     return host.call("projects.list");

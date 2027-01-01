@@ -1,8 +1,8 @@
 /**
  * Settings ▸ Remote Hosts page contract.
  *
- * Guards the compact inventory + on-demand Add (SSH/Pair) forms: no
- * instructional copy, both forms are hidden until selected, and the
+ * Guards the direct RACP-WS inventory + on-demand Pair and Edit dialogs: no
+ * legacy SSH bootstrap/password forms, no instructional copy, and the
  * destination is marked Experimental on the rail and page title.
  */
 import { readFileSync } from "node:fs";
@@ -28,36 +28,29 @@ function cssRule(selector) {
   return styles.slice(from, styles.indexOf("}", from));
 }
 
-test("remote hosts puts Add actions before the inventory and opens dialog forms", () => {
-  assert.match(page, /useState<AddMode \| null>\(null\)/);
+test("remote hosts puts Pair action before the inventory and opens RACP-WS dialog forms", () => {
   assert.doesNotMatch(page, /role="tablist"/);
   const actionsIndex = page.indexOf('className="settings-remote-host-add-actions"');
   const inventoryIndex = page.indexOf('className="settings-remote-host-list"');
   assert.ok(actionsIndex >= 0 && actionsIndex < inventoryIndex, "Add actions should precede the inventory");
-  for (const mode of ["ssh", "pair"]) {
-    assert.ok(page.includes(`id="remote-host-add-${mode}"`));
-    assert.ok(page.includes('aria-haspopup="dialog"'));
-    assert.ok(page.includes(`onClick={() => setAddMode("${mode}")}`));
-    assert.ok(page.includes(`id="remote-host-add-panel-${mode}"`));
-    assert.ok(page.includes(`hidden={addMode !== "${mode}"}`));
-  }
+  assert.ok(page.includes('id="remote-host-add-pair"'));
+  assert.ok(page.includes('aria-haspopup="dialog"'));
+  assert.ok(page.includes('id="remote-host-add-panel-pair"'));
+  assert.ok(page.includes('id="remote-host-edit-panel"'));
   assert.match(page, /portalOverlay\(/);
   assert.match(page, /className="dialog settings-remote-host-add-dialog"/);
   assert.match(page, /aria-modal="true"/);
   assert.match(page, /aria-labelledby="settings-remote-host-add-dialog-title"/);
-  assert.match(page, /event.key === "Escape"/);
-  assert.match(page, /pendingAddFocus\.current = addMode === "pair"/);
-  assert.match(page, /pendingAddFocus\.current = null;\s+trigger\.focus\(\)/);
-  assert.match(page, /onClick=\{closeAddForm\}/);
-  assert.match(page, /setSshForm\(EMPTY_SSH_FORM\)/);
-  assert.doesNotMatch(page, /settings-remote-host-add-shell/);
-  assert.match(page, /api\.bootstrapRemoteHost\(/);
+  assert.match(page, /event\.key !== "Escape"/);
+  assert.match(page, /pendingFocus\.current = pairAddActionRef\.current/);
+  assert.match(page, /pendingFocus\.current = null;\s+trigger\.focus\(\)/);
   assert.match(page, /api\.pairRemoteHost\(/);
+  assert.match(page, /api\.updateRemoteHost\(/);
   assert.match(page, /api\.listRemoteHosts\(/);
   assert.match(page, /api\.removeRemoteHost\(/);
+  assert.doesNotMatch(page, /bootstrapRemoteHost|remote-host-add-ssh|sshIdentityFile|sshPassword/);
 
   assert.match(cssRule(".settings-remote-host-add-dialog"), /width:\s*min\(100%, 640px\)/);
-  assert.match(cssRule(".settings-remote-host-add-panel[hidden]"), /display:\s*none/);
   assert.match(cssRule(".settings-remote-host-card"), /background:\s*var\(--ds-tile\)/);
   assert.match(cssRule(".settings-remote-host-name"), /font-size:\s*var\(--text-md-plus\)/);
 });
@@ -72,31 +65,6 @@ test("remote host cards open project creation instead of a session workbench", (
   assert.match(page, /openProject\(\{ remoteHostKey: host\.hostKey \}\)/);
   assert.match(page, /remoteT\("newProject"\)/);
   assert.doesNotMatch(page, /RemoteHostSessions|selectedHost|remoteT\("sessions"\)/);
-});
-
-test("SSH key mode selects a local identity file instead of accepting a typed path", () => {
-  const start = page.indexOf('<Field label={t("settings.remoteHosts.sshIdentityFile")}>');
-  const end = page.indexOf(") : (", start);
-  assert.ok(start >= 0 && end > start, "key-auth identity field should exist");
-  const identityField = page.slice(start, end);
-  const displayInput = identityField.match(/<Input[\s\S]*?\/>/)?.[0];
-  assert.ok(displayInput, "selected path should use the shared Input primitive");
-  assert.match(displayInput, /readOnly/);
-  assert.doesNotMatch(displayInput, /onChange=/);
-  assert.match(identityField, /sshIdentityFileChoose/);
-  assert.match(identityField, /sshIdentityFileClear/);
-  assert.match(identityField, /type="file"/);
-  assert.match(identityField, /onChange={handleSshIdentityFileChange}/);
-  assert.match(page, /api\.getDroppedFilePath\(file\)/);
-  assert.match(page, /input\.value = ""/);
-  assert.match(page, /if \(!file\) return/);
-  assert.match(page, /const identityFile = sshForm\.identityFile;/);
-  assert.match(page, /sshIdentityFileError/);
-  assert.match(
-    cssRule(".settings-remote-host-identity-file"),
-    /grid-template-columns: minmax\(0, 1fr\) auto auto/,
-  );
-  assert.match(cssRule(".settings-remote-host-identity-file-input"), /display: none/);
 });
 
 test("remote hosts omits instructional copy", () => {
@@ -127,4 +95,5 @@ test("remote host inventory renders non-binary connection states with localized 
   assert.match(page, /statusReconnecting/);
   assert.match(page, /statusActionRequired/);
   assert.match(page, /statusOffline/);
+  assert.match(page, /legacySshNotice/);
 });

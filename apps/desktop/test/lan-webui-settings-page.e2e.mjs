@@ -268,7 +268,7 @@ for (const [width, height] of [[390, 844], [1280, 800]]) {
       `await tab("Behavior"); await new Promise((resolve) => setTimeout(resolve, 600)); return { overflow: overflow(), covered: covered(), text: document.querySelector(".settings-content").innerText.slice(0, 1500) };`,
     ], { width, height });
     assert.deepEqual(problems, [], "no script error and no blocked resource");
-    assert.equal(results[0].tabs, 12);
+    assert.equal(results[0].tabs, 11);
     assert.equal(channels(received, IPC.invoke.sessionList).length, 0, "opening Settings does not read every conversation");
     for (const { overflow } of results) assert.ok(overflow <= 0, `no sideways scroll: ${overflow}`);
     assert.deepEqual([results[2].covered, results[3].covered], [[], []], "no control covers its title");
@@ -462,37 +462,28 @@ test("a phone sees the agent operating the computer and stops it", { timeout: 60
   assert.deepEqual(interrupted, ["turn-live"], "the turn cannot ask for another grant");
 });
 
-test("paired Settings loads Traditional Chinese WebUI and remote host actions together", { timeout: 60_000 }, async (t) => {
+test("paired Settings loads Traditional Chinese WebUI cleanly", { timeout: 60_000 }, async (t) => {
   const { results, problems } = await open(t, [
     `await wait(() => document.querySelector(".settings-nav-item"), "Settings");
-     await tab(${JSON.stringify(zhTW.settings.remoteHosts.title)});
-     await wait(() => document.querySelector(".settings-remote-host-card-actions button"), "remote host actions");
+     await tab(${JSON.stringify(zhTW.settings.configSync.title)});
+     await wait(() => document.querySelector(".settings-content").innerText.includes("Docs server"), "sync state");
      return { language: document.documentElement.lang, back: document.querySelector(".webui-settings-back").textContent,
-       actions: [...document.querySelectorAll(".settings-remote-host-card-actions button")].map(button => button.textContent.trim()) };`,
+       tabs: [...document.querySelectorAll(".settings-nav-item")].map(item => item.textContent.trim()) };`,
   ], { prepare: ({ settings }) => { settings.language = "zh-TW"; } });
   assert.deepEqual(problems, []);
   assert.equal(results[0].language, "zh-TW");
   assert.equal(results[0].back, zhTW.lan.web.back);
-  assert.ok(results[0].actions.includes(zhTW.remote.reconnect));
+  assert.equal(results[0].tabs.includes(zhTW.settings.remoteHosts.title), false);
 });
 
-test("an owner manages sync and remote hosts from a phone", { timeout: 60_000 }, async (t) => {
+test("an owner manages sync from a phone", { timeout: 60_000 }, async (t) => {
   const seen = "await new Promise((resolve) => setTimeout(resolve, 300)); return { overflow: overflow(), covered: covered(), text: document.documentElement.innerText };";
-  const type = (label, text) => `{ const field = await wait(() => [...document.querySelectorAll('[role="dialog"] form:not([hidden]) input')].find((input) => new RegExp(${JSON.stringify(label)}, "i").test(input.getAttribute("aria-label"))), ${JSON.stringify(label)});
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(text)}); field.dispatchEvent(new Event("input", { bubbles: true })); }`;
-  const { results, problems, received, hosts, fixture } = await open(t, [
+  const { results, problems, received, fixture } = await open(t, [
     `await wait(() => document.querySelector(".model-provider-row"), "the page"); await tab("Cloud sync"); await wait(() => document.querySelector(".settings-content").innerText.includes("Docs server"), "the sync state"); ${seen}`,
     `(await wait(() => [...document.querySelectorAll(".settings-content button")].find((button) => /^sync now/i.test(button.innerText.trim()) && !button.disabled), "Sync now")).click(); ${seen}`,
     `[...document.querySelectorAll(".settings-content button")].find((button) => /^map folder/i.test(button.innerText.trim())).click();
      (await wait(() => [...document.querySelectorAll(".remote-folder-dialog button")].find((button) => /use this folder/i.test(button.innerText) && !button.disabled), "a folder")).click();
      await wait(() => !document.querySelector(".settings-content").innerText.includes("Docs server"), "the mapping"); ${seen}`,
-    `await tab("Remote hosts"); await wait(() => document.querySelector(".settings-content").innerText.includes("Build box"), "the hosts"); ${seen}`,
-    `document.getElementById("remote-host-add-ssh").click(); await wait(() => document.querySelector('[role="dialog"]'), "the SSH form"); await new Promise((resolve) => setTimeout(resolve, 300)); settled();
-     const rect = document.querySelector('[role="dialog"]').getBoundingClientRect(); const chooser = !!document.querySelector('[role="dialog"] form:not([hidden]) input[type=file]');
-     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(() => !document.querySelector('[role="dialog"]'), "the form to close");
-     return { overflow: overflow(), covered: covered(), text: "", chooser, fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight };`,
-    `document.getElementById("remote-host-add-pair").click(); ${type("name|label", "Lab")} ${type("url|address", "aiuo://pair#code")} (await wait(() => document.querySelector('[role="dialog"] form:not([hidden]) button[type=submit]:not(:disabled)'), "Pair")).click();
-     await wait(() => !document.querySelector('[role="dialog"]') && document.querySelector(".settings-content").innerText.includes("Lab"), "the new host"); ${seen}`,
   ]);
   assert.deepEqual(problems, []);
   for (const [index, { overflow, covered, text }] of results.entries()) {
@@ -500,11 +491,8 @@ test("an owner manages sync and remote hosts from a phone", { timeout: 60_000 },
     assert.deepEqual(covered, [], `step ${index + 1}`);
     assert.doesNotMatch(text, /only available on the computer|New project/i);
   }
-  assert.deepEqual([results[4].fits, results[4].chooser], [true, false], "the form fits, and a key file is not chosen on the phone");
   assert.equal(channels(received, IPC.invoke.configSyncSyncNow).length, 1);
   assert.deepEqual(channels(received, IPC.invoke.configSyncMapProject), [{ logicalId: "m", path: fixture.dataDir, paths: [fixture.dataDir] }]);
-  assert.equal(hosts.at(-1).label, "Lab");
-  assert.match(results[3].text, /\bReconnect\b/, "copy, not its key");
   assert.match(results[0].text, /Map (local )?folder/i, "a project can be mapped from here");
 });
 

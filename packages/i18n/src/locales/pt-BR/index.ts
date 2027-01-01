@@ -1756,6 +1756,13 @@ export const ptBR = {
       sshSucceeded: "{{label}} instalado.",
       sshFailed: "Falha na conexão SSH: {{message}}",
       transportSsh: "SSH",
+      edit: "Editar",
+      editTitle: "Editar host",
+      fieldAddress: "Endereço",
+      saving: "Salvando…",
+      updated: "{{label}} atualizado.",
+      updateFailed: "Falha ao atualizar: {{message}}",
+      legacySshNotice: "Host SSH legado — emparelhe novamente com um código RACP",
       experimental: "Experimental"
     },
     configSync: {

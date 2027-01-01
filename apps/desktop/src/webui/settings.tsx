@@ -31,7 +31,7 @@ const ScheduledPage = lazy(async () => ({ default: (await import("../pages/Sched
 const VoicePage = lazy(async () => ({ default: (await import("./VoicePage")).VoicePage }));
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "remoteHosts", "about"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "about"];
 const REFRESH_GAP_MS = 300;
 const openedFromChat = location.hash === "#from-chat";
 
