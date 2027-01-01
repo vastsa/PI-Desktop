@@ -170,7 +170,15 @@ embed those same result paths as Markdown images; doing so duplicates the
 renderer preview.
 
 Each result records index, status (`succeeded`, `failed`, `cancelled`), successful
-path/MIME type or a safe error code. For HTTP failures, bounded JSON responses
+path/MIME type or a safe error code. After a compatible provider returns an image
+URL, DNS and HTTP download failures (including an explicitly enabled fake-IP
+transport) report `IMAGE_DOWNLOAD_FAILED` instead of `IMAGE_REQUEST_FAILED`;
+cancellation, timeout, unsafe URLs and image-size errors retain their existing
+codes. Neither the raw URL nor socket error is reported. An image host's HTTP
+401/403 does not cancel later generation operations as a provider authentication
+failure. A failed download does not mean the provider failed to generate the
+image or did not charge for it; do not automatically retry generation.
+For HTTP failures from the generation provider, bounded JSON responses
 (up to 16 KiB) can supply optional `providerCode` and `errorMessage` fields.
 Only retain the redacted diagnostic text (up to 1024 characters), never the raw
 body or headers. Display it as untrusted plain text next to the stable code.
