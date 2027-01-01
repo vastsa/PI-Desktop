@@ -19,6 +19,7 @@ export const deEntries: ChangelogEntry[] = [
       "Wähle 日本語 unter Einstellungen → Erscheinungsbild → Sprache für eine japanische Oberfläche samt Versionshinweisen, einschließlich automatischer Erkennung auf japanischen Systemen.",
       "Menüs, Hover-Karten und aktive Sitzungen von Sitzungsexperten folgen jetzt der App-Sprache, sobald Übersetzungen vorhanden sind, und aktualisieren sich beim Sprachwechsel sofort.",
       "Scrolle oder drücke Pfeil-nach-unten über die ersten 50 @-Dateitreffer hinaus, um weitere Ergebnisse in vollständigen lokalen Arbeitsbereichen nachzuladen; klarere Hinweise bei nur für offizielle Clients zugelassenen API-Schlüsseln und Bild-Download-Fehlern, und geteilte Dateimanager-Tabs bleiben bis zur Auswahl inaktiv.",
+      "Das Ersetzen eines vorhandenen Projektordners erzeugt keine Duplikate mehr, die @-Dateivervollständigung indiziert und durchsucht nun alle Ordner einer Projektgruppe, und Downloads generierter Bild-URLs folgen System-, benutzerdefinierten und PAC-Proxy-Routen.",
     ],
   },
   {

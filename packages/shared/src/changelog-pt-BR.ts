@@ -19,6 +19,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "Escolha 日本語 em Configurações → Aparência → Idioma para usar a interface e as notas de versão em japonês, com seleção automática em sistemas em japonês.",
       "Os menus, cartões suspensos e sessões ativas de Especialistas de sessão acompanham o idioma do app quando há traduções disponíveis e atualizam na hora ao trocar de idioma.",
       "Role ou pressione Seta para baixo além dos 50 primeiros arquivos @ para carregar o restante sob demanda em workspaces locais completos; avisos mais claros para chaves de API restritas ao cliente oficial e falhas de download de imagem, e abas compartilhadas do gerenciador de arquivos permanecem inativas até serem selecionadas.",
+      "Substituir uma pasta de projeto existente não cria mais duplicatas, o autocompletar de arquivos @ agora indexa e pesquisa todas as pastas de um grupo de projetos, e os downloads de URLs de imagens geradas respeitam as rotas de proxy do sistema, personalizadas e PAC.",
     ],
   },
   {

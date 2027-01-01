@@ -19,6 +19,7 @@ export const esEntries: ChangelogEntry[] = [
       "Elige 日本語 en Configuración → Apariencia → Idioma para usar la interfaz y las notas de la versión en japonés, con detección automática en sistemas en japonés.",
       "Los menús, las tarjetas flotantes y las sesiones activas de Expertos de sesión siguen el idioma de la app cuando hay traducciones disponibles y se actualizan al instante al cambiar de idioma.",
       "Desplázate o usa Flecha abajo más allá de las primeras 50 coincidencias de archivos @ para cargar el resto bajo demanda en espacios de trabajo locales completos; avisos más claros para claves API restringidas al cliente oficial y fallos de descarga de imágenes, y las pestañas compartidas del gestor de archivos permanecen inactivas hasta seleccionarlas.",
+      "Reemplazar una carpeta de proyecto existente ya no crea duplicados, el autocompletado de archivos @ ahora indexa y busca todas las carpetas de un grupo de proyectos, y las descargas de URL de imágenes generadas respetan las rutas proxy del sistema, personalizadas y PAC.",
     ],
   },
   {
