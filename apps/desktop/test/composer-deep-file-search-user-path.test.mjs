@@ -106,6 +106,8 @@ const settle = async () => {
 };
 const editor = () => document.querySelector(".composer-input");
 const rows = () => [...document.querySelectorAll('[role="option"] .composer-ac-path')].map((row) => row.textContent);
+const optionForPath = (path) => [...document.querySelectorAll('[role="option"] .composer-ac-path')]
+  .find((row) => row.textContent === path)?.closest('[role="option"]');
 const noteShown = () => document.querySelector(".composer-ac-truncated") !== null;
 function check(condition, message) { if (!condition) throw new Error(message + " rows=" + JSON.stringify(rows().slice(0, 5))); }
 async function until(predicate, message) {
@@ -141,6 +143,8 @@ window.deepFileSearchProbe = async () => {
   searches[0].resolve({ entries: [{ path: DEEP, kind: "file" }], truncated: false });
   await until(() => rows().includes(DEEP), "the searched deep file did not appear");
   check(!noteShown(), "a complete search must clear the truncation note");
+  check(optionForPath(DEEP)?.getAttribute("title") === DEEP && optionForPath(DEEP)?.getAttribute("aria-label") === DEEP,
+    "a primary file must retain its relative tooltip and accessible name");
   check(searches.length === 1, "one pause must search once");
 
   editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -210,6 +214,9 @@ window.deepFileSearchProbe = async () => {
     "accepting the Unicode row changed the file reference");
   await type("@handler");
   await until(() => rows().includes("backend/src/handler.ts"), "secondary project-group file was not listed");
+  const secondary = optionForPath("backend/src/handler.ts");
+  check(secondary?.getAttribute("title") === "/work/backend/src/handler.ts" && secondary?.getAttribute("aria-label") === "backend/src/handler.ts",
+    "a secondary file must use its native tooltip and compact accessible name");
   editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await settle();
   check(
@@ -220,6 +227,8 @@ window.deepFileSearchProbe = async () => {
   );
   await type("@backend/src");
   await until(() => rows().includes("backend/src"), "secondary project-group directory was not listed");
+  check(optionForPath("backend/src")?.getAttribute("title") === "/work/backend/src" && optionForPath("backend/src")?.getAttribute("aria-label") === "backend/src",
+    "a secondary directory must also retain its native tooltip and compact accessible name");
   editor().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await until(
     () => draft.fileReferencesRef.current.some(
