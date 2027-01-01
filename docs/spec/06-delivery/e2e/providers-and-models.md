@@ -2576,6 +2576,30 @@ the latest destination. These assertions measure work counts, not device FPS.
   success fixture uses a child-only extra CA; it does not reproduce a specific
   antivirus installation or claim native macOS/Linux verification.
 
+## E2E-PROVIDER-client-restriction-guidance
+
+- **Preconditions:** Built desktop, installed Electron, isolated profile; no
+  real provider, subscription credentials, or user history.
+- **Steps:** Run `node scripts/e2e-provider-certificate-ui.mjs --client-restriction`.
+  Render the production assistant error component with synthetic HTTP 403
+  client-attestation error bodies, structured metadata, generic 403, a
+  message that merely mentions the code, and a long response with the code
+  beyond the 600-character message limit using actual runtime classification
+  and the production assistant error row builder. Optionally capture review evidence
+  with `PI_CERTIFICATE_EVIDENCE_DIR` and `--baseline`.
+- **Expected:** Only the explicit client restriction gets localized guidance to
+  use the official client or an API key allowing third-party access. The stable
+  `PROVIDER_UNAUTHORIZED` code and bounded raw details remain unchanged. The
+  runtime error event clears the separate text-only banner; the transcript
+  retains the classified metadata even for the truncated body. A separate
+  notice with only a complete error body may use the same exact-code
+  predicate, but missing metadata is never inferred. No authorization or retry
+  behavior changes.
+- **Specs:** `03-runtime/11-provider-model-system.md` §15.
+- **Coverage:** `provider-client-restriction.test.mjs`, `agent-errors.test.ts`,
+  `session-running-bootstrap.test.mjs` (real error-event projection), and
+  `e2e-provider-certificate-ui.mjs --client-restriction` (synthetic error data).
+
 ## E2E-PROVIDER-stored-binding-array-reads-entry-by-entry
 
 - **Preconditions:** A throwaway data directory and the host-core binary; a

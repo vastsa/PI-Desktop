@@ -244,6 +244,8 @@ probe as `pnpm test:e2e:boot`.
   component, localized guidance and detail disclosure. Requires built desktop
   styles. Optional `PI_CERTIFICATE_EVIDENCE_DIR` saves a review screenshot;
   `--baseline` renders the `origin/main` error component for comparison.
+  `--client-restriction` instead exercises exact client-attestation refusals
+  with synthetic HTTP 403 error envelopes and unchanged raw details.
 
 ### Plan artifact reopen regression
 
