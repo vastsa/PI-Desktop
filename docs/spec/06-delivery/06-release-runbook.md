@@ -110,7 +110,7 @@ Surfaces in scope:
 |---|---|
 | `apps/desktop/resources/models.dev/api.json` | Refreshed from https://models.dev/api.json before tagging; the release workflow packages this snapshot unchanged |
 | `packages/shared/src/changelog-en.ts` | Newest-first English entries (source of truth, ADR 0009) |
-| `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; a newly shipped locale is also registered in `packages/shared/src/changelog.ts` |
+| `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-ja.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; register new locales in `changelog.ts`, `changelog-runtime.ts`, `changelog-loader.ts` and `scripts/check-release-docs.mjs` |
 | `packages/shared/src/changelog.test.ts` | Version added at the top of the newest-first list |
 | `package.json`, `apps/*/package.json`, `packages/*/package.json`, `docs/package.json` | Same version (`docs` is a third workspace root, not under `apps`/`packages`) |
 | `Cargo.toml` `[workspace.package]`, `Cargo.lock` `host-core` | Same version |
@@ -593,8 +593,10 @@ pnpm's leading `--` so electron-builder sees the architecture, macOS signing
 and notarization options, and Windows distribution flags. On Windows, the
 `package.json` inside each `resources/app.asar` must report `installed` for
 NSIS, `zip` for the portable ZIP, and `portable` for the standalone portable
-EXE. The `afterPack` hook `scripts/verify-windows-distribution.cjs` reads that
-value from every packed archive and fails the build on a mismatch.
+EXE. The `afterPack` hook `apps/desktop/build/verify-windows-distribution.cjs` reads
+that value from every packed archive and fails the build on a mismatch. Keep
+the hook inside the desktop project so electron-builder can resolve it even
+when workspace detection falls back to the desktop directory.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64

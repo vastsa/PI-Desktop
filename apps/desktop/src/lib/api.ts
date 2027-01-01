@@ -148,12 +148,10 @@ import type {
   RemoteHostSessionsResult,
   RemoteHostCreateSessionRequest,
   RemoteHostCreateSessionResult,
-  RemoteHostSyncProvidersRequest,
-  RemoteHostSyncProvidersResult,
-  RemoteHostBootstrapRequest,
-  RemoteHostBootstrapResult,
   RemoteHostPairRequest,
   RemoteHostPairResult,
+  RemoteHostUpdateRequest,
+  RemoteHostUpdateResult,
   RemoteHostSummary,
   RemoteInteractionUpdate,
   UpdateState,
@@ -1186,8 +1184,6 @@ export const api = {
     invoke<{ projects: ProjectRecord[] }>(IPC.invoke.projectList),
   listProjectGroups: () =>
     invoke<{ groups: ProjectGroupRecord[] }>(IPC.invoke.projectGroupList),
-  createRemoteProjectGroup: (name: string, hostKey: string, path: string) =>
-    invoke<{ group: ProjectGroupRecord }>(IPC.invoke.projectGroupCreateRemote, { name, hostKey, path }),
   createProjectGroup: (name: string, folders: string[]) =>
     invoke<{ group: ProjectGroupRecord }>(IPC.invoke.projectGroupCreate, { name, folders }),
   renameProjectGroup: (groupId: string, name: string) =>
@@ -2149,21 +2145,17 @@ export const api = {
     return window.piDesktop.on(IPC.event.notificationSound, () => listener());
   },
 
-  // --- Remote hosts (R2b pairing UX) -----------------------------------------
-  /** Paired remote `pi-host` list, redacted so no device token reaches here. */
+  // --- Paired RACP-WS Hosts --------------------------------------------------
+  /** Paired RACP-WS Host list, redacted so no device token reaches here. */
   listRemoteHosts: () =>
     invoke<{ hosts: RemoteHostSummary[] }>(IPC.invoke.remoteHostList),
-  /** Exchange `ppt1.` pairing token for a durable device token and connect. */
+  /** Pair with another PI-Desktop or `pi-host` using an `aiuo://pair#...` code or loopback URL + token. */
   pairRemoteHost: (request: RemoteHostPairRequest) =>
     invoke<RemoteHostPairResult>(IPC.invoke.remoteHostPair, request),
-  /**
-   * Install and pair a `pi-host` over SSH on a machine the user already
-   * reaches, then bring it online (spec §5.2). Credentials come from the
-   * user's own SSH configuration and agent.
-   */
-  bootstrapRemoteHost: (request: RemoteHostBootstrapRequest) =>
-    invoke<RemoteHostBootstrapResult>(IPC.invoke.remoteHostBootstrap, request),
-  /** Close and drop a paired host by its stable routing key. */
+  /** Rename or update the endpoint address of a paired Host (keeping its pinned Host key). */
+  updateRemoteHost: (request: RemoteHostUpdateRequest) =>
+    invoke<RemoteHostUpdateResult>(IPC.invoke.remoteHostUpdate, request),
+  /** Revoke (best-effort), close, and drop a paired host by its stable routing key. */
   removeRemoteHost: (hostKey: string) =>
     invoke<{ ok: true }>(IPC.invoke.remoteHostRemove, { hostKey }),
   reconnectRemoteHost: (hostKey: string) =>
@@ -2178,8 +2170,6 @@ export const api = {
     invoke<RemoteHostSessionsResult>(IPC.invoke.remoteHostSessions, { hostKey }),
   createRemoteSession: (request: RemoteHostCreateSessionRequest) =>
     invoke<RemoteHostCreateSessionResult>(IPC.invoke.remoteHostCreateSession, request),
-  syncRemoteProviders: (request: RemoteHostSyncProvidersRequest) =>
-    invoke<RemoteHostSyncProvidersResult>(IPC.invoke.remoteHostSyncProviders, request),
   remoteWorkspaceList: (sessionId: string, path = "") =>
     invoke<{ entries: FsEntry[] }>(IPC.invoke.fsList, { sessionId, path }),
   remoteWorkspaceRead: (sessionId: string, path: string) =>

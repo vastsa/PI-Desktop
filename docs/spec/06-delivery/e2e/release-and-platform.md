@@ -222,8 +222,12 @@
   A new recording cancels the timer and its terminal phase starts a fresh
   window. A rejected start does not strand the unload. An active phase at the
   callback or service disposal prevents unloading.
+  With the renderer subscriptions connected to a stub window, a simulated
+  download followed by start and stop delivers the model ID and progress,
+  then the listening and done phases on the shared Dictation event channels.
 - **Coverage:** `apps/desktop/test/voice-service-idle-unload.test.mjs` runs the
-  production `VoiceService` lifecycle with only the runtime and clock mocked.
+  production `VoiceService` lifecycle and renderer subscriptions with a
+  stubbed window, audio runtime and controlled idle clock.
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
@@ -800,7 +804,7 @@
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
 
 - **Preconditions**: The shipped `packages/shared` CHANGELOG contains aligned
-  `en`, `zh-CN`, `zh-TW`, `ko`, and `pt-BR` stable history; product language
+  `en`, `zh-CN`, `zh-TW`, `ko`, `pt-BR`, and `ja` stable history; product language
   can be switched.
   For the compact update path, use a packaged or fixture updater state with a
   catalogued `availableVersion`.
@@ -809,8 +813,8 @@
   and close behavior by close control, Escape, and backdrop. 3) Force or wait
   for update discovery so status is manual `available`, in-app `downloading`,
   or `downloaded`; inspect the ambient banner and Settings Updates row, then
-  reopen Release notes. 4) Switch UI language to zh-CN, then zh-TW, then ko,
-  then pt-BR and re-inspect without invoking a new check. 5) Repeat the compact
+  reopen Release notes. 4) Switch to zh-CN, zh-TW, ko, pt-BR and ja in turn.
+  Re-inspect both views without a new check. 5) Repeat the compact
   update path with a version absent from the catalog.
 - **Expected**: `UpdateState.releaseNotes` is plain multi-line product
   highlights selected by Main from the shipped-locale catalog — never a
@@ -1164,7 +1168,7 @@
   snapshot. Invalid or unauthorized writes do not mutate or emit. TodoDock
   renders plain text, separates collapsed progress from the current item,
   uses glyph status marks in a flat expanded list, does not take focus,
-  strikes through completed task text, sweeps a light band across the working
+  strikes through completed task text, pulses the opacity of the working
   step's text only (the header line while collapsed, its row while expanded),
   resets expansion on session changes,
   lists every ordered row with the dock's
@@ -1259,8 +1263,11 @@
   ADR 0197 / D603
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native
-  Windows launch remains runner validation (run only in a capable environment when this surface changes)
+- **Status**: Unit/source-contract covered (`auto-update.test.mjs`).
+  `windows-distribution.test.mjs` exercises electron-builder hook resolution
+  with both the repository and desktop workspace roots and verifies actual
+  ASAR update markers. Native Windows packaging and launch remain runner
+  validation (run only in a capable environment when this surface changes)
 
 ## E2E-UPDATE-preference-and-once-only-reminder
 

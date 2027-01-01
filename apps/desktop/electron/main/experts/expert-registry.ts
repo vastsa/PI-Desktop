@@ -15,6 +15,7 @@ import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path
 import {
   EXPERT_AVATAR_MAX_BYTES,
   isValidExpertAvatarPath,
+  resolvePluginLocalizedString,
   type PluginExpertContrib,
   type PluginExpertPrivateToolContrib,
   type PluginExpertRoleGrant,
@@ -279,6 +280,35 @@ function expertContribsOf(loaded: LoadedPlugin): PluginExpertContrib[] {
   return Array.isArray(raw) ? raw : [];
 }
 
+function resolvePluginDisplayName(plugin: LoadedPlugin, locale: string | undefined): string {
+  const i18n = plugin.manifest.i18n;
+  return resolvePluginLocalizedString(
+    {
+      en: i18n?.en?.name?.trim() ?? "",
+      "zh-CN": i18n?.["zh-CN"]?.name?.trim() ?? "",
+    },
+    locale,
+    plugin.manifest.name,
+  );
+}
+
+function expertDisplay(
+  plugin: LoadedPlugin,
+  contrib: PluginExpertContrib,
+  locale: string | undefined,
+) {
+  // Select the contract locale first: partial Expert translations fall back
+  // to the author's flat fields, not to a different translation.
+  const key = resolvePluginLocalizedString({ en: "en", "zh-CN": "zh-CN" }, locale);
+  const copy = contrib.i18n?.[key];
+  const description = copy?.description?.trim() || contrib.description;
+  return {
+    pluginName: resolvePluginDisplayName(plugin, locale),
+    label: copy?.label?.trim() || contrib.label || contrib.id,
+    ...(description ? { description } : {}),
+  };
+}
+
 /**
  * Stable private tool wire name scoped to the plugin + expert (never collides
  * with global tools, and always a valid JS identifier for QuickJS PTC `tools.*`).
@@ -378,6 +408,7 @@ export type ExpertRegistryDeps = {
   pluginActiveInProject: (pluginId: string, projectPath: string | null | undefined) => boolean;
   /** Optional lookup of installed-but-disabled plugin ids so unavailability reason distinguishes uninstalled vs disabled. */
   isPluginInstalledDisabled?: (pluginId: string) => Promise<boolean>;
+  getLocale?: () => string;
 };
 
 export function createExpertRegistry(deps: ExpertRegistryDeps) {
@@ -386,6 +417,7 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
     if (typeof projectPath === "string" && projectPath.trimStart().startsWith("remote-project:")) {
       return [];
     }
+    const locale = deps.getLocale?.();
     const entries: ExpertCatalogEntry[] = [];
     for (const loaded of deps.plugins.listLoaded()) {
       if (loaded.disposing || !loaded.ready || !loaded.permissions.has("agent.expert")) continue;
@@ -399,10 +431,8 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
         const avatarUrl = loadSafeExpertAvatarDataUrl(loaded.path, contrib.avatar);
         entries.push({
           pluginId: loaded.manifest.id,
-          pluginName: loaded.manifest.name,
           expertId: contrib.id,
-          label: contrib.label || contrib.id,
-          ...(contrib.description ? { description: contrib.description } : {}),
+          ...expertDisplay(loaded, contrib, locale),
           ...(avatarUrl ? { avatarUrl } : {}),
           latestVersion: contrib.latest,
           versions: Object.keys(contrib.versions),
@@ -486,11 +516,9 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
     }
 
     const baseModes = normalizeExpertBaseModes(versionSpec.baseModes);
-    const label = contrib.label || contrib.id;
     const avatarUrl = options?.skipAvatar ? undefined : loadSafeExpertAvatarDataUrl(loaded.path, contrib.avatar);
     const meta = {
-      pluginName: loaded.manifest.name,
-      ...(contrib.description ? { description: contrib.description } : {}),
+      ...expertDisplay(loaded, contrib, deps.getLocale?.()),
       ...(avatarUrl ? { avatarUrl } : {}),
     };
     const resolution: Extract<ExpertResolutionStatus, { status: "exact" | "upgraded" }> =
@@ -501,7 +529,6 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
             ...meta,
             expertId: binding.expertId,
             version: picked.version,
-            label,
             baseModes,
           }
         : {
@@ -511,7 +538,6 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
             expertId: binding.expertId,
             fromVersion: picked.fromVersion,
             version: picked.version,
-            label,
             baseModes,
           };
 
@@ -598,7 +624,7 @@ export function createExpertRegistry(deps: ExpertRegistryDeps) {
     return {
       pluginId: resolution.pluginId,
       expertId: resolution.expertId,
-      label: resolution.label,
+      label: resolved.contrib.label || resolved.contrib.id,
       version: resolution.version,
       ...(versionSpec.entry ? { entry: versionSpec.entry } : {}),
       baseModes: resolution.baseModes,

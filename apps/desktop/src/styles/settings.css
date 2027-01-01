@@ -941,23 +941,88 @@
 }
 
 /*
-  Remote hosts: inventory tiles, explicit Add actions with on-demand SSH/Pair
-  forms, and Experimental rows. The form keeps a two-column grid; host cards
-  are inventory rows rather than settings-copy + control.
+  Remote hosts: RACP-WS paired-host inventory, actionable empty-state onboarding
+  with Desktop/pi-host setup guides, and code-first Pair/Edit dialogs.
 */
+.settings-remote-hosts-page {
+  gap: 16px;
+}
+
+.settings-remote-host-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md-plus);
+  font-size: var(--text-sm-plus);
+  line-height: var(--leading-compact);
+}
+
+.settings-remote-host-banner.is-error {
+  color: var(--ds-error);
+  background: color-mix(in oklab, var(--ds-error) 10%, var(--ds-tile));
+}
+
+.settings-remote-host-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-remote-host-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--ds-tile);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+}
+
 .settings-remote-host-list {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .settings-remote-host-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 56px;
+  gap: 14px;
+  min-height: 64px;
   padding: 12px 16px;
   border-radius: var(--radius-md-plus);
   background: var(--ds-tile);
+  border: 1px solid transparent;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.settings-remote-host-card:hover {
+  border-color: var(--ds-border-default);
+}
+
+.settings-remote-host-card.is-legacy {
+  border-color: color-mix(in oklab, var(--ds-warning) 35%, transparent);
+}
+
+.settings-remote-host-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-md);
+  background: var(--ds-raised);
+  color: var(--ds-text-secondary);
+}
+
+.settings-remote-host-card.is-legacy .settings-remote-host-avatar {
+  color: var(--ds-warning);
+  background: color-mix(in oklab, var(--ds-warning) 12%, var(--ds-bg-primary));
 }
 
 .settings-remote-host-empty {
@@ -974,6 +1039,218 @@
   line-height: var(--leading-compact);
 }
 
+.settings-remote-host-onboarding {
+  display: grid;
+  gap: 16px;
+}
+
+.settings-remote-host-hero {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 24px 24px;
+  border-radius: var(--radius-lg, 16px);
+  background: var(--ds-tile);
+  text-align: center;
+}
+
+.settings-remote-host-hero-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.settings-remote-host-hero-glyph {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+  background: var(--ds-raised);
+  color: var(--ds-text-primary);
+  border: 1px solid var(--ds-border-default);
+}
+
+.settings-remote-host-hero-link {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--ds-accent) 14%, var(--ds-tile));
+  color: var(--ds-accent);
+}
+
+.settings-remote-host-hero-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base-plus);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.settings-remote-host-hero-body {
+  margin: 0;
+  max-width: 540px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm-plus);
+  line-height: var(--leading-relaxed);
+  text-wrap: balance;
+}
+
+.settings-remote-host-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.settings-remote-host-guide-section {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-remote-host-guide-heading {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs-plus);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-wide);
+}
+
+.settings-remote-host-guides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-remote-host-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md-plus);
+  background: var(--ds-tile);
+}
+
+.settings-remote-host-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-remote-host-guide-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-raised);
+  color: var(--ds-text-secondary);
+  flex: 0 0 auto;
+}
+
+.settings-remote-host-guide-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm-plus);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-compact);
+}
+
+.settings-remote-host-guide-path {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs-plus);
+  line-height: var(--leading-chat);
+}
+
+.settings-remote-host-guide-foot {
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-start;
+  margin-left: -10px;
+}
+
+.settings-remote-host-command {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: var(--ds-raised);
+  border: 1px solid var(--ds-border-default);
+}
+
+.settings-remote-host-command pre {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-chat);
+  user-select: text;
+}
+
+.settings-remote-host-command-copy {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+}
+
+.settings-remote-host-command-copy:hover {
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+}
+
+.settings-remote-host-guide-disclosure {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-remote-host-guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-md-plus);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.settings-remote-host-guide-toggle:hover {
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
+}
+
+.settings-remote-host-guide-chevron {
+  transition: transform 160ms ease;
+}
+
+.settings-remote-host-guide-chevron.is-open {
+  transform: rotate(180deg);
+}
+
 .settings-remote-host-pulse {
   width: 8px;
   height: 8px;
@@ -982,14 +1259,44 @@
   background: var(--ds-text-muted);
 }
 
+.settings-remote-host-avatar .settings-remote-host-pulse {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ds-tile);
+}
+
 .settings-remote-host-pulse.is-online {
   background: var(--ds-success);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ds-success) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ds-success) 22%, transparent);
+}
+
+@keyframes remote-host-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.settings-remote-host-pulse.is-connecting {
+  background: var(--ds-warning);
+  animation: remote-host-pulse 1.5s ease-in-out infinite;
+}
+
+.settings-remote-host-pulse.is-warning {
+  background: var(--ds-warning);
 }
 
 .settings-remote-host-copy {
   min-width: 0;
   flex: 1;
+}
+
+.settings-remote-host-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .settings-remote-host-name {
@@ -1002,8 +1309,20 @@
   white-space: nowrap;
 }
 
+.settings-remote-host-version {
+  color: var(--ds-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.settings-remote-host-encrypted {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ds-success);
+}
+
 .settings-remote-host-meta {
-  margin-top: 2px;
+  margin-top: 3px;
   overflow: hidden;
   color: var(--ds-text-muted);
   font-family: var(--font-mono);
@@ -1013,15 +1332,69 @@
   white-space: nowrap;
 }
 
+.settings-remote-host-meta.is-warning {
+  font-family: inherit;
+  color: var(--ds-warning);
+}
+
 .settings-remote-host-card-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 0 0 auto;
 }
 
+.settings-remote-host-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.settings-remote-host-icon-btn:hover:not(:disabled) {
+  background: var(--ds-raised);
+  color: var(--ds-text-primary);
+}
+
+.settings-remote-host-icon-btn.is-danger:hover:not(:disabled) {
+  color: var(--ds-error);
+  background: color-mix(in oklab, var(--ds-error) 12%, transparent);
+}
+
+.settings-remote-host-confirm-danger {
+  color: var(--ds-error);
+  border-color: color-mix(in oklab, var(--ds-error) 35%, transparent);
+  background: color-mix(in oklab, var(--ds-error) 10%, var(--ds-bg-primary));
+}
+
+.settings-remote-host-confirm-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--ds-error) 18%, var(--ds-bg-primary));
+}
+
+.settings-remote-host-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes remote-host-spin {
+  to { transform: rotate(360deg); }
+}
+
+.settings-remote-host-icon-btn .is-spinning {
+  animation: remote-host-spin 0.9s linear infinite;
+}
+
 .settings-card-heading-row.settings-remote-host-add-heading {
+  flex-direction: row;
   align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0;
 }
 
 .settings-card-heading-row.settings-remote-host-add-heading .settings-card-heading {
@@ -1039,7 +1412,7 @@
 .settings-remote-host-add-button-content {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .settings-remote-host-add-overlay {
@@ -1049,11 +1422,53 @@
 .settings-remote-host-add-dialog {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: min(100%, 640px);
+  gap: 14px;
+  width: min(100%, 560px);
   max-height: min(90vh, 760px);
   overflow: hidden;
-  padding: 16px;
+  padding: 18px 20px;
+}
+
+.settings-remote-host-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-remote-host-dialog-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-remote-host-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-accent) 12%, var(--ds-tile));
+  color: var(--ds-accent);
+}
+
+.settings-remote-host-dialog-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+}
+
+.settings-remote-host-dialog-close:hover {
+  background: var(--ds-tile);
+  color: var(--ds-text-primary);
 }
 
 .settings-remote-host-add-dialog-title {
@@ -1074,8 +1489,62 @@
 
 .settings-remote-host-form {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   padding: 12px 14px 14px;
+}
+
+.settings-remote-host-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-remote-host-code-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--ds-success) 10%, var(--ds-tile));
+  color: var(--ds-success);
+}
+
+.settings-remote-host-code-preview.is-expired {
+  background: color-mix(in oklab, var(--ds-error) 10%, var(--ds-tile));
+  color: var(--ds-error);
+}
+
+.settings-remote-host-code-preview-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-remote-host-code-preview-endpoint {
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs-plus);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-remote-host-code-preview-note {
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-compact);
+}
+
+.settings-remote-host-code-preview.is-expired .settings-remote-host-code-preview-note {
+  color: var(--ds-error);
+}
+
+.settings-remote-host-inline-error {
+  margin: -4px 0 0;
+  color: var(--ds-error);
+  font-size: var(--text-xs-plus);
 }
 
 .settings-remote-host-add-panel[hidden] {
@@ -1088,37 +1557,24 @@
   gap: 12px;
 }
 
-.settings-remote-host-form-row.is-narrow-port {
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.4fr);
-}
-
-.settings-remote-host-identity-file {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+.settings-remote-host-form-footer {
+  display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.settings-remote-host-identity-file-input {
-  display: none;
-}
-
-.settings-remote-host-form-auth {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
 }
 
 .settings-remote-host-form-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 8px;
 }
 
 @media (max-width: 720px) {
-  .settings-remote-host-form-row,
-  .settings-remote-host-form-row.is-narrow-port {
+  .settings-remote-host-guides,
+  .settings-remote-host-form-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1129,6 +1585,10 @@
   .settings-remote-host-card-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+
+  .settings-remote-host-form-footer {
+    flex-wrap: wrap;
   }
 }
 

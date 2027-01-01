@@ -120,7 +120,9 @@
 - **Preconditions:** Isolated Electron profile with Live Voice initially
   disabled, deterministic local provider/media fixtures, and local work-session
   fixtures. No real account, microphone, speaker, paid endpoint, or user's
-  running Desktop instance is used.
+  running Desktop instance is used. Bring the isolated owner window to the
+  foreground before starting each call: hiding the window releases its
+  microphone and ends the call, even during startup.
 - **Steps:**
   1. Confirm neither Live nor Work Composer icon exists while disabled. Every
      account card shows only its provider picker until that account is bound.
@@ -218,7 +220,9 @@
   are reported honestly. Duplicate provider IDs do not dispatch twice,
   terminal state comes from authoritative backend events, result queries project
   only the exact operation summary, and ending Live does not cancel accepted
-  work. Selection references expose no raw paths or IDs and remain call-scoped.
+  work. Closing or replacing a call while its session lookup is pending must
+  reject the late result, even with identical call and session IDs. Selection
+  references expose no raw paths or IDs and remain call-scoped.
   Automatic feedback and task execution remain separate; a renderer signal is
   not evidence that a person heard the result.
 - **Coverage:** `apps/desktop/test/live-work-scope.test.mjs` covers the fresh
@@ -1246,6 +1250,25 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
   roles. Operating a real window stays manual.
 - **Acceptance:** C, E.
+
+### E2E-RACP-renderer-locales: WebUI and remote controls follow the app language
+
+- **Preconditions:** Isolated Desktop settings and remote host fixtures, plus a
+  paired browser with Full control. No external SSH connection is required.
+- **Steps:** Switch through all shipped languages with LAN and Public WebUI
+  settings and remote host history open. In German, browse a remote folder
+  outside the allowed root. With Traditional Chinese selected, open Settings
+  in the paired browser and navigate to Remote hosts.
+- **Expected:** Both access switches and the reconnect and refresh actions use
+  the selected language without a reload. The folder field and access denial
+  use German. Both the browser’s back link and the host’s reconnect action use
+  Traditional Chinese, not Simplified Chinese or English.
+- **Specs linked:** `04-ux/02-i18n-english-first.md` §6.11.
+- **Acceptance:** A (core shell), E (permissions).
+- **Milestone:** M6+.
+- **Status:** Automated by `lan-webui-settings-user-path.test.mjs`,
+  `remote-project-dialog-user-path.test.mjs`, `pnpm test:e2e:remote-mvp-ui`
+  and `pnpm test:e2e:lan-webui`.
 
 ### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
 

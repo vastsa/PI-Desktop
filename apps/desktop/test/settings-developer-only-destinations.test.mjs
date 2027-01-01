@@ -1,8 +1,9 @@
 /**
  * Developer-only settings destinations are retained in development builds
- * but omitted from packaged builds. Cloud sync and Remote Hosts are
- * Experimental destinations available in every build. Navigation, search,
- * and stale-page handling must honor the same visibility rules.
+ * but omitted from packaged builds. Cloud sync is an Experimental destination
+ * available in every build, and Remote Hosts is a regular System destination
+ * available in every build. Navigation, search, and stale-page handling must
+ * honor the same visibility rules.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -103,7 +104,7 @@ test("Cloud sync is Experimental and available in every build", () => {
   assert.equal(sync?.experimentalBadgeKey, "settings.configSync.experimental");
 });
 
-test("Remote Hosts is Experimental and available in every build", () => {
+test("Remote Hosts is a regular System destination available in every build", () => {
   for (const developerMode of [false, true]) {
     for (const includeDevelopmentOnly of [false, true]) {
       assert.ok(visibleSettingsNav(developerMode, includeDevelopmentOnly)
@@ -113,7 +114,7 @@ test("Remote Hosts is Experimental and available in every build", () => {
   }
   assert.equal(
     SETTINGS_NAV.find((entry) => entry.id === "remoteHosts")?.experimentalBadgeKey,
-    "settings.remoteHosts.experimental",
+    undefined,
   );
 });
 

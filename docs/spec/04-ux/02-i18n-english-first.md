@@ -42,14 +42,26 @@ packages/i18n/src/locales/
 ├── es/index.ts
 ├── fr/index.ts
 ├── ko/index.ts
+├── ja/index.ts
 └── pt-BR/index.ts
 ```
 
 The English catalog is the source type for translated catalogs. A registry in
 `packages/i18n` lists every shipped locale (id, native name, English name).
 Catalog parity and interpolation parity are enforced across every shipped
-locale by automated tests. Adding a locale is a catalog file plus a registry
-row; the language picker reads that registry.
+locale by automated tests. The language picker reads the registry. Each locale
+also needs a renderer loader, a supported `AppSettings.language` value,
+Electron language resources and a matching in-app changelog.
+
+Settings → Appearance → Language lists `日本語` as `Japanese`. Selecting it
+saves `ja` and switches the UI without a reload. Auto maps `ja`, `ja-JP` and
+`ja_JP` to the same catalog. Release notes follow the active language.
+
+Desktop and paired WebUI Settings expose the `lan` and `remote` catalog
+sections as named i18next namespaces (for example, `lan:web.back` and
+`remote:projectFolder`). Only the remaining sections are flattened into
+`translation`. English provides the initial fallback. All three namespaces
+must be available in the selected locale before the language switches.
 
 ## 4. Key conventions
 
@@ -120,3 +132,7 @@ required for flat identity fields.
     Plan/Goal error codes
     have matching keys in every shipped locale; no Chat operating-mode key or
     command is shipped
+11. LAN and Public WebUI controls, pairing warnings, paired Settings navigation,
+    remote host actions, folder labels and errors follow the selected language
+    without a reload. Traditional Chinese uses its own translations rather
+    than Simplified Chinese.

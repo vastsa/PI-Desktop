@@ -152,6 +152,17 @@ record.
 - host/agent spawn, handshake, and unexpected exit;
 - session create/delete;
 - prompt accepted/aborted;
+- `agent.turn.failed` records the failed event's own `turnId` at the top level
+  when provided, never the current session turn as a fallback. For local
+  request preparation, `data.details.source` carries only the fixed diagnostic
+  value specified in [08-error-codes](08-error-codes.md#local-request-preparation-failures),
+  alongside the existing origin, phase, and optional cause name. No prompt,
+  request payload, original exception text, or stack is added; stale events
+  remain unable to finalize a newer turn. The headless Host uses its existing
+  `agent turn failed` message in `logs/pi-host.log`: its `data.turnId` is the
+  event's own identifier, and `data.details` contains only local origin,
+  preparation phase, and an allowlisted source when known. It does not copy
+  arbitrary error details or change turn finalization.
 - failed context compaction: one `session.compaction.failed` record and one
   `session.compaction.request_shape` record per summary request. The failure
   record carries only provider/model identifiers, closed-vocabulary failure

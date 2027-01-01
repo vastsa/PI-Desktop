@@ -5,12 +5,15 @@ import { basename, dirname, extname, join, sep } from "node:path";
 
 import { RacpError } from "@pi-desktop/agent-host";
 import { isSvgAttachment, probeImageDimensions, type AgentPromptAttachment, type RacpAttachment } from "@pi-desktop/shared";
+import { resolveRealPathWithinRoot } from "./workspace-files.js";
 
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PASSIVE_EXTENSIONS = new Set([".txt", ".md", ".csv", ".tsv", ".json", ".log", ".pdf"]);
 /** Files the Host itself reads, by content; the name is only a label. */
 const HOST_EXTENSIONS = new Set([".md", ".markdown", ".piplug", ".zip"]);
 const BLOB_REF = /^attachments\/[0-9a-f]{64}$/;
+/** Session-scoped scratch files (e.g. generated images) streamed in chunks like attachments. */
+const SCRATCH_BLOB_REF = /^scratch\/([A-Za-z0-9_-]{1,128})\/([^\0\\]+)$/;
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf",
   ".txt": "text/plain", ".log": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".tsv": "text/tab-separated-values",
@@ -255,12 +258,22 @@ export class AttachmentUploads {
   }
 }
 
-/** Read part of a stored attachment. `ref` is the content address a transcript carries, never a path. */
+/** Read part of a stored attachment or session scratch file (`attachments/<sha256>` or `scratch/<sessionId>/<rel>`). */
 export async function readAttachmentBlob(
   dataDir: string, ref: string, offset: number, length: number,
 ): Promise<{ data: string; sizeBytes: number; eof: boolean }> {
-  if (!BLOB_REF.test(ref)) throw new RacpError("INVALID_ARGUMENT", "invalid blob reference");
-  const path = join(dataDir, ref);
+  let path: string;
+  if (BLOB_REF.test(ref)) {
+    path = join(dataDir, ref);
+  } else {
+    const scratch = SCRATCH_BLOB_REF.exec(ref);
+    if (!scratch || /(?:^|\/)\.\.(?:\/|$)/.test(scratch[2]!)) {
+      throw new RacpError("INVALID_ARGUMENT", "invalid blob reference");
+    }
+    const resolved = await resolveRealPathWithinRoot(join(dataDir, "scratch", scratch[1]!), scratch[2]!);
+    if (!resolved) throw new RacpError("NOT_FOUND", "the blob does not exist");
+    path = resolved;
+  }
   const info = await stat(path).catch(() => null);
   if (!info?.isFile()) throw new RacpError("NOT_FOUND", "the blob does not exist");
   const file = await open(path, "r");

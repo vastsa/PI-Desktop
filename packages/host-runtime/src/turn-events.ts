@@ -216,16 +216,26 @@ export class TurnEventPipeline {
           this.checkpointer.observe({ sessionId, turnId: envelope.turnId ?? turnId, message });
         }
         return;
-      case "error":
+      case "error": {
+        // Only the fixed preparation provenance may be added to the Host log;
+        // arbitrary sidecar error details can carry private request content.
+        const details = event.error.details as { origin?: unknown; phase?: unknown; source?: unknown } | undefined;
+        const source = event.error.code === "INTERNAL" &&
+          details?.origin === "local" && details.phase === "request-preparation" &&
+          (details.source === "system-transcript-write" || details.source === "plugin-authorization" || details.source === "adapter-request-preparation")
+          ? details.source : undefined;
         this.options.log("error", "agent turn failed", {
           sessionId,
+          turnId: envelope.turnId,
           code: event.error.code,
           message: event.error.message,
           retriable: event.error.retriable,
+          ...(source ? { details: { origin: "local", phase: "request-preparation", source } } : {}),
         });
         if (this.options.ownership.isStaleTerminalEvent(envelope)) return;
         void finish(event.error.code === "TURN_ABORTED" ? "aborted" : "error", event.error.code);
         return;
+      }
       case "agent_end":
         if (this.options.ownership.isStaleTerminalEvent(envelope)) return;
         void finish("completed", undefined);

@@ -248,12 +248,6 @@ const calls = [
   ["configSync/restore", { input: { revisionId: "r", acknowledgePropagation: true } }],
   ["configSync/changePassword", { input: { currentPassword: SENTINEL, newPassword: SENTINEL } }],
   ["configSync/disconnect", {}],
-  ["remoteHost/list", {}],
-  ["remoteHost/pair", { input: { url: "wss://box.example", pairingToken: SENTINEL, label: "Box" } }],
-  ["remoteHost/pair", { input: { url: `aiuo://pair#${SENTINEL}`, pairingToken: "", label: "Box" } }],
-  ["remoteHost/bootstrap", { input: { host: "box", label: "Box", password: SENTINEL } }],
-  ["remoteHost/reconnect", { hostKey: "box" }],
-  ["remoteHost/remove", { hostKey: "box" }],
   ["projectGroup/create", { name: "A", folders: ["/work/a"] }],
   ["projectGroup/rename", { groupId: "g", name: "B" }],
   ["projectGroup/update", { groupId: "g", name: "B", folders: ["/work/a"], primary: "/work/a" }],
@@ -274,13 +268,6 @@ const calls = [
   ["voice/downloadModel", { modelId: "m" }],
   ["voice/deleteModel", { modelId: "m" }],
   ["voice/updateSettings", { settings: {} }],
-  ["remoteHost/projects", { hostKey: "box" }],
-  ["remoteHost/browseProjects", { hostKey: "box", path: "/srv" }],
-  ["remoteHost/registerProject", { hostKey: "box", path: "/srv/a" }],
-  ["remoteHost/sessions", { hostKey: "box" }],
-  ["remoteHost/createSession", { hostKey: "box", projectId: "p" }],
-  ["remoteHost/syncProviders", { hostKey: "box", providerIds: ["p1"], setDefault: false }],
-  ["projectGroup/createRemote", { hostKey: "box", name: "A", path: "/srv/a" }],
   ["browser/getPages", { sessionId: "s-a1" }],
   ["browser/getFrame", { sessionId: "s-a1", tabId: "tab-1" }],
   ["browser/navigate", { sessionId: "s-a1", url: "http://localhost:3000/" }],
@@ -704,7 +691,8 @@ test("the browser's pages call only what the bridge carries or hide it", async (
     .map(([body, name]) => [name, [...body.matchAll(/IPC\.invoke\.(\w+)/g)].map((match) => match[1])]));
   /** Behind `isRemoteClient()`, or on a destination the browser does not list. */
   const hidden = new Set(["appOpenFeedback", "closeBehaviorGet", "closeBehaviorSet", "devtoolsToggle", "logOpenFolder", "pluginCreateFromTemplate", "pluginImportExtension", "pluginLoadDev",
-    "pluginLoadDevConfirm", "pluginOpenPanel", "pluginScenicThemesSetBlur", "skillReveal", "startupAnimationOpenFolder", "startupAnimationStatus", "storageChoose", "storageMigrate", "subagentReveal",
+    "pluginLoadDevConfirm", "pluginOpenPanel", "pluginScenicThemesSetBlur", "remoteHostList", "remoteHostPair", "remoteHostReconnect", "remoteHostRemove", "remoteHostUpdate",
+    "skillReveal", "startupAnimationOpenFolder", "startupAnimationStatus", "storageChoose", "storageMigrate", "subagentReveal",
     "subagentSkillPreview", "windowControl"]);
   const missing = new Set();
   for (const pattern of ["pages/{PluginsPage,ScheduledPage}.tsx", "features/{plugins,scheduled}/*.{ts,tsx}", "features/settings/**/*.{ts,tsx}", "components/{settings,plugins}/*.{ts,tsx}", "components/Project*Dialog.tsx", "webui/*.{ts,tsx}"]) {

@@ -108,6 +108,9 @@ unambiguous issue number for this repository.
   reproduce it or cite concrete code/spec evidence. For a feature or
   improvement, confirm the requested behavior is actually missing or incomplete
   and in scope.
+- Classify a bug report as a confirmed regression, confirmed existing defect,
+  already fixed, expected behavior, environment-specific failure, or
+  insufficient evidence.
 - Do not start implementation until verification confirms the problem exists.
 - If the problem does not exist (already fixed, invalid, or a
   misunderstanding): comment with the verification evidence and close the issue
@@ -321,6 +324,17 @@ Every change follows this sequence. Steps may be iterated if the implementation 
   content differs from the commit the gate ran on. Otherwise the recorded
   result stands.
 
+### Dependency audit
+
+`.github/workflows/dependency-audit.yml` runs daily, on manual dispatch,
+and on PRs changing either lockfile, `pnpm-workspace.yaml`, the audit script,
+its tests or the workflow. Run `pnpm check:advisories` and `cargo audit` to
+reproduce the checks. The npm check uses the public npm registry, not a mirror.
+High and critical npm advisories fail the check unless explicitly reviewed.
+Only high-severity, development-only findings matching the reviewed package,
+version and advisory ID may be exempted. Remove exceptions as soon as the
+finding disappears. New advisories do not block unrelated pull requests.
+
 ### Marketplace/update diagnosis gate
 
 Plugin update incidents require an evidence-first prompt flow before code
@@ -334,8 +348,8 @@ changes:
    host version comparison, IPC propagation, or renderer presentation.
 4. Run `pnpm check:marketplace -- --url <catalog-url> --plugin <id>`. Missing
    `shasum`, `url`, positive `sizeBytes`, or `permissions`, or a catalog
-   `author` that is not a string (for example `{ name, url }` copied from a
-   plugin manifest), is a release-data failure, not evidence of a stale
+   `author` that is missing, blank or not a string (for example `{ name, url }`
+   copied from a plugin manifest), is a release-data failure, not evidence of a stale
    renderer. Incomplete releases remain non-installable.
 5. Reproduce with a fixture containing unsorted versions and incomplete
    metadata before changing host or renderer code.
@@ -512,6 +526,22 @@ branch refuses to delete. If `git worktree remove` reports the worktree as dirty
 or locked, resolve that state instead of forcing removal, and never remove
 another request's worktree.
 
+A worktree that shares the primary checkout's `node_modules` also shares its
+pnpm bin shims. Shims written from inside the worktree record absolute worktree
+paths, so removing the worktree silently breaks `tsc`, `electron`, `vitest`,
+`electron-builder`, and every other package script in the primary checkout.
+Before removing such a worktree, this must print nothing in the primary
+checkout:
+
+```bash
+grep -h "worktrees/" node_modules/.bin/* apps/*/node_modules/.bin/* \
+  packages/*/node_modules/.bin/* | grep -v "^# cmd-shim-target="
+```
+
+If it prints a shim, rewrite it back to the primary checkout path, then verify
+that `tsc --version` and `electron --version` actually run. Never remove the
+worktree first and leave the shared shims dangling.
+
 ---
 
 ## 6. Definition of Done
@@ -637,9 +667,11 @@ This workflow spec itself is accepted when:
 
 ## 9. Issue and PR automation (`@pi`)
 
-The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action)
-at the `v1` tag for mentions and review. Triage pins the action and its
-configuration checker to the same revision; update both together.
+The workflows use [pi-agent-action](https://github.com/Tioit-Wang/pi-agent-action).
+Mentions, review and triage pin it to one commit, and triage pins its
+configuration checker to the same one; update them together. Every workflow that
+holds secrets or write access pins its third-party actions to a commit, with the
+release in a trailing comment so Dependabot can move both.
 Change provider, model and thinking level independently for
 each stage in `.github/pi-models.json`. The endpoint and API style are shared.
 `pricing` lists USD per million tokens per model id from public models.dev

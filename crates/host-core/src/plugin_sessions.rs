@@ -8,7 +8,6 @@
 //! explicit host-created project id is supplied.
 
 use anyhow::{anyhow, Result};
-use chrono::DateTime;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension};
 use serde::Deserialize;
@@ -154,12 +153,9 @@ fn optional_text(value: Option<String>, field: &str, max_chars: usize) -> Result
 }
 
 fn strict_timestamp(value: &str, field: &str) -> Result<(String, i64)> {
-    if value.trim() != value || value.is_empty() {
-        return Err(invalid(format!("{field} must be RFC3339")));
-    }
-    let parsed = DateTime::parse_from_rfc3339(value)
-        .map_err(|_| invalid(format!("{field} must be RFC3339")))?;
-    Ok((value.to_string(), parsed.timestamp_millis()))
+    let ms = crate::timestamps::parse_millis(value)
+        .ok_or_else(|| invalid(format!("{field} must be RFC3339")))?;
+    Ok((value.to_string(), ms))
 }
 
 fn json_depth(value: &Value) -> usize {
@@ -2171,11 +2167,15 @@ mod tests {
         );
 
         let mut invalid = item("bad-time", "2026-01-01T00:00:01Z");
-        invalid["updatedAt"] = json!("not-a-timestamp");
-        assert!(import(&db, "plugin.one", &invalid)
-            .unwrap_err()
-            .to_string()
-            .starts_with("INVALID_PARAMS"));
+        for time in [
+            "not-a-timestamp",
+            "2026-01-01T00:01Z",
+            "2026-01-01T00:01:00Z[UTC]",
+        ] {
+            invalid["updatedAt"] = json!(time);
+            let error = import(&db, "plugin.one", &invalid).unwrap_err();
+            assert!(error.to_string().starts_with("INVALID_PARAMS"), "{time}");
+        }
     }
 
     #[test]

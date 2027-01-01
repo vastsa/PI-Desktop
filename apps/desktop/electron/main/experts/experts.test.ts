@@ -126,6 +126,41 @@ describe("Session Expert Registry & Multi-Version Resolution (D2, D7, D9)", () =
     expect(registry.listLatestExperts("remote-project:host-1:/repo")).toEqual([]);
   });
 
+  it("refreshes draft and bound display text without translating the runtime identity", async () => {
+    const plugin = fakeLoadedPlugin(makePluginDir());
+    plugin.manifest.i18n = { en: { name: "Rust Tools" }, "zh-CN": { name: "Rust 工具" } };
+    const expert = plugin.manifest.contributes!.experts![0];
+    expert.i18n = {
+      en: { label: "Rust Review", description: "Check Rust code" },
+      "zh-CN": { label: "Rust 审查", description: "  " },
+    };
+    let locale = "en";
+    const registry = createExpertRegistry({
+      plugins: { listLoaded: () => [plugin], getLoaded: () => plugin },
+      pluginActiveInProject: () => true,
+      getLocale: () => locale,
+    });
+    const binding = { pluginId: plugin.manifest.id, expertId: expert.id, boundVersion: "1.0.0" };
+    const english = { pluginName: "Rust Tools", label: "Rust Review", description: "Check Rust code" };
+    expect(registry.listLatestExperts()[0]).toMatchObject(english);
+    locale = "zh-Hans";
+    const chinese = { pluginName: "Rust 工具", label: "Rust 审查", description: "Strict Rust expert" };
+    expect(registry.listLatestExperts()[0]).toMatchObject(chinese);
+    const bound = await registry.resolveSessionExpert(binding);
+    if (!bound.ok) throw new Error("Expected a bound expert");
+    expect(bound.resolved.resolution).toMatchObject({ ...chinese, status: "exact", version: "1.0.0" });
+    expect(bound.resolved.contrib.label).toBe("Rust Reviewer");
+    expect(await registry.assembleExpertResources(bound.resolved, "generation")).toMatchObject({
+      label: "Rust Reviewer", systemPrompt: "Legacy v1 prompt", version: "1.0.0",
+    });
+    locale = "zh-TW";
+    expect(await registry.resolveSessionExpert({ ...binding, boundVersion: "1.5.0" })).toMatchObject({
+      resolved: { resolution: { ...english, status: "upgraded", version: "2.0.0" } },
+    });
+    delete expert.i18n.en;
+    expect(registry.listLatestExperts()[0]).toMatchObject({ label: "Rust Reviewer", description: "Strict Rust expert" });
+  });
+
   it("loads safe plugin avatar images into data URIs and rejects unsafe or oversized assets", async () => {
     const dir = makePluginDir();
     mkdirSync(join(dir, "assets"), { recursive: true });

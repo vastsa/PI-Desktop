@@ -265,7 +265,7 @@ export function createWorkspaceAccess(deps: HostOperationsDeps): RacpWorkspaceAc
       .catch(hostError);
     if (!session) throw new RacpError("NOT_FOUND", `session ${sessionId} is unknown`);
     return session;
-  });
+  }, deps.dataDir ? { dataDir: deps.dataDir } : undefined);
 }
 
 export function createHostOperations(

@@ -120,14 +120,9 @@ test("TodoDock uses a quiet disclosure animation and state surfaces", async () =
   assert.match(css, /\.todo-dock-row-completed\s*\{[\s\S]*?color:\s*var\(--ds-text-muted\);/);
   assert.match(css, /\.todo-dock-row-in_progress\s*\{[\s\S]*?font-weight:/);
   assert.doesNotMatch(css, /\.todo-dock-row(?:-completed|-in_progress)?\s*\{[^}]*background:/);
-  // The shimmer is the only motion and it rides the text itself.
-  assert.match(css, /\.todo-dock-shimmer\s*\{[\s\S]*?background-clip:\s*text;/);
-  assert.match(css, /\.todo-dock-shimmer\s*\{[\s\S]*?background-size:\s*200% 100%;/);
-  assert.match(css, /@keyframes todo-dock-shimmer-sweep\s*\{[\s\S]*?background-position:\s*100% 0;/);
-  assert.match(
-    css,
-    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.todo-dock-shimmer\s*\{[\s\S]*?animation:\s*none;[\s\S]*?background-image:\s*none;/,
-  );
+  assert.match(css, /\.todo-dock-shimmer\s*\{[^}]*animation: status-text-pulse 2\.6s/);
+  assert.doesNotMatch(css, /\.todo-dock-shimmer\s*\{[^}]*background-/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.todo-dock-shimmer\s*\{\s*animation: none;/);
   // The expanded list is the scrollport (#1319): bounded height, internal
   // scroll, no chaining into the transcript, and reachable from the keyboard.
   assert.match(

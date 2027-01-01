@@ -69,6 +69,7 @@ function AppPairing({ pairing, localOnly, busy, error, issue, reset }: {
         <span role={uri ? undefined : "status"}>
           {uri ? t("codeExpiresIn", { seconds }) : busy ? t("codeLoading") : !error ? t("codeExpired") : null}
         </span>
+        {uri ? <CopyButton key={uri} text={uri} label={t("copyCode")} /> : null}
         <Button type="button" size="sm" variant="ghost" aria-disabled={busy || undefined} onClick={busy ? undefined : issue}>
           <IconRefresh size={14} aria-hidden="true" />
           {t("newCode")}

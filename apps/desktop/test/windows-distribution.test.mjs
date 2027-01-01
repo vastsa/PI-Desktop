@@ -6,13 +6,25 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const verify = require("../../../scripts/verify-windows-distribution.cjs");
+const verify = require("../build/verify-windows-distribution.cjs");
 const builder = createRequire(require.resolve("electron-builder/package.json"));
 const asar = createRequire(builder.resolve("app-builder-lib/package.json"))("@electron/asar");
+const { resolveFunction } = builder("app-builder-lib/out/util/resolve.js");
 
 test("every Windows build runs the packaged distribution check", async () => {
   const { build } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.equal(require(join(import.meta.dirname, "..", build.afterPack)), verify);
+  const desktopDir = join(import.meta.dirname, "..");
+  const originalCwd = process.cwd();
+  try {
+    // electron-builder resolves relative hooks from the package cwd. Its
+    // workspace discovery can fall back to the desktop project directory.
+    process.chdir(desktopDir);
+    for (const root of [desktopDir, join(desktopDir, "../..")]) {
+      assert.equal(await resolveFunction("module", build.afterPack, "afterPack", root), verify);
+    }
+  } finally {
+    process.chdir(originalCwd);
+  }
 });
 
 test("a Windows package with another target's update marker fails the build", async (t) => {

@@ -244,7 +244,7 @@ pub fn create_grant(
         capture: request.capture,
         remaining_budget: request.action_budget.clamp(1, MAX_ACTION_BUDGET),
         session_id: request.session_id,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: crate::timestamps::utc_now(),
         last_activity: now,
         idle_expiry: request.idle_expiry.clamp(MIN_IDLE_EXPIRY, MAX_IDLE_EXPIRY),
         state: GrantState::Active,

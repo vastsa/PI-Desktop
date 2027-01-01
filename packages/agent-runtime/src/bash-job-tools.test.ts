@@ -368,6 +368,31 @@ describe("buildBashJobTools", () => {
   });
 
   describe("AbortSignal cancellation", () => {
+    it.each(["capabilities", "stop"])("does not dispatch another stop after aborting %s", async (stalled) => {
+      const capabilities = { version: BACKGROUND_JOBS_VERSION, supported: true };
+      let finishRpc!: () => void;
+      let notifyStarted!: () => void;
+      const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
+      const { host, calls } = createMockHost((method) => {
+        if (method !== `backgroundJobs.${stalled}`) return capabilities;
+        return new Promise((resolve, reject) => {
+          finishRpc = stalled === "capabilities"
+            ? () => resolve(capabilities)
+            : () => reject(new Error("late transport failure"));
+          notifyStarted();
+        });
+      });
+      const controller = new AbortController();
+      const pending = getTools(host).bashStop.execute("stop", { id: "job-1" }, controller.signal);
+      await started;
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ errorCode: "TOOL_ABORTED" });
+      finishRpc();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(calls.filter(({ method }) => method === "backgroundJobs.stop"))
+        .toHaveLength(stalled === "capabilities" ? 0 : 1);
+    });
+
     it("rejects immediately with TOOL_ABORTED when signal is already aborted", async () => {
       const { host } = createMockHost(() => new Promise(() => {}));
       const { bashOutput, bashList, bashStop } = getTools(host);

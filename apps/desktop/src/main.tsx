@@ -2,13 +2,11 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
-import { en } from "@pi-desktop/i18n/locales/en";
-import { remoteEn, remoteZh } from "./locales/remote";
-import { lanEn, lanZh } from "./locales/lan";
 import { MAC_TRAFFIC_LIGHT_EDGE_DIP } from "@pi-desktop/shared";
 import { installDevReactMeasureGuard } from "./lib/dev-react-measure-guard";
+import { loadRendererResources } from "./lib/renderer-catalogs";
 import { installScrollbarReveal } from "./lib/scrollbar-reveal";
+import { installStatusMotion } from "./lib/status-motion";
 import "./styles/globals.css";
 
 if (import.meta.env.DEV) {
@@ -39,6 +37,10 @@ if (document.documentElement.dataset.platform === "darwin") {
 // Scrollbars are transparent at rest (base.css); this marks the scrolling
 // element so the thumb shows while it moves, not only under the pointer.
 if (!preview) installScrollbarReveal(document);
+if (!preview && !rendererSurface) {
+  const dispose = installStatusMotion(window);
+  import.meta.hot?.dispose(dispose);
+}
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -82,17 +84,7 @@ async function startRenderer(): Promise<void> {
   await i18n.use(initReactI18next).init({
     lng: "en",
     fallbackLng: "en",
-    resources: {
-      en: {
-        remote: remoteEn,
-        lan: lanEn,
-        translation: flattenCatalog(
-          en as unknown as Record<string, unknown>,
-        ),
-      },
-      "zh-CN": { remote: remoteZh, lan: lanZh },
-      "zh-TW": { remote: remoteZh, lan: lanZh },
-    },
+    resources: await loadRendererResources("en"),
     interpolation: { escapeValue: false },
   });
   document.documentElement.lang = "en";

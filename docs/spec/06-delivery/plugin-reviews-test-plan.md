@@ -33,7 +33,7 @@ row. If a title no longer matches the source, update the row.
 ## 1. Scope and prohibitions
 
 - Task worktree only; no commits, pushes, tags, release, or packaging.
-- Never attach the user's running instance or profile; never use `verify:ui:*`.
+- Never attach the user's running instance or profile.
   The sanctioned pattern is the headless Electron fixtures in §2.5 with isolated
   `userData` profiles under `.cache/`.
 - No broad config or ignore-file changes.

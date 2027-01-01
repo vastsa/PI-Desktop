@@ -22,6 +22,7 @@ const EXPERT_RELEVANT_PLUGIN_REASONS = new Set([
   "scope",
   "hostRestart",
   "restore",
+  "locale",
 ]);
 
 export function isExpertRelevantPluginChange(reason?: string): boolean {

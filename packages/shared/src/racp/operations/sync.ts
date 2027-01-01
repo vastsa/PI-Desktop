@@ -4,10 +4,7 @@ import type {
   ConfigSyncApprovalInput, ConfigSyncChangePasswordInput, ConfigSyncConfigureInput, ConfigSyncHistoryEntry, ConfigSyncProgress,
   ConfigSyncRestoreInput, ConfigSyncState, ConfigSyncTestInput, ConfigSyncTestResult,
 } from "../../types/config-sync.js";
-import type {
-  RemoteHostBootstrapRequest, RemoteHostBootstrapResult, RemoteHostPairRequest, RemoteHostPairResult, RemoteHostSummary,
-} from "../../types/remote-host.js";
-import { EmptyParams, OkResult, strict, typed } from "./common.js";
+import { EmptyParams, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
 /** An object whose shape the Host validates; the wire only bounds what it is. */
@@ -18,7 +15,6 @@ const State = typed<ConfigSyncState>();
 const Path = Type.String({ minLength: 1, maxLength: 4096 });
 const Password = Type.String({ minLength: 1, maxLength: 4096 });
 const Approval = Type.Object({ input: record<ConfigSyncApprovalInput>() }, strict);
-const HostKey = Type.Object({ hostKey: Type.String({ minLength: 1, maxLength: 200 }) }, strict);
 
 /** Configuration sync, for the owner. Keys and passwords are write-only: no state, error or notice carries one. */
 export const configSyncOperations = {
@@ -40,18 +36,4 @@ export const configSyncOperations = {
   "configSync/restore": defineOperation({ ...write, params: Type.Object({ input: record<ConfigSyncRestoreInput>() }, strict), result: State }),
   "configSync/changePassword": defineOperation({ ...write, params: Type.Object({ input: record<ConfigSyncChangePasswordInput>() }, strict), result: State }),
   "configSync/disconnect": defineOperation({ ...write, result: State }),
-};
-
-/** Machines this Host controls in turn. A pairing token or SSH password is write-only. */
-export const remoteHostOperations = {
-  "remoteHost/list": defineOperation({ ...read, result: typed<{ hosts: RemoteHostSummary[] }>() }),
-  "remoteHost/pair": defineOperation({
-    role: "owner", idempotency: "key", params: Type.Object({ input: record<RemoteHostPairRequest>() }, strict), result: typed<RemoteHostPairResult>(),
-  }),
-  /** Installs `pi-host` over SSH from the Host; answers when it is paired. */
-  "remoteHost/bootstrap": defineOperation({
-    role: "owner", idempotency: "key", params: Type.Object({ input: record<RemoteHostBootstrapRequest>() }, strict), result: typed<RemoteHostBootstrapResult>(),
-  }),
-  "remoteHost/reconnect": defineOperation({ ...write, params: HostKey, result: typed<{ host: RemoteHostSummary }>() }),
-  "remoteHost/remove": defineOperation({ ...write, params: HostKey, result: OkResult }),
 };

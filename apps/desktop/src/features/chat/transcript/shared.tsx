@@ -15,6 +15,7 @@ import {
   fileLineLabel,
   formatCompactTokenCount,
   isCertificateVerificationError,
+  isProviderClientRestriction,
 } from "@pi-desktop/shared";
 import { useOpenChatFileRef, useOpenPreviewTarget } from "../../../hooks/use-preview-target";
 import { useChatFileMenu } from "../../../hooks/use-chat-file-menu";
@@ -245,7 +246,9 @@ export function AssistantErrorMessage({ message }: { message: UiMessage }) {
     );
   const localizedKey = certificateFailure
     ? "errors.providerCertificate"
-    : `errors.${error.code}`;
+    : isProviderClientRestriction(error.code, error.message, error.details)
+      ? "errors.providerClientRestriction"
+      : `errors.${error.code}`;
   const localized = t(localizedKey);
   const summary = localized === localizedKey ? t("chat.responseFailed") : localized;
   const configurationError = [

@@ -131,7 +131,7 @@ double-count delegate work, and never treat a failed child as a failed turn.
   and makes a long turn collapsible in one gesture.
 - Fold defaults are uniform across modes, explicit choices survive the thinking
   preference, and reopening a turn restores group defaults and explicit choices.
-- With `showThinking` off only the live whole-run shimmer remains; stored reasoning
+- With `showThinking` off the live label pulses without a moving gradient; stored reasoning
   reappears when it is re-enabled.
 - `transcriptDisplayMode` keeps two layouts with the released `fully-folded`
   default, and reading the mode while rendering repaints immediately.

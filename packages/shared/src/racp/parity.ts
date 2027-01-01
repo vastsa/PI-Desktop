@@ -155,13 +155,6 @@ export const COVERED_CHANNELS = {
   voiceDownloadModel: "voice/downloadModel",
   voiceDeleteModel: "voice/deleteModel",
   voiceUpdateSettings: "voice/updateSettings",
-  remoteHostProjects: "remoteHost/projects",
-  remoteHostBrowseProjects: "remoteHost/browseProjects",
-  remoteHostRegisterProject: "remoteHost/registerProject",
-  remoteHostSessions: "remoteHost/sessions",
-  remoteHostCreateSession: "remoteHost/createSession",
-  remoteHostSyncProviders: "remoteHost/syncProviders",
-  projectGroupCreateRemote: "projectGroup/createRemote",
   composerDropPluginFile: "attachment/create",
   composerPickFiles: "attachment/create",
   composerPickPhotos: "attachment/create",
@@ -264,11 +257,6 @@ export const COVERED_CHANNELS = {
   configSyncChangePassword: "configSync/changePassword",
   configSyncDisconnect: "configSync/disconnect",
   configSyncMapProject: "configSync/mapProject",
-  remoteHostList: "remoteHost/list",
-  remoteHostPair: "remoteHost/pair",
-  remoteHostRemove: "remoteHost/remove",
-  remoteHostBootstrap: "remoteHost/bootstrap",
-  remoteHostReconnect: "remoteHost/reconnect",
   notificationList: "notification/list",
   notificationMarkRead: "notification/markRead",
   notificationMarkAllRead: "notification/markAllRead",
@@ -319,6 +307,10 @@ export const CLIENT_CHANNELS = [
   "voiceStart", "voiceStop", "voiceCancel", "voiceGetState", "voiceGetDevices", "voiceCheckPermission",
   "voiceRequestPermission", "workspaceReviewOpenFile", "worktreeReveal", "composerReferenceResult",
   "composerReadClipboardDirectories", "sessionGetScratchPath",
+  // Each client pairs with and manages its own RACP-WS peer Hosts directly.
+  "remoteHostList", "remoteHostPair", "remoteHostUpdate", "remoteHostRemove", "remoteHostReconnect",
+  "remoteHostProjects", "remoteHostBrowseProjects", "remoteHostRegisterProject",
+  "remoteHostSessions", "remoteHostCreateSession",
 ] as const satisfies readonly InvokeChannel[];
 
 /**
@@ -358,7 +350,6 @@ export const HOST_EVENT_TOPICS = {
   insecureEndpointNotice: "network",
   notificationChanged: "notification",
   sessionsChanged: null,
-  remoteInteractions: "remoteHost",
   modesCatalogChanged: "mode",
   providersOauth: "provider",
   mcpOauth: "mcp",
@@ -386,7 +377,7 @@ export const LOCAL_EVENT_CHANNELS = [
   "pluginViewLayout", "composerReference", "pluginLauncherShown", "pluginViewReveal", "pluginComposerSuggestion",
   "windowMaximized", "windowFullScreen", "windowWorkPanelResize", "lifecycleDialogRequest", "lifecycleDialogDismiss",
   "menuCommand", "traySessionActivated", "notificationActivated", "notificationSound", "voiceStateChanged",
-  "liveVoiceWidgetState", "liveVoiceWidgetAction",
+  "liveVoiceWidgetState", "liveVoiceWidgetAction", "remoteInteractions",
 ] as const satisfies readonly EventChannel[];
 
 type Unclassified<All, Classified> = Exclude<All, Classified> extends never ? true : Exclude<All, Classified>;
