@@ -17,6 +17,7 @@ const localeLoaders: Record<NonEnglishLocale, () => Promise<LocaleModule>> = {
   fr: () => import("@pi-desktop/i18n/locales/fr"),
   ko: () => import("@pi-desktop/i18n/locales/ko"),
   "pt-BR": () => import("@pi-desktop/i18n/locales/pt-BR"),
+  ja: () => import("@pi-desktop/i18n/locales/ja"),
 };
 
 const catalogCache = new Map<AppLocale, Promise<EnglishCatalog>>();

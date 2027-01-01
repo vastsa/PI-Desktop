@@ -13,7 +13,7 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { catalogs } from "@pi-desktop/i18n";
+import { catalogs, supportedLocales } from "@pi-desktop/i18n";
 import { formatSessionLink, isRenderableAttachment } from "@pi-desktop/shared";
 import { splitChatText } from "../src/lib/chat-links.ts";
 import { getExtraMessageAttachments } from "../src/features/chat/transcript/extra-attachments.ts";
@@ -364,9 +364,7 @@ test("the session Copy submenu exposes the link to every reader", () => {
   assert.doesNotMatch(developerBlock, /copy-conversation-id|copy-session-path/);
 });
 test("the reference keys exist in every shipped locale", () => {
-  const locales = Object.keys(catalogs);
-  assert.equal(locales.length, 9, "nine locales ship");
-  for (const code of locales) {
+  for (const { id: code } of supportedLocales) {
     const catalog = catalogs[code];
     for (const [group, key] of [
       ["nav", "copySessionLink"],

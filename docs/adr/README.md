@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| japanese-shell-locale | [Japanese shell locale](japanese-shell-locale.md) | Proposed (#3344) |
 | racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted |
 | racp-embedded-browser | [Use the embedded browser from a paired device](racp-embedded-browser.md) | Accepted |
 | racp-live-voice | [Hold a Live Voice call on a paired device](racp-live-voice.md) | Accepted |

@@ -804,7 +804,7 @@
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
 
 - **Preconditions**: The shipped `packages/shared` CHANGELOG contains aligned
-  `en`, `zh-CN`, `zh-TW`, `ko`, and `pt-BR` stable history; product language
+  `en`, `zh-CN`, `zh-TW`, `ko`, `pt-BR`, and `ja` stable history; product language
   can be switched.
   For the compact update path, use a packaged or fixture updater state with a
   catalogued `availableVersion`.
@@ -813,8 +813,8 @@
   and close behavior by close control, Escape, and backdrop. 3) Force or wait
   for update discovery so status is manual `available`, in-app `downloading`,
   or `downloaded`; inspect the ambient banner and Settings Updates row, then
-  reopen Release notes. 4) Switch UI language to zh-CN, then zh-TW, then ko,
-  then pt-BR and re-inspect without invoking a new check. 5) Repeat the compact
+  reopen Release notes. 4) Switch to zh-CN, zh-TW, ko, pt-BR and ja in turn.
+  Re-inspect both views without a new check. 5) Repeat the compact
   update path with a version absent from the catalog.
 - **Expected**: `UpdateState.releaseNotes` is plain multi-line product
   highlights selected by Main from the shipped-locale catalog — never a

@@ -19,8 +19,11 @@
   to copy, quote or edit its text for resending, and preview images before
   sending. Supported browsers can add WebUI to the home screen.
 
+- Choose 日本語 in Settings → Appearance → Language for a Japanese interface
+  and release notes. Auto also picks Japanese on Japanese systems (#3344).
+
 - LAN and Public WebUI settings, device pairing warnings and remote host
-  controls now follow your chosen language in all nine supported languages.
+  controls now follow your chosen language.
   Traditional Chinese no longer shows Simplified Chinese on these screens.
 
 - In an empty WebUI chat, click the underlined project name or “temporarily”

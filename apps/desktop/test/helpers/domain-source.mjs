@@ -19,15 +19,17 @@ async function sourceFiles(directory) {
   return nested.flat();
 }
 
+function sourceChunk(path, source) {
+  const name = relative(desktopSourceRoot, path).replaceAll("\\", "/");
+  return `\n/* ${name} */\n${source}`;
+}
+
 async function readDomainSource(facadeRelativePath, domainRelativePath) {
   const facade = join(desktopSourceRoot, facadeRelativePath);
   const domainRoot = join(desktopSourceRoot, domainRelativePath);
   const paths = [facade, ...(await sourceFiles(domainRoot))];
   const chunks = await Promise.all(
-    paths.map(async (path) => {
-      const source = await readFile(path, "utf8");
-      return `\n/* ${relative(desktopSourceRoot, path)} */\n${source}`;
-    }),
+    paths.map(async (path) => sourceChunk(path, await readFile(path, "utf8"))),
   );
   return chunks.join("\n");
 }
@@ -46,7 +48,7 @@ function readDomainSourceSync(facadeRelativePath, domainRelativePath) {
   const facade = join(desktopSourceRoot, facadeRelativePath);
   const domainRoot = join(desktopSourceRoot, domainRelativePath);
   return [facade, ...sourceFilesSync(domainRoot)]
-    .map((path) => `\n/* ${relative(desktopSourceRoot, path)} */\n${readFileSync(path, "utf8")}`)
+    .map((path) => sourceChunk(path, readFileSync(path, "utf8")))
     .join("\n");
 }
 
