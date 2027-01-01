@@ -9,7 +9,7 @@
  *      each session's project identity in a mixed batch (no cross-record
  *      overwrite), then a real attach (`session.get`) round-trips.
  *
- *   B. Real paired-host journey: boots the real `pi-host` CLI on loopback with
+ *   B. Real paired-host journey: boots the real `aiuo-host` CLI on loopback with
  *      the same Rust binary, pairs a device over the real RACP-WS socket using
  *      the production Main modules (`exchangePairingToken`,
  *      `createRemoteHostsBoot`), registers two projects, creates sessions,
@@ -268,19 +268,19 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// Phase B — paired-host journey: real pi-host + real Main modules + real RACP
+// Phase B — paired-host journey: real aiuo-host + real Main modules + real RACP
 // ---------------------------------------------------------------------------
 let child = null;
 let piStderr = "";
 function startPairedHost() {
-  const cli = join(root, "apps/pi-host/dist/cli.js");
+  const cli = join(root, "apps/aiuo-host/dist/cli.js");
   const sidecar = join(root, "packages/agent-runtime/dist-bundle/sidecar.js");
   child = spawn(
     process.execPath,
     [
       cli,
       "--data-dir",
-      join(scratch, "pi-host-data"),
+      join(scratch, "aiuo-host-data"),
       "--port",
       "0",
       "--host-core",
@@ -302,17 +302,17 @@ function startPairedHost() {
     let out = "";
     const info = {};
     const timer = setTimeout(
-      () => reject(new Error("pi-host not ready\n" + piStderr.slice(-2000))),
+      () => reject(new Error("aiuo-host not ready\n" + piStderr.slice(-2000))),
       90_000,
     );
     child.stdout.on("data", (chunk) => {
       out += String(chunk);
       for (const line of out.split("\n")) {
-        if (line.startsWith("PI_HOST_READY "))
-          info.ready = JSON.parse(line.slice(14));
-        if (line.startsWith("PI_HOST_PAIRING_TOKEN "))
-          info.pairing = JSON.parse(line.slice(22));
-        if (line.startsWith("PI_HOST_FAILED ")) {
+        if (line.startsWith("AIUO_HOST_READY "))
+          info.ready = JSON.parse(line.slice("AIUO_HOST_READY ".length));
+        if (line.startsWith("AIUO_HOST_PAIRING_TOKEN "))
+          info.pairing = JSON.parse(line.slice("AIUO_HOST_PAIRING_TOKEN ".length));
+        if (line.startsWith("AIUO_HOST_FAILED ")) {
           clearTimeout(timer);
           reject(new Error(line));
         }
@@ -326,7 +326,7 @@ function startPairedHost() {
       clearTimeout(timer);
       reject(
         new Error(
-          `pi-host exited early code=${code}\n${piStderr.slice(-2000)}`,
+          `aiuo-host exited early code=${code}\n${piStderr.slice(-2000)}`,
         ),
       );
     });
@@ -740,7 +740,7 @@ try {
     "phase-b-paired-host-journey",
     false,
     String(error?.stack ?? error) +
-      (piStderr ? `\npi-host stderr: ${piStderr.slice(-1500)}` : ""),
+      (piStderr ? `\naiuo-host stderr: ${piStderr.slice(-1500)}` : ""),
   );
   finish(1);
 } finally {

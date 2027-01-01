@@ -1,29 +1,37 @@
-# Headless Host and experimental remote SSH MVP
+# Headless Host (`aiuo-host`)
 
-`pi-host` coordinates the RACP server, Agent Host, Node Agent runtime, and Rust
+`aiuo-host` coordinates the RACP server, Agent Host, Node Agent runtime, and Rust
 host-core. Only Rust owns SQLite and provider persistence. RACP binds loopback
-unless `--host <address>` is given, which serves the encrypted channel only;
-`pi-host pair` then prints a single-use code for Desktop.
-SSH supplies the network boundary. No internal host-core RPC is exposed.
+unless `--host <address>` is given, which serves the encrypted Noise channel only;
+`aiuo-host pair` then prints a single-use code for Desktop.
+No internal host-core RPC is exposed.
+
+## Quick install on a Linux server
+
+Use the repository's one-click installer script:
+
+```sh
+scripts/install-aiuo-host.sh --systemd --host 0.0.0.0 --port 9443
+aiuo-host pair
+```
+
+Or pass `--version <ver>`, `--mirror <prefix>`, or `--archive <file>` for pinned,
+mirrored, or offline installs.
 
 ## Try the desktop workflow
 
 Use a Desktop and Host bundle built from the same candidate.
 
-1. Open **Settings → Remote Hosts (Experimental)**. Developer mode is not required.
-2. Add an SSH host using your existing SSH key/configuration, or a password
-   with an OpenSSH client supporting forced askpass (including Windows).
-   The server must allow password login. Remote download is preferred; only a
-   classified download failure permits one bounded, locally verified upload.
-   New bundles include Node 22+
-   and do not require remote Node or outbound release access.
+1. Start `aiuo-host --host 0.0.0.0 --port 9443` on the server and run `aiuo-host pair`.
+2. Open **Settings → Remote Hosts**, click **Pair**, and paste the `aiuo://pair#...` code.
 3. Return to Chat home and open **Create project**. Choose the connected Host,
    open the directory-selection dialog, and choose or enter the remote directory.
    Name the project locally, exactly as for a local project. The picker stops at
    the Host's browse root (the login user's home by default). Entering an absolute
-   path does not bypass it. Operators starting `pi-host` themselves can set
-   `--browse-root /srv/projects` or `PI_HOST_BROWSE_ROOT` to a trusted project
-   directory. This replaces the default, not the remote account's OS permissions.
+   path does not bypass it. Operators starting `aiuo-host` themselves can set
+   `--browse-root /srv/projects` or `AIUO_HOST_BROWSE_ROOT` (legacy `PI_HOST_BROWSE_ROOT`
+   is also accepted) to a trusted project directory. This replaces the default, not
+   the remote account's OS permissions.
 4. Use the ordinary project switcher, sidebar and archive. New chats are local
    sessions bound to the remote workspace. Select any configured local model;
    its credentials, model requests, project metadata and transcript stay locally.
@@ -54,8 +62,8 @@ From the repository root, with the existing host toolchain/dependencies:
 pnpm build:js
 pnpm --filter @pi-desktop/agent-runtime bundle
 cargo build -p host-core --locked
-node apps/pi-host/scripts/bundle.mjs --host-core "$PWD/target/debug/pi-desktop-host-core" --out "$PWD/apps/pi-host/dist-bundle/candidate"
-PI_HOST_E2E_BUNDLE="$PWD/apps/pi-host/dist-bundle/candidate" node scripts/e2e-remote-mvp.mjs
+node apps/aiuo-host/scripts/bundle.mjs --host-core "$PWD/target/debug/pi-desktop-host-core" --out "$PWD/apps/aiuo-host/dist-bundle/candidate"
+AIUO_HOST_E2E_BUNDLE="$PWD/apps/aiuo-host/dist-bundle/candidate" node scripts/e2e-remote-mvp.mjs
 node scripts/e2e-remote-mvp-ui.mjs
 PI_HOST_CORE_BINARY="$PWD/target/debug/pi-desktop-host-core" node scripts/e2e-local-agent-remote-tools.mjs
 ```
@@ -94,8 +102,8 @@ replayed. Install a matching Host bundle before using this new workflow.
 ## Legacy remote-Agent provider import operational behavior
 
 The UI sends only IDs to Main. Main sends a version-1 payload over SSH stdin to
-`node "$HOME/.pi-desktop/pi-host/current/pi-host.js" provider-import`. The CLI
-forwards only this operation to the running Host's `pi-host/admin.sock`; it never
+`node "$HOME/.aiuo-host/runtime/current/aiuo-host.js" provider-import`. The CLI
+forwards only this operation to the running Host's `aiuo-host/admin.sock`; it never
 starts a second database writer. Custom data directories use `--data-dir`.
 
 Data directories must be owned by the current user and mode 0700; the socket is

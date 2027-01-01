@@ -1,4 +1,4 @@
-/** A real `pi-host` on this machine's network address, reached by Desktop's own pairing and connection code. */
+/** A real `aiuo-host` on this machine's network address, reached by Desktop's own pairing and connection code. */
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -20,7 +20,7 @@ const { pairDirectHost } = await import("../electron/main/remote/direct-pairing.
 const { RacpClient, base64urlnopad, generateNoiseKeyPair, noiseTransport, parsePairingUri } = await import("@pi-desktop/racp-client");
 
 const root = join(here, "../../..");
-const cli = join(root, "apps/pi-host/dist/cli.js");
+const cli = join(root, "apps/aiuo-host/dist/cli.js");
 const clientInfo = { name: "desktop-e2e", version: "1" };
 const address = Object.values(networkInterfaces()).flat().find((entry) => entry && !entry.internal && entry.family === "IPv4")?.address;
 
@@ -30,11 +30,11 @@ async function startHost(dataDir, port = 0) {
   { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir } });
   let output = "";
   const info = await new Promise((resolve, reject) => {
-    child.once("exit", (code) => reject(new Error(`pi-host exited with ${code}: ${output}`)));
+    child.once("exit", (code) => reject(new Error(`aiuo-host exited with ${code}: ${output}`)));
     child.stdout.on("data", (chunk) => {
       output += chunk;
-      const line = output.split("\n").find((entry) => entry.startsWith("PI_HOST_READY ") && entry.endsWith("}"));
-      if (line) resolve(JSON.parse(line.slice("PI_HOST_READY ".length)));
+      const line = output.split("\n").find((entry) => entry.startsWith("AIUO_HOST_READY ") && entry.endsWith("}"));
+      if (line) resolve(JSON.parse(line.slice("AIUO_HOST_READY ".length)));
     });
   });
   return { port: info.port, hostId: info.hostId, async stop() {
@@ -44,11 +44,11 @@ async function startHost(dataDir, port = 0) {
     const force = setTimeout(() => child.kill("SIGKILL"), 10_000);
     await exited;
     clearTimeout(force);
-    assert.equal(child.signalCode, null, "pi-host did not stop by itself");
+    assert.equal(child.signalCode, null, "aiuo-host did not stop by itself");
   } };
 }
 
-test("Desktop reaches a pi-host over the network without SSH", { timeout: 120_000, skip: !address || process.platform === "win32" }, async (t) => {
+test("Desktop reaches an aiuo-host over the network without SSH", { timeout: 120_000, skip: !address || process.platform === "win32" }, async (t) => {
   // Short on purpose: the Host's admin socket path has a system limit.
   const dataDir = await realpath(await mkdtemp(join(tmpdir(), "pi-direct-")));
   const desktopDir = join(dataDir, "desktop");
@@ -76,7 +76,7 @@ test("Desktop reaches a pi-host over the network without SSH", { timeout: 120_00
   const { stdout } = await promisify(execFile)(process.execPath, [cli, "pair", "--data-dir", dataDir], { env: { ...process.env, HOME: dataDir } });
   const code = parsePairingUri(stdout.trim());
   assert.deepEqual([code.endpoints, code.hostId], [[`ws://${address}:${host.port}/v1/racp/ws`], host.hostId]);
-  assert.equal((await stat(join(dataDir, "pi-host/host-key.json"))).mode & 0o077, 0);
+  assert.equal((await stat(join(dataDir, "aiuo-host/host-key.json"))).mode & 0o077, 0);
 
   const record = await pairDirectHost(code, { label: "Build box", clientInfo });
   await assert.rejects(pairDirectHost(code, { label: "Again", clientInfo }), { code: "REMOTE_AUTH_FAILED" }, "a code works once");
@@ -128,12 +128,12 @@ test("Desktop reaches a pi-host over the network without SSH", { timeout: 120_00
   await assert.rejects(connect({ hostPublicKey: base64urlnopad.encode(generateNoiseKeyPair().publicKey) }), { retriable: false });
 
   // Both sides restart: the Host keeps its key and Desktop its pairing.
-  const key = await readFile(join(dataDir, "pi-host/host-key.json"), "utf8");
+  const key = await readFile(join(dataDir, "aiuo-host/host-key.json"), "utf8");
   await client.close();
   await desktop.closeAll();
   await host.stop();
   host = await startHost(dataDir, host.port);
-  assert.equal(await readFile(join(dataDir, "pi-host/host-key.json"), "utf8"), key);
+  assert.equal(await readFile(join(dataDir, "aiuo-host/host-key.json"), "utf8"), key);
   const reopened = openDesktop();
   await reopened.open();
   const deadline = Date.now() + 20_000;

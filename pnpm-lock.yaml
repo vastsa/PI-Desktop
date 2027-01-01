@@ -199,6 +199,50 @@ importers:
         specifier: workspace:*
         version: link:packages/plugin-devkit
 
+  apps/aiuo-host:
+    dependencies:
+      '@pi-desktop/agent-host':
+        specifier: workspace:*
+        version: link:../../packages/agent-host
+      '@pi-desktop/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
+      '@pi-desktop/host-runtime':
+        specifier: workspace:*
+        version: link:../../packages/host-runtime
+      '@pi-desktop/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@pi-desktop/racp':
+        specifier: workspace:*
+        version: link:../../packages/racp
+      '@pi-desktop/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(vite@7.3.8(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
+    optionalDependencies:
+      node-pty:
+        specifier: 1.1.0
+        version: 1.1.0
+
   apps/desktop:
     dependencies:
       '@picovoice/pvrecorder-node':
@@ -352,50 +396,6 @@ importers:
       zustand:
         specifier: ^5.0.15
         version: 5.0.15(@types/react@19.2.18)(react@19.2.8)
-
-  apps/pi-host:
-    dependencies:
-      '@pi-desktop/agent-host':
-        specifier: workspace:*
-        version: link:../../packages/agent-host
-      '@pi-desktop/agent-runtime':
-        specifier: workspace:*
-        version: link:../../packages/agent-runtime
-      '@pi-desktop/host-runtime':
-        specifier: workspace:*
-        version: link:../../packages/host-runtime
-      '@pi-desktop/plugin-sdk':
-        specifier: workspace:*
-        version: link:../../packages/plugin-sdk
-      '@pi-desktop/racp':
-        specifier: workspace:*
-        version: link:../../packages/racp
-      '@pi-desktop/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
-      ws:
-        specifier: 8.23.4
-        version: 8.23.4
-    devDependencies:
-      '@types/node':
-        specifier: ^24.13.3
-        version: 24.13.3
-      '@types/ws':
-        specifier: ^8.18.1
-        version: 8.18.1
-      esbuild:
-        specifier: ^0.25.12
-        version: 0.25.12
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.11
-        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(vite@7.3.8(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
-    optionalDependencies:
-      node-pty:
-        specifier: 1.1.0
-        version: 1.1.0
 
   docs:
     devDependencies:

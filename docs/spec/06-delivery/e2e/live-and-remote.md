@@ -1386,12 +1386,12 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   callback against a real loopback listener; a real vendor and server stay manual.
 - **Acceptance:** C, E.
 
-### E2E-RACP-direct-host: Reach a pi-host without SSH
+### E2E-RACP-direct-host: Reach an aiuo-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and
-  `pi-host --host <address>` running on the second. Automated on one machine by
+  `aiuo-host --host <address>` running on the second. Automated on one machine by
   `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
-- **Steps:** Run `pi-host pair` and paste the code into **Remote hosts > Pair**.
+- **Steps:** Run `aiuo-host pair` and paste the code into **Remote hosts > Pair**.
   Register a project, open a session and read a file. Pair with the same code
   again. Connect with a plain `ws://` client and with another Host key. Restart
   both sides, then revoke the device.

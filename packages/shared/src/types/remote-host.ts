@@ -1,6 +1,6 @@
 /**
  * Renderer-facing shape of one paired RACP-WS Host (another PI-Desktop or a
- * headless `pi-host`). The device token that authenticates the connection stays
+ * headless `aiuo-host`). The device token that authenticates the connection stays
  * inside Electron main — the renderer only sees the routing key, label,
  * addresses, live connection state, and negotiated RACP metadata.
  *
@@ -33,7 +33,7 @@ export type RemoteHostSummary = {
   endpoints?: string[];
   /** Negotiated server version from `connection/initialize`, when connected. */
   serverVersion?: string;
-  /** Negotiated server kind (e.g. `"desktop"` or `"pi-host"`), when connected. */
+  /** Negotiated server kind (e.g. `"desktop"` or `"aiuo-host"`), when connected. */
   serverKind?: string;
   /** Roles granted to this device by the Host, when connected. */
   roles?: RacpRole[];
@@ -43,7 +43,7 @@ export type RemoteHostSummary = {
 
 /**
  * Input for `remoteHostPair`. Accepts either a full `aiuo://pair#...` Noise
- * pairing code (from PI-Desktop or `pi-host pair`) or a loopback RACP URL
+ * pairing code (from PI-Desktop or `aiuo-host pair`) or a loopback RACP URL
  * paired with a single-use `ppt1.` pairing token.
  */
 export type RemoteHostPairRequest = {

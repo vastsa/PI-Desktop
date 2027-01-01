@@ -58,7 +58,7 @@ describe("RACP-WS handshake and authentication", () => {
     const { client } = await h.connect(OWNER_TOKEN);
     const init = client.initialized as RacpInitializeResult;
     expect(init.protocolVersion).toBe("1.1");
-    expect(init.server.kind).toBe("pi-host");
+    expect(init.server.kind).toBe("aiuo-host");
     expect(init.server.hostId).toBe("host_test");
     expect(init.principal).toEqual({ subject: "dev_owner", roles: ["owner"] });
     expect(init.capabilities.remoteHostProfile).toBe(true);
@@ -408,7 +408,7 @@ describe("RACP 1.1 operation list and compatibility", () => {
       const message = JSON.parse(frame);
       if (message.id === undefined) return;
       const result = message.method === "connection/initialize"
-        ? { ...rest, protocolVersion: "1.0", server: { name: "pi-host", version: "0.25.0", hostId: "host_old" } }
+        ? { ...rest, protocolVersion: "1.0", server: { name: "aiuo-host", version: "0.25.0", hostId: "host_old" } }
         : { sessions: [] };
       host.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
     });

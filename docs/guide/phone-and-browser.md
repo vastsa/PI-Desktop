@@ -84,6 +84,6 @@ also appear there.
 
 ## Remote machines
 
-A machine that runs `pi-host` offers conversations, search, models, skills and change
+A machine that runs `aiuo-host` offers conversations, search, models, skills and change
 review. MCP servers, plugins, vendor accounts, goals, the browser and voice calls need
 PI-Desktop itself, so clients do not show them there.

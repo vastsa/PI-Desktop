@@ -1,4 +1,4 @@
-/** Pairs with any RACP-WS Host (PI-Desktop or `pi-host`) over its Noise channel. */
+/** Pairs with any RACP-WS Host (PI-Desktop or `aiuo-host`) over its Noise channel. */
 import { pairNativeDevice, type NativePairing } from "@pi-desktop/racp-client";
 import type { RemoteHostRecord } from "./remote-host-registry.js";
 

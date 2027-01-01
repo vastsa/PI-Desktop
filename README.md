@@ -397,7 +397,7 @@ You can:
 
 Leave PI-Desktop running and pick up the same work from a phone, tablet, or another computer's browser — via the native **[AIUO Mobile App](https://github.com/AIUO-Net/aiuo-app)** (iOS / Android, end-to-end encrypted RACP over Noise) or directly in the browser on the same network.
 
-* **Native mobile app:** Pair iOS / Android with PI-Desktop or `pi-host` using **[AIUO](https://github.com/AIUO-Net/aiuo-app)** ([Download](https://github.com/AIUO-Net/aiuo-app/releases/latest))
+* **Native mobile app:** Pair iOS / Android with PI-Desktop or `aiuo-host` using **[AIUO](https://github.com/AIUO-Net/aiuo-app)** ([Download](https://github.com/AIUO-Net/aiuo-app/releases/latest))
 * **Browser WebUI:** Turn on **Settings → System → LAN WebUI** — it is off by default
 * Pair a browser by scanning a QR code or entering a one-time 6-digit code
 * Browse, search, and organize projects and sessions

@@ -10,7 +10,7 @@ import { normalizeProjectKey, type LanMeta, type LanOrganizationStore } from "@p
  * each other see one order.
  */
 export function createFileOrganization(dataDir: string): LanOrganizationStore {
-  const directory = join(dataDir, "pi-host");
+  const directory = join(dataDir, "aiuo-host");
   const path = join(directory, "organization.json");
   let meta: LanMeta | null = null;
   const load = (): LanMeta => {

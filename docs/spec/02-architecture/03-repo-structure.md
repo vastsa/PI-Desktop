@@ -9,7 +9,7 @@ Two workspaces share one repository: pnpm owns every JavaScript package
 ```text
 PI-Desktop/
 ├── apps/
-│ ├── pi-host/                # headless host CLI and remote control server
+│ ├── aiuo-host/              # headless host CLI and remote control server
 │ └── desktop/                # Electron product shell
 │   ├── electron/
 │   │ ├── main/               # main process, one module per concern
@@ -98,7 +98,7 @@ Product entry:
 - plugin runtime, panels, and views
 - packaging configuration
 
-### `apps/pi-host`
+### `apps/aiuo-host`
 Headless product entry:
 - runs the RACP server, Agent Host, sidecar and Rust host without Electron
 - keeps persistence and provider credentials in host-core
