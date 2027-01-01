@@ -47,6 +47,24 @@ describe("classifyAgentError", () => {
     },
   );
 
+  it.each(["system-transcript-write", "plugin-authorization", "adapter-request-preparation"])(
+    "retains the fixed preparation source %s through classification", (source) => {
+      const errorDetails = { code: "LOCAL_REQUEST_ERROR", phase: "request-preparation", source, message: "synthetic private prompt", causeName: "Error" };
+      const classified = classifyAgentError({ role: "assistant", stopReason: "error", errorDetails });
+      expect(classified.details).toEqual({ origin: "local", phase: "request-preparation", source, causeName: "Error" });
+      expect(JSON.stringify(classified)).not.toContain("synthetic private prompt");
+    },
+  );
+
+  it("omits unknown source strings and sources on other local phases", () => {
+    for (const [phase, source] of [["request-preparation", "synthetic private path"], ["context-validation", "plugin-authorization"], ["request-preparation", undefined]]) {
+      const classified = classifyAgentError({ role: "assistant", stopReason: "error", errorDetails: { code: "LOCAL_REQUEST_ERROR", phase, source } });
+      expect(classified).toMatchObject({ code: "INTERNAL", retriable: false, details: { origin: "local", phase } });
+      expect(classified.details).not.toHaveProperty("source");
+      expect(JSON.stringify(classified)).not.toContain("synthetic private path");
+    }
+  });
+
   it("requires the complete local marker, never error names or wording", () => {
     for (const error of [
       new TypeError("fetch failed"),

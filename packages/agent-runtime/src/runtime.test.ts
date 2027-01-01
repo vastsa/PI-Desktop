@@ -1317,7 +1317,7 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+  it.each(["missing", "host throws", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
     const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
     const entry = join(root, "rules.mjs");
     await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
@@ -1326,9 +1326,10 @@ describe("foreground cache warming through the normal turn", () => {
     const runtime = createRuntime({
       onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
       trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
-      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
-        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
-      }),
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => {
+        if (condition === "host throws") throw new Error("synthetic private authorization details");
+        return { contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one" };
+      },
     });
     const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
       const events = createAssistantMessageEventStream();
@@ -1342,10 +1343,11 @@ describe("foreground cache warming through the normal turn", () => {
     try {
       await runtime.loadTrustedExtensions();
       await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
-      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(stream).toHaveBeenCalledTimes(condition === "revoked on retry" ? 1 : 0);
       expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
-        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation", source: "plugin-authorization" }) }),
       }));
+      expect(JSON.stringify(onEvent.mock.calls)).not.toContain("synthetic private authorization details");
     } finally {
       await runtime.dispose();
       await rm(root, { recursive: true, force: true });

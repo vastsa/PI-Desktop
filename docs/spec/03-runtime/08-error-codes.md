@@ -596,7 +596,12 @@ are flattened to text. Diagnostics may retain the cause type, but must not
 copy request content, search results, credentials or arbitrary cause messages
 into the UI. Do not identify these failures by matching an exception sentence
 or by treating all JavaScript `TypeError`s alike: fetch transport failures
-retain the existing network/retry and cancellation behavior.
+retain the existing network/retry and cancellation behavior. For the `request-preparation` phase, optional `details.source` is a closed diagnostic
+vocabulary: `system-transcript-write`, `plugin-authorization`, or
+`adapter-request-preparation`. It is explicitly marked at the failure site and
+preserved through Pi's error metadata. Unknown or absent sources are omitted;
+no raw cause text is used to infer a source. These values never change retry,
+cancellation, authorization, or the user-facing error summary.
 
 Restored-history validation may fail before a runtime stream exists. In that case
 the existing RPC error `data` carries `errorCode`, `retriable: false`, and safe
