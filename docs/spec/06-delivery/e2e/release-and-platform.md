@@ -1263,8 +1263,11 @@
   ADR 0197 / D603
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native
-  Windows launch remains runner validation (run only in a capable environment when this surface changes)
+- **Status**: Unit/source-contract covered (`auto-update.test.mjs`).
+  `windows-distribution.test.mjs` exercises electron-builder hook resolution
+  with both the repository and desktop workspace roots and verifies actual
+  ASAR update markers. Native Windows packaging and launch remain runner
+  validation (run only in a capable environment when this surface changes)
 
 ## E2E-UPDATE-preference-and-once-only-reminder
 

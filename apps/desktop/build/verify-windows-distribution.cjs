@@ -16,7 +16,7 @@ module.exports = async function verifyWindowsDistribution({ appOutDir, electronP
   if (expected.length === 0) return;
 
   // electron-builder owns the asar version that wrote the archive.
-  const desktop = createRequire(path.join(__dirname, "../apps/desktop/package.json"));
+  const desktop = createRequire(path.join(__dirname, "../package.json"));
   const builder = createRequire(desktop.resolve("electron-builder/package.json"));
   const asar = createRequire(builder.resolve("app-builder-lib/package.json"))("@electron/asar");
   const archive = path.join(appOutDir, "resources", "app.asar");

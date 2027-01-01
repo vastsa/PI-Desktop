@@ -593,8 +593,10 @@ pnpm's leading `--` so electron-builder sees the architecture, macOS signing
 and notarization options, and Windows distribution flags. On Windows, the
 `package.json` inside each `resources/app.asar` must report `installed` for
 NSIS, `zip` for the portable ZIP, and `portable` for the standalone portable
-EXE. The `afterPack` hook `scripts/verify-windows-distribution.cjs` reads that
-value from every packed archive and fails the build on a mismatch.
+EXE. The `afterPack` hook `apps/desktop/build/verify-windows-distribution.cjs` reads
+that value from every packed archive and fails the build on a mismatch. Keep
+the hook inside the desktop project so electron-builder can resolve it even
+when workspace detection falls back to the desktop directory.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64
