@@ -3,6 +3,7 @@ import { RacpError } from "@pi-desktop/agent-host";
 import type { RacpDeviceAccess, RacpHostOperations } from "@pi-desktop/racp";
 import {
   IPC,
+  RACP_WS_PATH,
   type LanAdminAction,
   type LanAdminView,
   type LanInterface,
@@ -87,21 +88,44 @@ export function createLanWebUiService(deps: {
       setRoles: async (deviceId, roles) => listenerOf(deviceId).setRoles(localId(deviceId), roles),
     },
     revokeDevice: async (deviceId) => listeners().some((entry) => entry.revoke(localId(deviceId))),
-    // Apps pair on the LAN listener; the public one serves the same devices.
+    // Either listener (LAN or Public) may hold paired Noise apps and pending app pairings.
     apps: {
-      authenticate: (token) => server?.authenticateApp(token) ?? null,
+      authenticate: (token) => {
+        for (const entry of listeners()) {
+          const match = entry.authenticateApp(token);
+          if (match) return match;
+        }
+        return null;
+      },
       pair: async (tokenHash, label, roles) => {
-        if (!server) throw new RacpError("PAIRING_FAILED", "the listener is off");
-        return server.pairApp(tokenHash, label, roles);
+        for (const entry of listeners()) {
+          if (entry.hasAppPairing(tokenHash)) return entry.pairApp(tokenHash, label, roles);
+        }
+        throw new RacpError("PAIRING_FAILED", "the pairing code was already used or has expired");
       },
     },
   });
+  const resetAllApps = () => {
+    for (const entry of listeners()) entry.resetApps(false);
+    racp?.rotateAppKey();
+  };
   const publicAccess: ReturnType<typeof createPublicWebUi> = createPublicWebUi({
     racp,
     dataDir: deps.dataDir, assets: deps.assets, onChange: notifyAdmin,
     disposing: () => disposal !== null,
     warn: (code) => deps.log("warn", "public webui action failed", { code }),
     now: deps.now,
+    lanEndpoint: () => {
+      const origin = server?.origin();
+      if (!origin) return null;
+      try {
+        const parsed = new URL(origin);
+        return parsed.hostname === "127.0.0.1" ? null : `ws://${parsed.host}${RACP_WS_PATH}`;
+      } catch {
+        return null;
+      }
+    },
+    onResetAppKey: resetAllApps,
   });
 
   function save(state: LanSavedState) {
@@ -218,7 +242,7 @@ export function createLanWebUiService(deps: {
           break;
         case "resetAppKey":
           if (!server) throw new LanError(409, "NOT_RUNNING");
-          server.resetApps();
+          resetAllApps();
           break;
         case "revoke":
           server?.revoke(String(action.id));

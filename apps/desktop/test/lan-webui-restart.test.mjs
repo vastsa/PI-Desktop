@@ -198,6 +198,13 @@ test("public access accepts changing HTTPS hosts but isolates sessions, credenti
   assert.equal((await lan.restart()).publicAccess.running, true);
   assert.equal((await call("/session", { cookie: beforeRestart })).status, 401);
   assert.equal((await login(replacement, "new.example")).status, 200);
+  // Persisted publicUrl and Noise app devices survive a restart while browser sessions do not.
+  const issued = await lan.admin({ kind: "public", action: "issueAppPairing", publicUrl: "pi.example.com" });
+  assert.equal(issued.publicAccess.publicUrl, "https://pi.example.com");
+  const afterUrlRestart = await lan.restart();
+  assert.equal(afterUrlRestart.publicAccess.publicUrl, "https://pi.example.com");
+  assert.equal(afterUrlRestart.publicAccess.appPairing, null);
+  assert.deepEqual(afterUrlRestart.publicAccess.devices, []);
   await lan.admin({ kind: "public", action: "stop" });
   assert.equal((await lan.restart()).publicAccess.enabled, false);
   await assert.rejects(readFile(lan.publicFile), { code: "ENOENT" });

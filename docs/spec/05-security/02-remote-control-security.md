@@ -513,9 +513,21 @@ below are unchanged; the proxy must also forward WebSocket upgrades.
   first), and cleared by a restart or password change.
 - Issue an opaque `__Host-pi_web` cookie with Secure, HttpOnly, SameSite=Strict
   and Path=/, bound server-side to the login authority. Require a CSRF token
-  on authenticated writes. Keep only in-memory public sessions, for at most
-  12 hours. Revoke streams with the session. Rotation invalidates outstanding
-  logins and all public sessions without affecting LAN devices.
+  on authenticated writes. Keep browser sessions in memory only, for at most
+  12 hours. Revoke streams with the session. Password rotation invalidates
+  outstanding browser logins and all browser sessions without affecting LAN
+  devices or Noise-paired phone apps.
+- Public WebUI MAY also pair native apps directly over the same loopback
+  listener without enabling LAN WebUI. The user supplies their public HTTPS
+  domain/origin (HTTP and `ws://` URLs are rejected); Desktop encodes
+  `wss://<host>/v1/racp/ws` (plus the LAN endpoint as fallback when LAN WebUI
+  is also running) into the single-use `aiuo://pair#...` QR code. Native app
+  upgrades on `GET /v1/racp/ws` require the proxy headers (`X-Forwarded-Proto: https`
+  and valid `Host`) and authenticate inside the Noise channel using Desktop's
+  sealed Host key and a single-use pairing token or device token. Persisted
+  device records in `public-webui.json` hold only Noise `kind: "app"` devices
+  (hashed tokens, never browser cookies); resetting the Host key revokes all
+  paired apps across both LAN and Public listeners.
 - Apply the same local-project, attachment and permission boundaries as the
   LAN WebUI. Public devices hold the same roles; Desktop
   may lower one per session. Auto remains subject to Desktop policy.
