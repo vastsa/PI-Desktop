@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { repositoryRoot, resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 const root = repositoryRoot();
 const appDir = join(root, "apps/desktop");
@@ -360,7 +360,7 @@ const { app, BrowserWindow } = require("electron");
 const { join } = require("node:path");
 app.setPath("userData", join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, useContentSize: true, width: 420, height: 520,
+  const win = new BrowserWindow({ show: ${showFrameFixture}, useContentSize: true, width: 420, height: 520,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
   win.webContents.on("console-message", (event) => { if (event.level === "error") console.error(event.message); });
   try {
