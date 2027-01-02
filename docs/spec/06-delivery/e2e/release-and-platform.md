@@ -1302,7 +1302,9 @@
   cancellation token only after Manual is selected. Switch back to Automatic
   before cancellation finishes and verify the same version downloads again
   after cleanup; late progress/completion from the cancelled transfer must
-  not enable installation.
+  not enable installation. Repeat on Windows with a differential HTTP 206
+  response stalled after the first chunk. The client must close the range
+  without another byte from the server and stage the same release on retry.
   8) After a download completes, switch to Manual and back to Automatic.
   Verify an already-settled download does not block retry, the verified cached
   installer is reused, and Restart to update hands it to the native installer.

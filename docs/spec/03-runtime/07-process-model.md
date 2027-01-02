@@ -372,8 +372,7 @@ the next launch rather than changing the NSIS installer or writing into
   sets `allowPrerelease = true` with an explicit `beta` channel and checks
   eligible Atom entries in feed order. A `beta*.yml` 404 falls back to the same
   tag's `latest*.yml`. Only a second 404 advances to the next entry.
-  If none has a manifest, the check still fails. Remove the pinned
-  `electron-updater@6.8.9` patch once upstream supports this discovery behavior.
+  If none has a manifest, the check still fails.
   Both channels set `allowDowngrade = false` after assigning the channel because
   electron-updater's setter enables downgrades and Host data does not migrate
   backwards. Switching to Manual cancels an in-flight
@@ -381,7 +380,10 @@ the next launch rather than changing the NSIS installer or writing into
   preference changes, without dismissing the version. Switching back to
   Automatic waits for cancellation cleanup before downloading that same
   version again. Cancellation also aborts the active HTTP request, including
-  a redirected download. The pinned `builder-util-runtime@9.7.0` patch wires
+  a redirected download. A stalled differential range must abort without
+  waiting for another chunk or falling back to a full download. Retire the
+  `electron-updater@6.8.9` patch once upstream covers both range cancellation
+  and the beta feed fallback above. The pinned `builder-util-runtime@9.7.0` patch wires
   its existing cancellation callback to the request's abort operation; remove
   it once an upstream dependency version provides that behavior.
   Defaults are Automatic for Windows NSIS, packaged macOS,
