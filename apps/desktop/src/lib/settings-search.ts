@@ -240,6 +240,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.importSourceCodex",
       "settings.importSourcePi",
       "settings.importSourceCcSwitch",
+      "settings.importSourceWorkBuddy",
+      "settings.importSourceDeepSeekHarness",
     ],
   },
   {
@@ -266,6 +268,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.importSkillFromTools",
       "settings.importAgentSkillsTitle",
       "settings.importAgentSkillsDesc",
+      "settings.importAgentScanSourceWorkBuddyUser",
+      "settings.importAgentScanSourceDeepSeekHarness",
       "settings.capabilityFilterGlobal",
       "settings.capabilityFilterProject",
       "extensions.skills.add",

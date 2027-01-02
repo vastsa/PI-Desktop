@@ -10,7 +10,14 @@ import { promises as fs, type Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type SkillSourceKind = "claude-user" | "claude-project" | "pi-user" | "pi-project";
+export type SkillSourceKind =
+  | "claude-user"
+  | "claude-project"
+  | "workbuddy-user"
+  | "workbuddy-project"
+  | "deepseek-harness"
+  | "pi-user"
+  | "pi-project";
 
 export interface SkillCandidate {
   source: SkillSourceKind;
@@ -230,28 +237,89 @@ function claudeUserDir(home: string): string {
   return path.join(home, ".claude", "skills");
 }
 
+function workBuddyUserDirs(home: string): [string, string] {
+  return [
+    path.join(home, ".workbuddy", "skills"),
+    path.join(home, ".workbuddy-ai", "skills"),
+  ];
+}
+
+function deepSeekHarnessUserDir(home: string, env: NodeJS.ProcessEnv): string {
+  const override = env.DSH_HOME?.trim();
+  const root = override || path.join(home, ".dsh");
+  return path.join(root, "skills");
+}
+
 function piUserDir(home: string, env: NodeJS.ProcessEnv): string {
   const override = env.PI_DESKTOP_AGENTS_DIR;
   if (override && override.trim()) return path.join(override, "skills");
   return path.join(home, ".agents", "skills");
 }
 
+async function scanWorkBuddyUser(
+  home: string,
+): Promise<{ reports: SkillSourceReport[]; candidates: SkillCandidate[] }> {
+  const [primaryDir, intlDir] = workBuddyUserDirs(home);
+  const [primary, intl] = await Promise.all([
+    scanDirectory("workbuddy-user", primaryDir),
+    scanDirectory("workbuddy-user", intlDir),
+  ]);
+  const merged: SkillCandidate[] = [];
+  const seen = new Set<string>();
+  for (const cand of [...primary.candidates, ...intl.candidates]) {
+    if (seen.has(cand.id)) continue;
+    seen.add(cand.id);
+    merged.push(cand);
+  }
+  const reports: SkillSourceReport[] = [primary.report];
+  if (intl.report.exists || intl.report.error) {
+    reports.push(intl.report);
+  }
+  return { reports, candidates: merged };
+}
+
 export async function scanExternalSkills(opts: SkillScanOptions = {}): Promise<SkillScanResult> {
   const home = opts.homeDir ?? os.homedir();
   const env = opts.env ?? process.env;
-  const parts: Array<{ report: SkillSourceReport; candidates: SkillCandidate[] }> = [];
+  const parts: Array<{ reports: SkillSourceReport[]; candidates: SkillCandidate[] }> = [];
 
-  parts.push(await scanDirectory("claude-user", claudeUserDir(home)));
+  const claudeUser = await scanDirectory("claude-user", claudeUserDir(home));
+  parts.push({ reports: [claudeUser.report], candidates: claudeUser.candidates });
   if (opts.projectPath) {
-    parts.push(await scanDirectory("claude-project", path.join(opts.projectPath, ".claude", "skills")));
+    const claudeProject = await scanDirectory(
+      "claude-project",
+      path.join(opts.projectPath, ".claude", "skills"),
+    );
+    parts.push({ reports: [claudeProject.report], candidates: claudeProject.candidates });
   }
-  parts.push(await scanDirectory("pi-user", piUserDir(home, env)));
+
+  parts.push(await scanWorkBuddyUser(home));
   if (opts.projectPath) {
-    parts.push(await scanDirectory("pi-project", path.join(opts.projectPath, ".agents", "skills")));
+    const wbProject = await scanDirectory(
+      "workbuddy-project",
+      path.join(opts.projectPath, ".workbuddy", "skills"),
+    );
+    parts.push({ reports: [wbProject.report], candidates: wbProject.candidates });
+  }
+
+  const dshUser = await scanDirectory(
+    "deepseek-harness",
+    deepSeekHarnessUserDir(home, env),
+  );
+  parts.push({ reports: [dshUser.report], candidates: dshUser.candidates });
+
+  const piUser = await scanDirectory("pi-user", piUserDir(home, env));
+  parts.push({ reports: [piUser.report], candidates: piUser.candidates });
+  if (opts.projectPath) {
+    const piProject = await scanDirectory(
+      "pi-project",
+      path.join(opts.projectPath, ".agents", "skills"),
+    );
+    parts.push({ reports: [piProject.report], candidates: piProject.candidates });
   }
 
   return {
     candidates: parts.flatMap((p) => p.candidates),
-    sources: parts.map((p) => p.report),
+    sources: parts.flatMap((p) => p.reports),
   };
 }

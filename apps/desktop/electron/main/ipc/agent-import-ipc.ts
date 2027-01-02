@@ -35,6 +35,7 @@ export type AgentImportIpcDependencies = {
   refreshUserMcp?: (projectPath?: string | null) => Promise<unknown>;
   invalidateCacheWarming?: () => Promise<void>;
   currentWorkspacePath?: () => string | null;
+  scanMcp?: typeof scanExternalMcp;
 };
 
 export interface SkillImportRunItem {
@@ -247,6 +248,62 @@ function scanErrorReport(error: unknown): ScanErrorReport {
   };
 }
 
+export function mcpCandidateCacheKey(
+  candidate: Pick<McpCandidate, "source" | "id" | "sourcePath">,
+): string {
+  return `${candidate.source}\n${candidate.id}\n${candidate.sourcePath}`;
+}
+
+function sanitizePublicMcpUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (!parsed.host) return undefined;
+    // Expose only scheme + host across IPC; omit userinfo, path tokens,
+    // query parameters, and fragments so secrets never reach the renderer.
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Strip secret-bearing fields (`env`, `headers`, `args`, URL credentials/paths/
+ * queries) before returning MCP scan candidates across IPC to the renderer.
+ * Full resolved configs stay in Electron main and are hydrated on `mcpImportRun`.
+ */
+export function publicMcpCandidate(candidate: McpCandidate): McpCandidate {
+  return {
+    source: candidate.source,
+    sourcePath: candidate.sourcePath,
+    id: candidate.id,
+    rawKey: candidate.rawKey,
+    ...(candidate.label !== undefined ? { label: candidate.label } : {}),
+    ...(candidate.description !== undefined ? { description: candidate.description } : {}),
+    transport: candidate.transport,
+    ...(candidate.command !== undefined ? { command: candidate.command } : {}),
+    ...(candidate.url !== undefined ? { url: sanitizePublicMcpUrl(candidate.url) } : {}),
+    ...(candidate.disabled !== undefined ? { disabled: candidate.disabled } : {}),
+    warnings: [...candidate.warnings],
+  };
+}
+
+function publicMcpImportItem(item: McpImportRunItem): McpImportRunItem {
+  return {
+    source: item.source,
+    sourcePath: item.sourcePath,
+    id: item.id,
+    rawKey: item.rawKey,
+    ...(item.label !== undefined ? { label: item.label } : {}),
+    ...(item.description !== undefined ? { description: item.description } : {}),
+    transport: item.transport,
+    ...(item.command !== undefined ? { command: item.command } : {}),
+    ...(item.url !== undefined ? { url: sanitizePublicMcpUrl(item.url) } : {}),
+    ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+  };
+}
+
 /** Register the four `*importScan` / `*importRun` handlers. */
 export function registerAgentImportIpc({
   registrar,
@@ -255,7 +312,10 @@ export function registerAgentImportIpc({
   refreshUserMcp,
   invalidateCacheWarming,
   currentWorkspacePath,
+  scanMcp = scanExternalMcp,
 }: AgentImportIpcDependencies): void {
+  let scannedMcpCandidates = new Map<string, McpCandidate>();
+
   registrar.handle(
     IPC.invoke.skillImportScan,
     async ({ projectPath }: { projectPath?: string } = {}) => {
@@ -285,8 +345,16 @@ export function registerAgentImportIpc({
     IPC.invoke.mcpImportScan,
     async ({ projectPath }: { projectPath?: string } = {}) => {
       try {
-        return await scanExternalMcp({ projectPath });
+        const scanned = await scanMcp({ projectPath });
+        scannedMcpCandidates = new Map(
+          scanned.candidates.map((cand) => [mcpCandidateCacheKey(cand), cand]),
+        );
+        return {
+          candidates: scanned.candidates.map(publicMcpCandidate),
+          sources: scanned.sources,
+        };
       } catch (error) {
+        scannedMcpCandidates = new Map();
         return scanErrorReport(error);
       }
     },
@@ -296,7 +364,57 @@ export function registerAgentImportIpc({
     const host = getHost();
     if (!host) throw new Error("host unavailable");
     const hostCall: HostCall = (method, params) => host.call(method, params);
-    const result = await runMcpImport(hostCall, payload, invalidateCacheWarming);
+
+    const hydratedItems: McpImportRunItem[] = [];
+    const rejected: McpImportRunResult["failed"] = [];
+    for (const item of payload.items ?? []) {
+      const cached = scannedMcpCandidates.get(mcpCandidateCacheKey(item));
+      if (!cached) {
+        rejected.push({
+          item: publicMcpImportItem(item),
+          error: "candidate was not returned by the latest scan",
+        });
+        continue;
+      }
+      hydratedItems.push({
+        source: cached.source,
+        sourcePath: cached.sourcePath,
+        id: cached.id,
+        rawKey: cached.rawKey,
+        label: cached.label,
+        description: cached.description,
+        transport: cached.transport,
+        command: cached.command,
+        args: cached.args,
+        env: cached.env,
+        url: cached.url,
+        headers: cached.headers,
+        disabled: cached.disabled,
+      });
+    }
+
+    const runResult = await runMcpImport(
+      hostCall,
+      { ...payload, items: hydratedItems },
+      invalidateCacheWarming,
+    );
+    const result: McpImportRunResult = {
+      imported: runResult.imported.map((entry) => ({
+        ...entry,
+        item: publicMcpImportItem(entry.item),
+      })),
+      skipped: runResult.skipped.map((entry) => ({
+        ...entry,
+        item: publicMcpImportItem(entry.item),
+      })),
+      failed: [
+        ...rejected,
+        ...runResult.failed.map((entry) => ({
+          ...entry,
+          item: publicMcpImportItem(entry.item),
+        })),
+      ],
+    };
     if (result.imported.length) {
       if (refreshUserMcp && currentWorkspacePath) {
         await refreshUserMcp(currentWorkspacePath()).catch(() => undefined);

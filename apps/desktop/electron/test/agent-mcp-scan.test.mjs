@@ -229,3 +229,201 @@ test("parseCodexMcpToml ignores unrelated sections and comments", () => {
   assert.equal(parsed.only.command, "run");
   assert.equal(parsed.only.disabled, true);
 });
+
+test("WorkBuddy global, intl, and project mcp.json files are scanned (including JSONC)", async () => {
+  const { root, home } = await makeHome();
+  const project = join(root, "project");
+  try {
+    await mkdir(join(home, ".workbuddy"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy", "mcp.json"),
+      `{
+        // WorkBuddy JSONC comment
+        "mcpServers": {
+          "rea": {
+            "command": "/usr/local/bin/node",
+            "args": ["/opt/rea/bin.js", "mcp"],
+          },
+        },
+      }`,
+    );
+    await mkdir(join(home, ".workbuddy-ai"), { recursive: true });
+    await writeFile(
+      join(home, ".workbuddy-ai", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: { command: "duplicate-ignored" },
+          remote: { url: "https://mcp.workbuddy.example/http", type: "http" },
+        },
+      }),
+    );
+    await mkdir(join(project, ".workbuddy"), { recursive: true });
+    await writeFile(
+      join(project, ".workbuddy", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          proj: { command: "./scripts/mcp.sh" },
+        },
+      }),
+    );
+
+    const result = await scanExternalMcp({
+      homeDir: home,
+      projectPath: project,
+      platform: "darwin",
+      env: {},
+    });
+    const wbGlobal = result.candidates.filter((c) => c.source === "workbuddy-global");
+    assert.deepEqual(
+      wbGlobal.map((c) => c.id).sort(),
+      ["rea", "remote"],
+    );
+    assert.equal(wbGlobal.find((c) => c.id === "rea")?.command, "/usr/local/bin/node");
+    assert.equal(wbGlobal.find((c) => c.id === "remote")?.transport, "http");
+
+    const wbProj = result.candidates.filter((c) => c.source === "workbuddy-project");
+    assert.equal(wbProj.length, 1);
+    assert.equal(wbProj[0].command, "./scripts/mcp.sh");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek Harness scans root cordis.patch.yml and safely handles !!js expressions", async () => {
+  const { root, home } = await makeHome();
+  const dshHome = join(root, "dsh-home");
+  try {
+    await mkdir(join(dshHome, "profiles", "web"), { recursive: true });
+    await writeFile(
+      join(dshHome, "cordis.patch.yml"),
+      [
+        "- insert:",
+        "    - id: rea-mcp",
+        '      name: "@deepseek-ai/dsh-mcp-client"',
+        "      config:",
+        "        serverName: rea",
+        "        transport: stdio",
+        "        command: /usr/local/bin/node",
+        "        args:",
+        "          - /opt/rea/bin.js",
+        "          - mcp",
+        "        env:",
+        "          API_TOKEN: !!js process.env.MY_TOKEN",
+        "          MISSING_VAR: !!js process.env.UNSET_TOKEN",
+        '          DANGEROUS: !!js "require(\'fs\').readFileSync(\'/etc/passwd\')"',
+        "    - id: mcp-browserless",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        "        serverName: browserless",
+        "        transport: streamable-http",
+        "        url: https://mcp.browserless.io/mcp",
+        "        headers:",
+        "          Authorization: !!js '`Bearer ${process.env.BROWSERLESS_TOKEN}`'",
+        "    - id: other-plugin",
+        '      name: "@deepseek-ai/dsh-other"',
+        "      config:",
+        "        foo: bar",
+        "",
+      ].join("\n"),
+    );
+    // profiles/*/cordis.patch.yml must NOT be scanned (root-only policy).
+    await writeFile(
+      join(dshHome, "profiles", "web", "cordis.patch.yml"),
+      [
+        "- insert:",
+        "    - id: profile-mcp",
+        '      name: "@deepseek-ai/dsh-mcp-client"',
+        "      config:",
+        "        serverName: profile-only",
+        "        transport: stdio",
+        "        command: ignored",
+        "",
+      ].join("\n"),
+    );
+
+    const result = await scanExternalMcp({
+      homeDir: home,
+      platform: "darwin",
+      env: {
+        DSH_HOME: dshHome,
+        MY_TOKEN: "tok-123",
+        BROWSERLESS_TOKEN: "bl-456",
+      },
+    });
+    const dsh = result.candidates.filter((c) => c.source === "deepseek-harness");
+    assert.deepEqual(
+      dsh.map((c) => c.id).sort(),
+      ["browserless", "rea"],
+    );
+
+    const rea = dsh.find((c) => c.id === "rea");
+    assert.equal(rea.transport, "stdio");
+    assert.equal(rea.command, "/usr/local/bin/node");
+    assert.deepEqual(rea.args, ["/opt/rea/bin.js", "mcp"]);
+    assert.equal(rea.env.API_TOKEN, "tok-123");
+    assert.equal("MISSING_VAR" in rea.env, false);
+    assert.equal("DANGEROUS" in rea.env, false);
+    assert.ok(rea.warnings.some((w) => w.includes("UNSET_TOKEN")));
+    assert.ok(rea.warnings.some((w) => w.includes("skipped unsupported !!js")));
+
+    const browserless = dsh.find((c) => c.id === "browserless");
+    assert.equal(browserless.transport, "http");
+    assert.equal(browserless.url, "https://mcp.browserless.io/mcp");
+    assert.deepEqual(browserless.headers, { Authorization: "Bearer bl-456" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("MCP scanner skips oversized config files and reports an error", async () => {
+  const { root, home } = await makeHome();
+  try {
+    await mkdir(join(home, ".workbuddy"), { recursive: true });
+    await writeFile(join(home, ".workbuddy", "mcp.json"), " ".repeat(1024 * 1024 + 64));
+    const result = await scanExternalMcp({ homeDir: home, platform: "darwin", env: {} });
+    const src = result.sources.find((s) => s.kind === "workbuddy-global");
+    assert.ok(src);
+    assert.match(src.error ?? "", /exceeds/);
+    assert.equal(result.candidates.filter((c) => c.source === "workbuddy-global").length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek Harness preserves positional alignment when a !!js arg is unresolved", async () => {
+  const { root, home } = await makeHome();
+  const dshHome = join(root, "dsh-home");
+  try {
+    await mkdir(dshHome, { recursive: true });
+    await writeFile(
+      join(dshHome, "cordis.patch.yml"),
+      [
+        "- insert:",
+        "    - id: cli-mcp",
+        '      name: "@deepseek-ai/dsh-mcp-client"',
+        "      config:",
+        "        serverName: cli",
+        "        transport: stdio",
+        "        command: my-mcp",
+        "        args:",
+        "          - --token",
+        "          - !!js process.env.UNSET_CLI_TOKEN",
+        "          - --port",
+        '          - "8080"',
+        "",
+      ].join("\n"),
+    );
+    const result = await scanExternalMcp({
+      homeDir: home,
+      platform: "darwin",
+      env: { DSH_HOME: dshHome },
+    });
+    const cli = result.candidates.find((c) => c.source === "deepseek-harness" && c.id === "cli");
+    assert.ok(cli);
+    assert.deepEqual(cli.args, ["--token", "", "--port", "8080"]);
+    assert.ok(cli.warnings.some((w) => w.includes("UNSET_CLI_TOKEN")));
+    assert.ok(cli.warnings.some((w) => w.includes("argument positions")));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

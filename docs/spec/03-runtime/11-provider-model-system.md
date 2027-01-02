@@ -624,10 +624,17 @@ type ModelDescriptor = {
   and keep dialog actions outside the independently scrollable content
 - do not expose raw catalog compatibility internals or provider secrets
 - Settings → Models → Providers can scan and copy provider/model rows from
-  Claude Code, Codex, OpenCode, Pi, and CC Switch. The Pi scan also reads
+  Claude Code, Codex, OpenCode, Pi, CC Switch, WorkBuddy
+  (`~/.workbuddy/models.json` and `~/.workbuddy-ai/models.json`), and DeepSeek
+  Harness (`$DSH_HOME` root `settings.yaml`, `.credentials.yaml`, and
+  `cordis.patch.yml`). The Pi scan also reads
   `auth.json` API keys and Pi's cached `models-store.json` catalog, so
   providers connected through `pi /login` are listed even when `models.json`
-  has no block for them. The inline scan is explicit. Stored API keys are
+  has no block for them. WorkBuddy entries resolve their endpoints through the
+  shared endpoint-profile helper (rejecting inline URL credentials) and group
+  models sharing `(baseUrl, apiStyle, credential)`. DeepSeek Harness Cordis
+  `!!js` values resolve only static `process.env.*` references without
+  evaluating JavaScript. The inline scan is explicit. Stored API keys are
   copied into the host secret store; OAuth/subscription grants are not. An
   equivalent provider (normalized URL + API style + same credential) is
   skipped on re-import. Different credentials at one endpoint remain

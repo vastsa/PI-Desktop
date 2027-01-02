@@ -2,7 +2,7 @@
 
 - Status: Accepted for model import semantics; original Settings placement
   superseded by ADR 0319 / D645 (amended 2026-10-18: Pi auth.json and cached
-  catalog)
+  catalog; amended 2026-12-31: WorkBuddy and DeepSeek Harness sources)
 - Date: 2026-09-08
 - Related: ADR 0012, ADR 0188, D007, D342
 
@@ -19,14 +19,24 @@ written until the user imports, and secrets must never cross the renderer.
    0319 / D645 retires that Settings session-import UI while the model
    scan/import semantics below stay in force and plugin session-import contracts
    are unchanged.
-2. Sources match the session-import family: Claude Code, Codex, OpenCode, Pi, and
-   CC Switch, each read from its own settings, config, or database file. For Pi,
-   provider entries and API keys from `auth.json` are paired with Pi's cached
-   `models-store.json` so an auth-only provider still gets its endpoint, models,
-   and limits, and `models.json` stays authoritative when both files describe one
-   provider. CC Switch rows are converted by app type, official seeds and
-   OAuth-only rows are omitted, and a live file matching the same endpoint and
-   credential is not listed twice.
+2. Sources include Claude Code, Codex, OpenCode, Pi, CC Switch, WorkBuddy
+   (`~/.workbuddy/models.json` and `~/.workbuddy-ai/models.json`), and DeepSeek
+   Harness (`$DSH_HOME` root `settings.yaml`, `.credentials.yaml`, and
+   `cordis.patch.yml`, defaulting to `~/.dsh`), each read from its own
+   settings, config, or database file. For Pi, provider entries and API keys
+   from `auth.json` are paired with Pi's cached `models-store.json` so an
+   auth-only provider still gets its endpoint, models, and limits, and
+   `models.json` stays authoritative when both files describe one provider. CC
+   Switch rows are converted by app type, official seeds and OAuth-only rows
+   are omitted, and a live file matching the same endpoint and credential is
+   not listed twice. WorkBuddy custom models are normalized through
+   `inferEndpointProfile` and grouped by `(baseUrl, apiStyle, apiKey)`.
+   DeepSeek Harness reads `llm-pi-ai` and `llm-deepseek` configs using a
+   zero-dependency YAML subset parser that never executes Cordis `!!js`
+   expressions (only static `process.env.*` references are resolved); providers
+   whose explicit custom endpoint fails to resolve or fails URL safety
+   validation (missing scheme, inline credentials, query strings, or fragments)
+   are rejected rather than falling back to defaults.
 3. The Electron-only IPC `pi-desktop/modelConfig/importScan` returns public drafts
    (`source`, `externalId`, `name`, `baseUrl`, `apiStyle`, `modelIds`,
    `hasSecret`); `importRun` resolves the selection from the latest scan cache and

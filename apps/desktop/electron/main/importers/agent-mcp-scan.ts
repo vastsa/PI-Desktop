@@ -9,7 +9,8 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mcpImportId } from "@pi-desktop/shared";
+import { mcpImportId, parseJsonDocument } from "@pi-desktop/shared";
+import { scanDeepSeekHarnessMcp } from "./agent-mcp-scan-dsh";
 
 export type McpSourceKind =
   | "claude-desktop"
@@ -18,6 +19,9 @@ export type McpSourceKind =
   | "cursor-project"
   | "codex"
   | "opencode"
+  | "workbuddy-global"
+  | "workbuddy-project"
+  | "deepseek-harness"
   | "chatgpt-desktop";
 
 export interface McpCandidate {
@@ -57,8 +61,18 @@ export interface McpScanOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+
 async function readText(filePath: string): Promise<{ text: string | null; error?: string }> {
   try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) return { text: null };
+    if (stat.size > MAX_MCP_CONFIG_BYTES) {
+      return {
+        text: null,
+        error: `config file exceeds ${MAX_MCP_CONFIG_BYTES}B limit`,
+      };
+    }
     const text = await fs.readFile(filePath, "utf8");
     return { text };
   } catch (err) {
@@ -522,6 +536,82 @@ async function scanCodex(
   return { report, candidates: deduped };
 }
 
+async function scanWorkBuddyConfigDir(
+  source: "workbuddy-global" | "workbuddy-project",
+  dir: string,
+): Promise<{ report: McpSourceReport; candidates: McpCandidate[] }> {
+  const primary = path.join(dir, "mcp.json");
+  const fallback = path.join(dir, ".mcp.json");
+  const first = await readText(primary);
+  let chosenPath = primary;
+  let text = first.text;
+  let error = first.error;
+  if (text == null && !error) {
+    const second = await readText(fallback);
+    if (second.text != null || second.error) {
+      chosenPath = fallback;
+      text = second.text;
+      error = second.error;
+    }
+  }
+  const report: McpSourceReport = { kind: source, path: chosenPath, exists: false, count: 0 };
+  if (error) {
+    report.error = error;
+    return { report, candidates: [] };
+  }
+  if (text == null) return { report, candidates: [] };
+  report.exists = true;
+  const parsed = parseJsonDocument(text);
+  if (parsed == null) {
+    report.error = "invalid json";
+    return { report, candidates: [] };
+  }
+  if (!isRecord(parsed)) {
+    report.error = "root is not an object";
+    return { report, candidates: [] };
+  }
+  const map = isRecord(parsed.mcpServers) ? parsed.mcpServers : null;
+  if (!map) return { report, candidates: [] };
+  const { candidates, count } = scanServerMap(source, chosenPath, map);
+  report.count = count;
+  return { report, candidates };
+}
+
+async function scanWorkBuddyGlobal(
+  home: string,
+): Promise<{ reports: McpSourceReport[]; candidates: McpCandidate[] }> {
+  const [primary, intl] = await Promise.all([
+    scanWorkBuddyConfigDir("workbuddy-global", path.join(home, ".workbuddy")),
+    scanWorkBuddyConfigDir("workbuddy-global", path.join(home, ".workbuddy-ai")),
+  ]);
+  const merged = dedupeById([...primary.candidates, ...intl.candidates]);
+  const reports: McpSourceReport[] = [primary.report];
+  if (intl.report.exists || intl.report.error) {
+    reports.push(intl.report);
+  }
+  return { reports, candidates: merged };
+}
+
+async function scanWorkBuddyProject(
+  projectPath: string,
+): Promise<{ report: McpSourceReport; candidates: McpCandidate[] }> {
+  return scanWorkBuddyConfigDir(
+    "workbuddy-project",
+    path.join(projectPath, ".workbuddy"),
+  );
+}
+
+async function scanDeepSeekHarness(
+  home: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ report: McpSourceReport; candidates: McpCandidate[] }> {
+  return scanDeepSeekHarnessMcp(home, env, {
+    readText,
+    toCandidate,
+    dedupeById,
+  });
+}
+
 async function scanChatgptDesktop(): Promise<{
   report: McpSourceReport;
   candidates: McpCandidate[];
@@ -541,12 +631,23 @@ export async function scanExternalMcp(opts: McpScanOptions = {}): Promise<McpSca
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
 
-  const [claudeDesktop, claudeCode, cursorGlobal, opencode, codex, chatgpt] = await Promise.all([
+  const [
+    claudeDesktop,
+    claudeCode,
+    cursorGlobal,
+    opencode,
+    codex,
+    workbuddyGlobal,
+    deepseekHarness,
+    chatgpt,
+  ] = await Promise.all([
     scanClaudeDesktop(home, platform, env),
     scanClaudeCode(home),
     scanCursorGlobal(home),
     scanOpencode(home, env),
     scanCodex(home),
+    scanWorkBuddyGlobal(home),
+    scanDeepSeekHarness(home, env),
     scanChatgptDesktop(),
   ]);
 
@@ -556,12 +657,18 @@ export async function scanExternalMcp(opts: McpScanOptions = {}): Promise<McpSca
     { reports: [cursorGlobal.report], candidates: cursorGlobal.candidates },
     { reports: [opencode.report], candidates: opencode.candidates },
     { reports: [codex.report], candidates: codex.candidates },
+    { reports: workbuddyGlobal.reports, candidates: workbuddyGlobal.candidates },
+    { reports: [deepseekHarness.report], candidates: deepseekHarness.candidates },
     { reports: [chatgpt.report], candidates: chatgpt.candidates },
   ];
 
   if (opts.projectPath) {
-    const cursorProject = await scanCursorProject(opts.projectPath);
+    const [cursorProject, workbuddyProject] = await Promise.all([
+      scanCursorProject(opts.projectPath),
+      scanWorkBuddyProject(opts.projectPath),
+    ]);
     parts.push({ reports: [cursorProject.report], candidates: cursorProject.candidates });
+    parts.push({ reports: [workbuddyProject.report], candidates: workbuddyProject.candidates });
   }
 
   const candidates = parts.flatMap((p) => p.candidates);

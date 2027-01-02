@@ -86,6 +86,8 @@ export function ModelConfigImportPanel() {
       codex: t("settings.importSourceCodex"),
       pi: t("settings.importSourcePi"),
       "cc-switch": t("settings.importSourceCcSwitch"),
+      workbuddy: t("settings.importSourceWorkBuddy"),
+      "deepseek-harness": t("settings.importSourceDeepSeekHarness"),
     }),
     [t],
   );
