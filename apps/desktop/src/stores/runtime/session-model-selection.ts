@@ -55,6 +55,7 @@ export async function configureSessionModel(
       mode: deferred.mode,
       ...(deferred.permissionMode !== undefined ? { permissionMode: deferred.permissionMode } : {}),
       ...(deferred.fastMode !== undefined ? { fastMode: deferred.fastMode } : {}),
+      ...(deferred.fastModeTier !== undefined ? { fastModeTier: deferred.fastModeTier } : {}),
     };
     if (policy) runtime.pendingSessionConfigurations.set(sessionId, policy);
 

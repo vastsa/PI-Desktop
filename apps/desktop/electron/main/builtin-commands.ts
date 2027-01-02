@@ -57,6 +57,15 @@ export const BUILTIN_COMMANDS: BuiltinCommandDef[] = [
     source: "builtin",
     slash: "fast",
   },
+  {
+    id: "builtin.session.ultrafast",
+    title: "Toggle Ultrafast inference",
+    category: "Session",
+    description: "Toggle OpenAI's ultrafast service tier for this session",
+    keywords: ["ultrafast", "fast", "speed", "service tier"],
+    source: "builtin",
+    slash: "ultrafast",
+  },
 ];
 
 /** Palette-shaped items (no slash/description fields leak into the palette contract). */

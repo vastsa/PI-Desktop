@@ -36,7 +36,7 @@ export function installLiveServices(read: () => AppState, fixtures: () => Fixtur
         if (!session) return undefined;
         const values = record(config);
         const next = { ...session };
-        for (const key of ["mode", "providerId", "modelId", "thinkingLevel", "permissionMode", "fastMode"]) {
+        for (const key of ["mode", "providerId", "modelId", "thinkingLevel", "permissionMode", "fastMode", "fastModeTier"]) {
           if (typeof values[key] === "string" || typeof values[key] === "boolean") Object.assign(next, { [key]: values[key] });
         }
         return { session: next };

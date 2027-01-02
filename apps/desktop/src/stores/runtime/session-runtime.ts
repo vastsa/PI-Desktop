@@ -62,7 +62,7 @@ export type SessionConfiguration = Pick<
   SessionSummary,
   "mode"
 > &
-  Partial<Pick<SessionSummary, "providerId" | "modelId" | "thinkingLevel" | "permissionMode" | "fastMode">>;
+  Partial<Pick<SessionSummary, "providerId" | "modelId" | "thinkingLevel" | "permissionMode" | "fastMode" | "fastModeTier">>;
 
 export type SessionSelection = { id: string; intent: number };
 

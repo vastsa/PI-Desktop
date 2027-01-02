@@ -23,7 +23,8 @@ register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const load = (relative) =>
   import(pathToFileURL(join(here, relative)).href);
 
-const { resolveComposerCommand } = await load("../src/hooks/use-composer-autocomplete.ts");
+const { filterCommands, resolveComposerCommand } = await load("../src/hooks/use-composer-autocomplete.ts");
+const { BUILTIN_COMMANDS } = await load("../electron/main/builtin-commands.ts");
 const { parseSlashSubmission, resolveSlashDispatch } = await load(
   "../src/features/chat/composer/slash-dispatch.ts",
 );
@@ -66,6 +67,16 @@ test("the slash menu cannot reuse a migrated ptc session's private skill in buil
     useAppStore.setState({ activeSessionId: "builtin" });
     assert.equal((await resolveComposerCommand(name)).status, "unknown");
   });
+});
+
+test("a command typed by name comes before a task whose description only resembles it", () => {
+  const commands = BUILTIN_COMMANDS.filter(({ slash }) => slash)
+    .map(({ id, slash, title, description }) => ({ id, name: slash, title, description, kind: "builtin" }));
+  const names = query => filterCommands(commands, query).map(({ command }) => command.name);
+  // Enter runs the first row, so `/fast` must not open Plan.
+  assert.deepEqual(names("fast").slice(0, 2), ["fast", "ultrafast"]);
+  assert.equal(names("ultra")[0], "ultrafast");
+  assert.deepEqual(names("").slice(0, 2), ["plan", "goal"]);
 });
 
 test("base mode aliases are no longer builtin commands and /plan + /goal dispatch as tasks", async context => {

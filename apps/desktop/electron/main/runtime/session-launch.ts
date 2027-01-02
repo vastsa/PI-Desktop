@@ -36,6 +36,7 @@ import {
   type ModelBinding,
   type ModelInfo,
   modelWireIdsEqual,
+  normalizeFastModeTier,
   normalizeMode,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
@@ -745,6 +746,8 @@ export function createSessionLaunchRuntime({
         backgroundJobContinuationEnabled: settings.backgroundJobContinuationEnabled !== false && mode === "agent",
         // Honor `/fast` only for models allowed in settings (ADR 0334).
         fastMode: session.fastMode === true && storedModel?.fastModeAllowed === true,
+        // `/ultrafast` shares that switch and opt-in; only the tier differs (#2507).
+        fastModeTier: normalizeFastModeTier(session.fastModeTier),
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised
         // and refused on every call (ADR 0342 §13).

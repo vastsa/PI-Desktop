@@ -1,4 +1,4 @@
-import { ErrorCodes, IPC, type Mode, type SessionThinkingLevel } from "@pi-desktop/shared";
+import { ErrorCodes, IPC, isFastModeTier, type FastModeTier, type Mode, type SessionThinkingLevel } from "@pi-desktop/shared";
 import { validateSessionBaseModeSwitch } from "../experts/expert-launch";
 import type { SessionIpcDependencies } from "./session-ipc";
 
@@ -13,6 +13,7 @@ type SessionConfig = {
   thinkingLevel?: SessionThinkingLevel;
   permissionMode?: "inherit" | "ask" | "accept-edits" | "auto";
   fastMode?: boolean;
+  fastModeTier?: FastModeTier;
 };
 type ConfiguredSession = { providerId?: string; modelId?: string; thinkingLevel?: SessionThinkingLevel };
 
@@ -47,6 +48,9 @@ export function registerSessionConfigureIpc(deps: SessionConfigureIpcDependencie
   deps.registrar.handle(IPC.invoke.sessionConfigure, async (id: string, config: SessionConfig) => {
     if (typeof id === "string" && id.startsWith("native-pi:")) {
       throw Object.assign(new Error("Native Pi session configuration is not supported"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    }
+    if (config.fastModeTier != null && !isFastModeTier(config.fastModeTier)) {
+      throw Object.assign(new Error("fastModeTier must be fast or ultrafast"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
     }
     if (!deps.getHost()) throw new Error("host unavailable");
     const release = await deps.acquireSessionOperation(id);

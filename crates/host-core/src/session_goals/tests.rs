@@ -729,6 +729,7 @@ fn pausing_and_resuming_the_goal_pauses_and_resumes_its_open_run() {
         None,
         None,
         None,
+        None,
         prepared.snapshot_hash(),
     )
     .unwrap();

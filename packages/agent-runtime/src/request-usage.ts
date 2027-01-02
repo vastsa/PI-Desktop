@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Api, AssistantMessage, AssistantMessageEventStream, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEventStream, Model, Usage } from "@earendil-works/pi-ai";
 import type { MessageUsage, UsageProvenance } from "@pi-desktop/shared";
 import { usageFromPi, usageToPi } from "./agent-messages.js";
 
@@ -38,7 +38,9 @@ export function accountModelResult(
 export function accountModelStream(
   model: Pick<Model<Api>, "id" | "provider">,
   createStream: () => AssistantMessageEventStream,
-  options: { providerId?: string; costStatus?: UsageProvenance["costStatus"]; nativeCost?: Model<Api>["cost"]; onUsage?: UsageObserver } = {},
+  options: { providerId?: string; costStatus?: UsageProvenance["costStatus"]; nativeCost?: Model<Api>["cost"];
+    /** Correct pi-ai's cost once, before it is reported. */
+    adjustUsage?: (usage: Usage) => void; onUsage?: UsageObserver } = {},
 ): AssistantMessageEventStream {
   const costStatus = options.costStatus === "reported" ? "reported"
     : nativeCostStatus(options.nativeCost) ?? options.costStatus;
@@ -49,8 +51,11 @@ export function accountModelStream(
   const stream = createStream();
   let firstTokenMs: number | undefined;
   let reported = false;
+  let adjusted = false;
   const account = (message: AssistantMessage): AssistantMessage => {
     if (reported) return message;
+    if (!adjusted && message.usage) options.adjustUsage?.(message.usage);
+    adjusted = true;
     const modelCall = {
       durationMs: elapsed(),
       ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
