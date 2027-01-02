@@ -453,6 +453,8 @@ export function registerProviderIpc({
           input?: readonly ("text" | "image")[];
           contextWindow?: number;
           maxTokens?: number;
+          reportedContextWindow?: number;
+          reportedMaxTokens?: number;
           source?: "bundled" | "discovered" | "user";
           discoveryState?: ModelInfo["discoveryState"];
         },
@@ -513,6 +515,12 @@ export function registerProviderIpc({
           // nothing — an omission is never a guess).
           contextWindow: model.contextWindow ?? operationMetadata?.contextWindow ?? modelConfig.contextWindow,
           maxTokens: model.maxTokens ?? operationMetadata?.maxTokens ?? modelConfig.maxTokens,
+          ...(model.reportedContextWindow !== undefined
+            ? { reportedContextWindow: model.reportedContextWindow }
+            : {}),
+          ...(model.reportedMaxTokens !== undefined
+            ? { reportedMaxTokens: model.reportedMaxTokens }
+            : {}),
           // Published modalities, taken before the binding is applied. This
           // record is what the settings panel compares its checkboxes against,
           // so letting a stored override shape it would make the override its
@@ -690,14 +698,14 @@ export function registerProviderIpc({
               evidence: outcome.evidence.type,
             };
             const models = outcome.models.map((model) => decorate({
-              ...model, discoveryState: "published",
+              ...model,
+              discoveryState: "published",
+              reportedContextWindow: model.contextWindow,
+              reportedMaxTokens: model.maxTokens,
             }));
             // Only what the endpoint actually served is cached; a configured id
             // it never offered must not be recorded as discovered.
-            await cacheForCurrentProvider(models.map((model, index) => ({
-              ...model,
-              reportedContextWindow: outcome.models[index].contextWindow,
-            })), outcome.complete);
+            await cacheForCurrentProvider(models, outcome.complete);
             return {
               models: withConfiguredBindings(models),
               source: "remote" as const,

@@ -368,6 +368,10 @@ export type ModelInfo = {
   /** Convenience values retained for existing UI and cache consumers. */
   contextWindow?: number;
   maxTokens?: number;
+  /** Capacity the service's own model-list row reported, before catalog fallback. */
+  reportedContextWindow?: number;
+  /** Output capacity the service's own model-list row reported, before catalog fallback. */
+  reportedMaxTokens?: number;
   capabilities: Array<
     | "text"
     | "tools"
