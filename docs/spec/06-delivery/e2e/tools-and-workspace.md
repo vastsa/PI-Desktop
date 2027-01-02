@@ -622,7 +622,14 @@ journeys cover successful reads, saves and directory browsing.
   host-owned binding unchanged. Saving persists one logical group with the
   adjusted roots; the name and the promoted primary folder survive restart,
   while the group's sessions, transcripts, and on-disk folders remain
-  unchanged.
+  unchanged. When the previous primary folder still owns chats and stays in
+  the group, the sidebar shows one row for the project after saving: the kept
+  row is the promoted primary when it is the active workspace, either row's
+  chats stay visible when both folders own chats on open rows (both rows stay,
+  renamed), and otherwise the previous folder's row stays, renamed, with the
+  promoted primary's empty row collapsed away. The group's pinned and
+  archived state stays readable from Settings → Project archive after
+  the fold.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md`,
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: D (workspace identity), F (local presentation persistence)
