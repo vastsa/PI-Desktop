@@ -65,6 +65,7 @@ export type TerminalServiceOptions = {
  */
 export class TerminalService implements RacpTerminalAccess {
   private readonly terminals = new Map<string, TerminalRecord>();
+  private readonly opening = new Map<string, number>();
   private readonly ringBytes: number;
   private readonly maxPerSession: number;
 
@@ -79,10 +80,19 @@ export class TerminalService implements RacpTerminalAccess {
 
   async open(sessionId: string, size: { cols: number; rows: number }, sink: TerminalSink): Promise<TerminalOpenResult> {
     const open = [...this.terminals.values()].filter((record) => record.sessionId === sessionId && record.exited === null);
-    if (open.length >= this.maxPerSession) {
+    const pending = this.opening.get(sessionId) ?? 0;
+    if (open.length + pending >= this.maxPerSession) {
       throw new RacpError("RATE_LIMITED", "terminal limit reached for this session", { details: { limit: this.maxPerSession } });
     }
-    const cwd = await this.options.sessionRoot(sessionId);
+    this.opening.set(sessionId, pending + 1);
+    let cwd: string;
+    try {
+      cwd = await this.options.sessionRoot(sessionId);
+    } finally {
+      const remaining = (this.opening.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) this.opening.set(sessionId, remaining);
+      else this.opening.delete(sessionId);
+    }
     const shell = this.options.shell ?? process.env.SHELL ?? "/bin/sh";
     const pty = this.options.pty.spawn(shell, [], { name: "xterm-256color", cols: size.cols, rows: size.rows, cwd, env: { ...process.env, TERM: "xterm-256color" } });
     const record: TerminalRecord = { id: `term_${randomUUID()}`, sessionId, pty, cols: size.cols, rows: size.rows, ring: [], ringBytes: 0, sink, exited: null };
@@ -95,7 +105,7 @@ export class TerminalService implements RacpTerminalAccess {
         const dropped = record.ring.shift()!;
         record.ringBytes -= dropped.length;
       }
-      record.sink?.output(Buffer.from(data, "utf8").toString("base64"));
+      record.sink?.output(chunk.toString("base64"));
     });
     pty.onExit(({ exitCode }) => {
       record.exited = exitCode;
@@ -140,6 +150,12 @@ export class TerminalService implements RacpTerminalAccess {
   detach(terminalId: string): void {
     const record = this.terminals.get(terminalId);
     if (record) record.sink = null;
+  }
+
+  async closeSession(sessionId: string): Promise<void> {
+    for (const record of [...this.terminals.values()]) {
+      if (record.sessionId === sessionId) await this.close(record.id);
+    }
   }
 
   async closeAll(): Promise<void> {

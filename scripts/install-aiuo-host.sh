@@ -337,7 +337,11 @@ start_detached_daemon() {
       if grep -qa "aiuo-host" "/proc/${old_pid}/cmdline" 2>/dev/null; then
         log "Stopping previous background aiuo-host (PID ${old_pid})..."
         kill "$old_pid" 2>/dev/null || true
-        sleep 1
+        local wait_i=0
+        while [ "$wait_i" -lt 25 ] && kill -0 "$old_pid" 2>/dev/null; do
+          sleep 0.2
+          wait_i=$((wait_i + 1))
+        done
       fi
     fi
     rm -f "$PID_FILE"
@@ -364,6 +368,11 @@ start_detached_daemon() {
     die "Failed to keep aiuo-host running in background."
   fi
   wait_for_admin_socket || true
+  if ! kill -0 "$pid" 2>/dev/null; then
+    warn "Background aiuo-host exited during startup; recent log:"
+    tail -n 20 "$LOG_FILE" >&2 || true
+    die "Failed to keep aiuo-host running in background."
+  fi
   BACKGROUND_KIND="daemon"
   log "Background daemon running (PID ${pid}), logs: ${LOG_FILE}"
 }
@@ -386,7 +395,11 @@ if [ "$SERVICE_MODE" != "none" ]; then
         wait_for_admin_socket || true
       fi
       BACKGROUND_KIND="systemd-system"
-      log "Systemd service configured and running: ${UNIT_PATH}"
+      if [ "$START_SERVICE" -eq 1 ]; then
+        log "Systemd service configured and running: ${UNIT_PATH}"
+      else
+        log "Systemd service configured (not started): ${UNIT_PATH}"
+      fi
     elif [ "$SERVICE_MODE" = "systemd" ]; then
       die "systemd is not running in this environment. Re-run without --systemd to use the background daemon fallback."
     else
@@ -410,12 +423,17 @@ if [ "$SERVICE_MODE" != "none" ]; then
         fi
         wait_for_admin_socket || true
       fi
+      CURRENT_USER="${USER:-$(id -un)}"
       if command -v loginctl >/dev/null 2>&1; then
-        loginctl enable-linger "$USER" >/dev/null 2>&1 || true
+        loginctl enable-linger "$CURRENT_USER" >/dev/null 2>&1 || true
       fi
       BACKGROUND_KIND="systemd-user"
-      log "User systemd service configured and running: ${UNIT_PATH}"
-      if [ ! -f "/var/lib/systemd/linger/${USER}" ]; then
+      if [ "$START_SERVICE" -eq 1 ]; then
+        log "User systemd service configured and running: ${UNIT_PATH}"
+      else
+        log "User systemd service configured (not started): ${UNIT_PATH}"
+      fi
+      if [ ! -f "/var/lib/systemd/linger/${CURRENT_USER}" ]; then
         log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""
       fi
     elif [ "$SERVICE_MODE" = "systemd" ]; then

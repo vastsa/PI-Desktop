@@ -105,6 +105,11 @@ export function resolveConfig(args: CliArgs, env: NodeJS.ProcessEnv = process.en
   if (rawPublicUrl && !publicUrl) {
     throw Object.assign(new Error(`invalid public url ${rawPublicUrl}`), { errorCode: "INVALID_ARGUMENT" });
   }
+  const rawPairingLifetime = nonEmpty(args["pairing-lifetime-ms"]) ?? DEFAULT_PAIRING_LIFETIME_MS;
+  const pairingLifetimeMs = Number(rawPairingLifetime);
+  if (!Number.isInteger(pairingLifetimeMs) || pairingLifetimeMs <= 0) {
+    throw Object.assign(new Error(`invalid pairing-lifetime-ms ${String(rawPairingLifetime)}`), { errorCode: "INVALID_ARGUMENT" });
+  }
   const level = nonEmpty(args["log-level"]) ?? nonEmpty(env.AIUO_HOST_LOG_LEVEL) ?? nonEmpty(env.PI_HOST_LOG_LEVEL) ?? "info";
   return {
     dataDir,
@@ -115,7 +120,7 @@ export function resolveConfig(args: CliArgs, env: NodeJS.ProcessEnv = process.en
     sidecarEntry: nonEmpty(args.sidecar) ? resolve(String(args.sidecar)) : firstExisting(sidecarCandidates(), "agent sidecar entry"),
     nodeBinary: nonEmpty(args.node) ?? nonEmpty(env.AIUO_HOST_NODE) ?? nonEmpty(env.PI_HOST_NODE) ?? process.execPath,
     pair: args.pair === true || args.pair === "true",
-    pairingLifetimeMs: Number(nonEmpty(args["pairing-lifetime-ms"]) ?? DEFAULT_PAIRING_LIFETIME_MS),
+    pairingLifetimeMs,
     browseRoot: resolve(nonEmpty(args["browse-root"]) ?? nonEmpty(env.AIUO_HOST_BROWSE_ROOT) ?? nonEmpty(env.PI_HOST_BROWSE_ROOT) ?? homedir()),
     logLevel: level === "warn" || level === "error" ? level : "info",
   };

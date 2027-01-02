@@ -25,6 +25,8 @@ describe("config", () => {
     expect(config).toMatchObject({ dataDir: "/data", port: 4123, host: "127.0.0.1", hostCoreBinary: "/bin/hc", sidecarEntry: "/s.js", pair: true, logLevel: "info" });
     expect(() => resolveConfig({ port: "70000", "host-core": "/bin/hc", sidecar: "/s.js" }, {})).toThrow(/invalid port/);
     expect(() => resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", port: "abc" }, {})).toThrow(/invalid port/);
+    expect(() => resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", "pairing-lifetime-ms": "abc" }, {})).toThrow(/invalid pairing-lifetime-ms/);
+    expect(() => resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", "pairing-lifetime-ms": "0" }, {})).toThrow(/invalid pairing-lifetime-ms/);
     expect(resolveConfig({ "host-core": "/bin/hc", sidecar: "/s.js", "log-level": "warn" }, {}).logLevel).toBe("warn");
   });
 

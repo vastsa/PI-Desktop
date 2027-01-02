@@ -17,6 +17,10 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] === "pair") {
     const pairArgs = parseArgs(process.argv.slice(3));
+    if (pairArgs.help === true) {
+      process.stdout.write("Usage: aiuo-host pair [--data-dir <dir>] [--url <https-url>]\n");
+      return;
+    }
     const rawUrl = typeof pairArgs.url === "string" && pairArgs.url.trim() !== ""
       ? pairArgs.url
       : typeof pairArgs["public-url"] === "string" && pairArgs["public-url"].trim() !== ""
@@ -82,6 +86,7 @@ async function main(): Promise<void> {
   }
   const stop = (signal: string) => {
     app.log("info", "signal received", { signal });
+    setTimeout(() => process.exit(1), 10_000).unref();
     void app.stop().finally(() => process.exit(0));
   };
   process.once("SIGINT", () => stop("SIGINT"));

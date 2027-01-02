@@ -35,7 +35,13 @@ export type AiuoProviderOperationsDeps = {
 };
 
 export function scrubSecrets<T>(value: T, secrets: readonly (string | undefined)[]): T {
-  const active = secrets.filter((secret): secret is string => Boolean(secret));
+  const active: string[] = [];
+  for (const secret of secrets) {
+    if (!secret) continue;
+    active.push(secret);
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) active.push(encoded);
+  }
   if (active.length === 0) return value;
   if (typeof value === "string") {
     return active.reduce<string>((text, secret) => text.replaceAll(secret, "***"), value) as T;
@@ -237,16 +243,37 @@ export function createAiuoProviderOperations({
       });
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CONNECTION_TEST_TIMEOUT_MS);
+      const targets =
+        profile && profile.candidates.length > 0
+          ? profile.candidates.map((candidate) => ({
+              baseUrl: candidate.baseUrl,
+              discoveryStyle: candidate.discoveryStyle,
+            }))
+          : [{ baseUrl: profile?.effectiveBaseUrl ?? endpoint.baseUrl, discoveryStyle: profile?.discoveryStyle }];
       try {
-        const probe = await probeProviderEndpoint(fetchFn, {
-          baseUrl: profile?.effectiveBaseUrl ?? endpoint.baseUrl,
-          apiKey,
-          apiStyle: endpoint.apiStyle,
-          discoveryStyle: profile?.discoveryStyle,
-          headers: provider.headers,
-          signal: controller.signal,
-        });
-        return { ok: true, network: "ok", status: probe.status };
+        let lastError: unknown;
+        for (let index = 0; index < targets.length; index += 1) {
+          const target = targets[index]!;
+          try {
+            const probe = await probeProviderEndpoint(fetchFn, {
+              baseUrl: target.baseUrl,
+              apiKey,
+              apiStyle: endpoint.apiStyle,
+              discoveryStyle: target.discoveryStyle,
+              headers: provider.headers,
+              allowOrigin: profile?.origin,
+              signal: controller.signal,
+            });
+            return { ok: true, network: "ok", status: probe.status };
+          } catch (error) {
+            lastError = error;
+            const status = (error as { status?: unknown }).status;
+            const hasMore = index + 1 < targets.length;
+            if ((status === 404 || status === 405) && hasMore) continue;
+            throw error;
+          }
+        }
+        throw lastError;
       } catch (error) {
         const status = (error as { status?: unknown }).status;
         if (status === 401 || status === 403) {

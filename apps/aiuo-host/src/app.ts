@@ -48,7 +48,14 @@ export function pairingEndpoints({ host, port }: { host: string; port: number },
   const local = isLoopbackAddress(host)
     ? []
     : (host !== "0.0.0.0" && host !== "::" ? [host]
-      : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address))
+      : Object.values(networkInterfaces())
+          .flatMap((entries) => entries ?? [])
+          .filter((entry) => !entry.internal && (
+            host === "::"
+              ? entry.family === "IPv4" || (entry.family === "IPv6" && !entry.address.toLowerCase().startsWith("fe80:"))
+              : entry.family === "IPv4"
+          ))
+          .map(({ address }) => address))
       .map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
   if (!publicUrl) return local;
   const primary = publicRacpEndpoint(publicUrl);
@@ -324,6 +331,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       dataDir: config.dataDir,
       projectPath: catalog.projectPath,
       disposeSession: async (sessionId) => {
+        await terminal?.closeSession(sessionId);
         const sidecar = getSidecar();
         if (sidecar) {
           sidecar.clearProjectInstructionRoot(sessionId);
