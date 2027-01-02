@@ -35,26 +35,46 @@ export async function transcriptEditProbe() {
     createdAt: full.createdAt, updatedAt: full.createdAt, messages: [full],
   };
   function Row() {
-    const message = useAppStore((s) => s.messages[0]);
+    const message = useAppStore((s) => s.messages.find((item) => item.id === full.id) ?? s.messages[0]);
     return message ? <MessageRow message={message} isRunning={false} /> : null;
   }
   const sent: Parameters<typeof api.prompt>[0][] = [];
   const toasts: string[] = [];
   api.prompt = async (input) => { sent.push(input); return { accepted: true }; };
   try {
-    for (const scenario of ["long", "slash", "read-failure", "switch", "round-trip"] as const) {
+    for (const scenario of ["long", "slash", "bounded-large-history", "read-failure", "switch", "round-trip"] as const) {
       const canonical = scenario === "slash" ? { ...full, command: "/review logs" } : full;
+      const paged = scenario === "bounded-large-history";
+      const earlier: UiMessage = {
+        id: "tail-context-user",
+        role: "user",
+        createdAt: "2026-09-22T23:59:00Z",
+        content: "Earlier prompt in the loaded tail window",
+      };
       let finish!: () => void;
       const readGate = new Promise<void>((resolve) => { finish = resolve; });
-      api.getSession = async () => {
+      const readCalls: Array<Parameters<typeof api.getSession>[1]> = [];
+      api.getSession = async (_id, options) => {
+        if (!options?.messageLimit) {
+          throw new Error(`${scenario}: edit must not trigger an unbounded full-session read`);
+        }
+        readCalls.push(options);
         await readGate;
         if (scenario === "read-failure") throw new Error("fixture read failed");
         return { session: { ...session, messages: [canonical] } };
       };
+      const clippedTarget: UiMessage = {
+        ...canonical,
+        content: full.content.slice(0, 65500) + "[truncated for display]",
+      };
       flushSync(() => useAppStore.setState({
         activeSessionId: sessionId, selectingSessionId: null, isRunning: false,
-        messages: [{ ...canonical, content: full.content.slice(0, 65500) + "[truncated for display]" }],
-        sessionHistory: { [sessionId]: { messageStart: 0, hasMoreBefore: false, contentLimited: true } },
+        messages: paged ? [earlier, clippedTarget] : [clippedTarget],
+        sessionHistory: {
+          [sessionId]: paged
+            ? { messageStart: 3000, hasMoreBefore: true, contentLimited: true }
+            : { messageStart: 0, hasMoreBefore: false, contentLimited: true },
+        },
         pendingPlans: {}, showToast: (message) => { toasts.push(String(message)); },
       }));
       flushSync(() => root.render(<I18nextProvider i18n={i18n}><Row key={scenario} /></I18nextProvider>));
@@ -108,9 +128,24 @@ export async function transcriptEditProbe() {
         `${scenario}: resend must preserve the complete edited content`);
       assert(request.attachments?.[0]?.path === full.attachments?.[0]?.ref,
         "editing must preserve image attachments");
+      assert(
+        readCalls.every((options) => options?.messageAround === full.id && options?.messageLimit === 1 && options?.contentLimit === undefined),
+        `${scenario}: edit hydration must request only the targeted uncapped message`,
+      );
+      if (paged) {
+        const afterState = useAppStore.getState();
+        assert(readCalls.length === 1, "editing a visible tail prompt must not re-read history on confirm");
+        assert(afterState.messages.length === 2 && afterState.messages[0]?.id === earlier.id,
+          "editing in a paged session must keep the bounded tail prefix without mounting earlier pages");
+        assert(
+          afterState.sessionHistory[sessionId]?.hasMoreBefore === true &&
+            afterState.sessionHistory[sessionId]?.messageStart === 3000,
+          "editing in a paged session must preserve hasMoreBefore and messageStart",
+        );
+      }
     }
     assert(toasts.includes("fixture read failed"), "failed hydration must remain visible");
-    return { fullTextAndResend: true, slashSeed: true, failedRead: true, sessionSwitch: true, roundTripNavigation: true };
+    return { fullTextAndResend: true, slashSeed: true, boundedLargeHistory: true, failedRead: true, sessionSwitch: true, roundTripNavigation: true };
   } finally {
     flushSync(() => root.unmount());
     host.remove();

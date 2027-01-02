@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- Ask for a specific image size, quality, background or file format when
+  generating or editing images on supported models. The agent can check the
+  actual dimensions returned by the provider.
+
+- Failed image generations and edits now show the provider's error message
+  alongside the error code when available, with sensitive details redacted.
+
+- WebUI in a desktop browser is as compact as the Desktop app: menus, the
+  project and model pickers, buttons, lists, dialogs and the composer no longer
+  use phone sizes under a mouse. Touch screens keep their large targets.
+
+- On phones, WebUI keeps drafts and files open while you visit Settings,
+  locks the first message while starting a chat and closes the project picker
+  on Back. Swipe to open the drawer or organize conversations, hold a message
+  to copy, quote or edit its text for resending, and preview images before
+  sending. Supported browsers can add WebUI to the home screen.
+
+- Choose 日本語 in Settings → Appearance → Language for a Japanese interface
+  and release notes. Auto also picks Japanese on Japanese systems (#3344).
+
+- LAN and Public WebUI settings, device pairing warnings and remote host
+  controls now follow your chosen language.
+  Traditional Chinese no longer shows Simplified Chinese on these screens.
+
+- In an empty WebUI chat, click the underlined project name or “temporarily”
+  in the greeting to search and switch projects, just like on Desktop.
+
+- Summon Expert and the hover card now show translated names and descriptions
+  when available. Switching languages also updates the Expert in an open chat.
+
+- Alt+Space finds Windows apps by their localized names, original shortcut
+  names, pinyin, initials and executable names. The launcher loads sharper
+  Windows icons on demand, supports 64 reorderable pins and uses a frosted
+  background on supported Windows and macOS desktops.
+
+- Opening a conversation right after launch no longer jumps back to the empty
+  home page while plugins are still loading.
+- Windows portable ZIP and EXE builds are labelled as portable again, so they
+  link to the download page instead of offering the installer's in-app update.
+
 - Dragging the sidebar edge is smoother with many sessions. Pressing Escape
   also restores both columns when the work panel lent space to the sidebar.
 
@@ -44,6 +84,8 @@
   conversation. Use Enter or Shift+Enter to move between matching messages.
 - In Settings → Models, find AI services by name, account label, base URL,
   or configured model ID (#3204).
+- Fix Responses conversation continuation when a provider returns an
+  oversized tool call id, without changing stored tool identities (#3239).
 
 - Plugins can run bounded background agent tasks with your models after you
   grant the new `agent.run` permission. Runs use only the supplied context,

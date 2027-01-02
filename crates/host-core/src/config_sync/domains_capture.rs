@@ -612,7 +612,7 @@ pub(crate) fn capture(
             version: 1,
             revision_id: uuid::Uuid::new_v4().to_string(),
             parents: Vec::new(),
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::utc_now(),
             entities: Vec::new(),
             resource_ids: Vec::new(),
         },

@@ -22,6 +22,7 @@ import {
   sqliteJson,
   startConfigurableStub,
 } from "./e2e/session-experts-fixtures.mjs";
+import { checkExpertCard, checkExpertMenu, switchAppLanguage } from "./e2e/session-experts-locale.mjs";
 
 function normalizePath(p) {
   return String(p ?? "").trim().replace(/\\/g, "/").replace(/(?<![A-Za-z]:)\/+$/, "") || "/";
@@ -1242,7 +1243,7 @@ async function main() {
     );
 
     // =========================================================================
-    // SECTION 6 — Locked Expert Hover Card + Built-in Image Avatars (`<img>` vs Monogram)
+    // SECTION 6 — Expert avatars, hover cards and live language changes
     // =========================================================================
     // 6a: Hover over the persisted locked SecOps chip on the active Goal session -> Hover Card shows locked status & full metadata!
     await hoverExpertChip(renderer, '[data-testid="composer-expert-locked"]');
@@ -1274,71 +1275,44 @@ async function main() {
     await moveMouseTo(renderer, 15, 15);
     await sleep(240);
 
-    // 6b: Open fresh Draft and inspect built-in image avatar (`pi.expert-cn-studio:cn-sec-auditor` has SVG `<img>`, `cn-code-helper` uses monogram fallback `代`)!
+    // Select once. Reopening the menu must not be what refreshes the draft chip.
     await clickTopNewTask(renderer);
     await clearComposerInput(renderer);
     await openPlusMenu(renderer);
-    await renderer.click('[data-testid="composer-plus-summon-expert"]');
-    const avatarSubmenuAudit = await renderer.until(
-      () => {
-        const imgOpt = document.querySelector('[data-expert-option="pi.expert-cn-studio:cn-sec-auditor"]');
-        const fallbackOpt = document.querySelector('[data-expert-option="pi.expert-cn-studio:cn-code-helper"]');
-        if (!imgOpt || !fallbackOpt) return null;
-        const imgEl = imgOpt.querySelector(".expert-avatar-img");
-        const fallbackAvatar = fallbackOpt.querySelector(".expert-avatar");
-        return {
-          hasImageInMenu: Boolean(imgEl && imgEl.getAttribute("src")?.startsWith("data:image/svg+xml;base64,")),
-          imgKind: imgOpt.querySelector(".expert-avatar")?.getAttribute("data-avatar-kind"),
-          fallbackKind: fallbackAvatar?.getAttribute("data-avatar-kind"),
-          fallbackText: fallbackAvatar?.textContent?.trim(),
-        };
-      },
-      null,
-      "built-in image avatar + monogram fallback in + submenu",
-      5_000,
-    );
+    await checkExpertMenu(renderer, check, "en");
     await renderer.click('[data-expert-option="pi.expert-cn-studio:cn-sec-auditor"]');
-    await sleep(140);
-    const chipImage = await renderer.run(() => {
-      const chip = document.querySelector('[data-testid="composer-expert-draft-badge"]');
-      const img = chip?.querySelector(".composer-expert-chip-avatar .expert-avatar-img");
-      if (!chip || !img) return null;
-      return {
-        src: img.getAttribute("src") || "",
-        complete: img.complete,
-        naturalWidth: img.naturalWidth,
-      };
-    });
-    await hoverExpertChip(renderer, '[data-testid="composer-expert-draft-badge"]');
-    const cardImgAudit = await renderer.run(() => {
-      const card = document.querySelector('[data-testid="composer-expert-card"]');
-      const img = card?.querySelector(".composer-expert-card-avatar .expert-avatar-img");
-      return {
-        cardOpen: Boolean(card && card.classList.contains("is-open")),
-        hasCardImg: Boolean(img && img.getAttribute("src")?.startsWith("data:image/svg+xml;base64,")),
-        cardName: card?.querySelector('[data-testid="composer-expert-card-name"]')?.textContent?.trim() || "",
-        cardModes: [...(card?.querySelectorAll(".composer-expert-card-mode-pill") ?? [])].map((e) => e.textContent.trim()),
-      };
-    });
-    check(
-      "6b. Built-in Expert image avatar renders `<img>` in `+` submenu, toolbar chip, and Hover Card while avatar-less Expert falls back to monogram",
-      Boolean(
-        avatarSubmenuAudit.hasImageInMenu &&
-          avatarSubmenuAudit.imgKind === "image" &&
-          avatarSubmenuAudit.fallbackKind === "fallback" &&
-          avatarSubmenuAudit.fallbackText === "代" &&
-          chipImage &&
-          chipImage.src.startsWith("data:image/svg+xml;base64,") &&
-          chipImage.complete &&
-          cardImgAudit.cardOpen &&
-          cardImgAudit.hasCardImg &&
-          cardImgAudit.cardName === "安全审计专家" &&
-          cardImgAudit.cardModes.length === 2,
-      ),
-      JSON.stringify({ avatarSubmenuAudit, chipImgOk: Boolean(chipImage?.complete), cardImgAudit }),
-    );
-    await moveMouseTo(renderer, 15, 15);
-    await sleep(220);
+    await checkExpertCard(renderer, check, hoverExpertChip, "draft", "en");
+    for (const locale of ["zh-CN", "en"]) {
+      await switchAppLanguage(renderer, locale);
+      await checkExpertCard(renderer, check, hoverExpertChip, "draft", locale);
+      await openPlusMenu(renderer);
+      await checkExpertMenu(renderer, check, locale);
+      await renderer.click('[data-testid="composer-plus-trigger"]');
+    }
+
+    // First send binds the Expert. Switch in place, without reloading or reselecting the session.
+    await renderer.click(".composer-input");
+    await renderer.type("Check the Expert language.");
+    await composerTarget(renderer, ".send-btn");
+    await renderer.click(".send-btn");
+    const auditorSessionId = await renderer.until(async () => {
+      const { data } = await window.piDesktop.invoke("pi-desktop/session/list");
+      return data?.sessions.find(({ expert }) =>
+        expert?.expertId === "cn-sec-auditor" && expert.boundVersion === "1.0.0",
+      )?.id;
+    }, null, "persisted Security Auditor session");
+    await control.waitForTurn(auditorSessionId, 45_000);
+    await checkExpertCard(renderer, check, hoverExpertChip, "locked", "en");
+    for (const locale of ["zh-CN", "en"]) {
+      await switchAppLanguage(renderer, locale);
+      await checkExpertCard(renderer, check, hoverExpertChip, "locked", locale);
+      const { data } = await ipcInvoke(renderer, "pi-desktop/session/list");
+      const binding = data?.sessions.find((session) => session.id === auditorSessionId)?.expert;
+      check(`6d. ${locale} preserves the original session's Expert binding`,
+        binding?.pluginId === "pi.expert-cn-studio" && binding.expertId === "cn-sec-auditor" &&
+          binding.boundVersion === "1.0.0", JSON.stringify(binding));
+    }
+    await clickTopNewTask(renderer);
 
     // =========================================================================
     // SECTION 7 — Redesigned `/` Trigger Menu & Builtin Commands

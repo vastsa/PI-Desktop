@@ -369,16 +369,21 @@ the next launch rather than changing the NSIS installer or writing into
   Manual mode checks the selected channel without starting downloads or
   installing on quit, and reminds once per available version. `stable` keeps
   `allowPrerelease = false` against GitHub's latest published release; `beta`
-  allows prereleases with an explicit `beta` provider channel, which needs a
-  channel name and falls back to the release's `latest*.yml` feed. Both channels
-  set `allowDowngrade = false` after the assignment, because electron-updater's
-  channel setter enables downgrades and Host data does not migrate backwards.
-  once per available version. Switching to Manual cancels an in-flight
+  sets `allowPrerelease = true` with an explicit `beta` channel and checks
+  eligible Atom entries in feed order. A `beta*.yml` 404 falls back to the same
+  tag's `latest*.yml`. Only a second 404 advances to the next entry.
+  If none has a manifest, the check still fails.
+  Both channels set `allowDowngrade = false` after assigning the channel because
+  electron-updater's setter enables downgrades and Host data does not migrate
+  backwards. Switching to Manual cancels an in-flight
   automatic download, including one whose check result arrives after the
   preference changes, without dismissing the version. Switching back to
   Automatic waits for cancellation cleanup before downloading that same
   version again. Cancellation also aborts the active HTTP request, including
-  a redirected download. The pinned `builder-util-runtime@9.7.0` patch wires
+  a redirected download. A stalled differential range must abort without
+  waiting for another chunk or falling back to a full download. Retire the
+  `electron-updater@6.8.9` patch once upstream covers both range cancellation
+  and the beta feed fallback above. The pinned `builder-util-runtime@9.7.0` patch wires
   its existing cancellation callback to the request's abort operation; remove
   it once an upstream dependency version provides that behavior.
   Defaults are Automatic for Windows NSIS, packaged macOS,
@@ -396,7 +401,7 @@ renderer IPC surface. The target Agent Host is a headless module
 (`packages/agent-host`) that owns session and turn admission, the turn queue,
 the approval broker, and the event log, supervised beside the Node pi sidecar
 and Rust host-core, with an authenticated RACP server above it (D374). The
-first remote deployment (D375) runs that module as a headless `pi-host` on a
+first remote deployment (D375) runs that module as a headless `aiuo-host` on a
 remote machine, bound to loopback and reached from the desktop through an SSH
 port forward. The unscheduled Gateway topology would add an outbound Host
 link; the Gateway routes authenticated clients and never owns workspace

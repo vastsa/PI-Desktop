@@ -43,7 +43,7 @@ jobs:
           script: |
             await require('./scripts/pi-mention.cjs').prepare({ github, context, core }, process.env.BASE_SHA)
 
-      - uses: Tioit-Wang/pi-agent-action@v1
+      - uses: Tioit-Wang/pi-agent-action@b6b80e9b864c7c0108e2a741fd037fd9173791cc # v1
         if: steps.model.outputs.model != ''
         with:
           provider: ${{ steps.model.outputs.provider }}

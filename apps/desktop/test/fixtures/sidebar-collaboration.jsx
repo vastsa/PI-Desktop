@@ -243,8 +243,8 @@ async function interact() {
   click(count("permission")); await opened("waiting");
   check(isExpanded() && $("[aria-current=page]", row("waiting", projectList())), "Clicking a single attention count must open and reveal its worker");
   click(toggle()); click(count("failed"));
-  const options = picker(); await waitFor(() => options, "Clicking the failure count did not open its picker");
-  click(options.querySelector('[aria-label*="Verify links"]')); await opened("failed2");
+  await waitFor(picker, "Clicking the failure count did not open its picker");
+  click($('[aria-label*="Verify links"]', picker())); await opened("failed2");
   check(!picker() && isExpanded() && $("[aria-current=page]", row("failed2", projectList())), "Clicking a picker option did not open its worker");
   click(main(parentRow())); await opened("parent");
   const workers = row("worker-5", projectList()).parentElement;
@@ -301,9 +301,14 @@ async function interact() {
   set({ plugins: [scoped] });
   await waitFor(() => creator("parent") && !creator("tempParent") && !creator("otherParent"), "Reduced scope kept foreign groups");
   rejectNext = true; refresh(); await waitFor(() => !creator("parent"), "A failed read kept stale groups");
-  refresh(); await waitFor(() => creator("parent"), "Catalog refresh did not recover grouping");
+  refresh(); await waitFor(() => creator("parent", projectList()) && isExpanded(), "Catalog refresh did not recover the active group");
+  // Recovery remounts the counts, whose worker-change effect resets the picker.
+  // Fold the recovered creator before opening its menu, as in the keyboard path.
+  click(toggle());
+  check(!isExpanded() && count("failed")?.getAttribute("aria-haspopup") === "menu", "Recovered group lost its failure picker");
   delayNext = true; refresh(); await waitFor(() => finishRead, "Expected a pending refresh");
-  click(count("failed")); await waitFor(picker, "Expected an open picker before unload");
+  click(count("failed"));
+  await waitFor(() => picker()?.contains(document.activeElement), "Expected an open picker before unload");
   const beforeDisable = reads;
   set({ plugins: [] }); finishRead(); await settle(); refresh(); await settle();
   check(listenersOn(IPC.event.sessionsChanged).size === 0, "Disabled collaboration left an event subscription behind");

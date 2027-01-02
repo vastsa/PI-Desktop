@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.26.0-beta.2",
+  "version": "0.26.0-beta.7",
   "desktopName": "pi-desktop.desktop",
   "private": true,
   "description": "PI-Desktop Electron application",
@@ -19,16 +19,17 @@
     "preview": "electron-vite preview",
     "postinstall": "electron-builder install-app-deps",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "pnpm test:vitest && node --test test/*.test.mjs electron/test/*.test.mjs",
+    "test:vitest": "vitest run --exclude \"**/*.mjs\"",
     "lint": "node ../../scripts/check-style-tokens.mjs",
     "clean": "node -e \"fs.rmSync('out',{recursive:true,force:true});fs.rmSync('dist',{recursive:true,force:true})\"",
     "build:host-release": "cargo build --release --manifest-path ../../Cargo.toml -p host-core",
     "bundle:runtime": "pnpm -C ../../packages/agent-runtime bundle",
     "pack": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --dir",
     "dist": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs",
-    "dist:mac": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --mac --publish never",
+    "dist:mac": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs mac",
     "dist:win": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs win",
-    "dist:linux": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --linux --publish never"
+    "dist:linux": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs linux"
   },
   "dependencies": {
     "@picovoice/pvrecorder-node": "1.2.9",
@@ -54,8 +55,8 @@
     "@types/react-dom": "^19.2.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.6.0",
-    "dompurify": "^3.4.17",
-    "electron": "^43.4.1",
+    "dompurify": "^3.5.2",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^4.0.0",
     "i18next": "^26.3.6",
@@ -79,8 +80,9 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "unified": "^11.0.5",
-    "vite": "^7.3.6",
-    "ws": "8.21.1",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.11",
+    "ws": "8.23.4",
     "zustand": "^5.0.15"
   },
   "build": {
@@ -96,6 +98,7 @@
         "repo": "PI-Desktop"
       }
     ],
+    "afterPack": "./build/verify-windows-distribution.cjs",
     "extraMetadata": {
       "piDistribution": "installed"
     },
@@ -124,6 +127,7 @@
       "es",
       "fr",
       "ko",
+      "ja",
       "pt-BR",
       "pt_BR"
     ],

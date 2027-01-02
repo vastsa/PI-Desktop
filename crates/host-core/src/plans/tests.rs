@@ -67,12 +67,9 @@ fn submit(manager: &PlanManager, db: &Database, root: &Path, call: &str) -> Plan
 
 #[test]
 fn title_slug_and_filename_are_descriptive_and_local_minute_shaped() {
-    let now = Local::now();
+    let now = jiff::civil::date(2026, 1, 2).at(3, 4, 59, 0);
     let filename = plan_filename(KIND_PLAN, "Build API / v2", now, 1);
-    assert!(filename.starts_with("build-api-v2-"));
-    assert!(filename.ends_with(".md"));
-    assert!(filename.is_ascii());
-    assert_eq!(filename.len(), "build-api-v2-YYYYMMDD-HHmm.md".len());
+    assert_eq!(filename, "build-api-v2-20260102-0304.md");
     assert_eq!(title_slug("中文 / ???", KIND_PLAN), "中文");
     assert_eq!(title_slug("中文 / ???", KIND_GOAL), "中文");
     assert!(plan_filename(KIND_PLAN, "中文审批卡片", now, 1).starts_with("中文审批卡片-"));

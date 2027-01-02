@@ -390,7 +390,7 @@ test("the mention workflow uses trusted preparation and passes only its generate
   const workflow = await readFile(new URL("../.github/workflows/pi.yml", import.meta.url), "utf8");
   assert.match(workflow, /require\('\.\/scripts\/pi-mention\.cjs'\)\.prepare/);
   assert.match(workflow, /steps\.base\.outputs\.commit/);
-  assert.match(workflow, /uses: Tioit-Wang\/pi-agent-action@v1\n +if: steps\.model\.outputs\.model != ''/);
+  assert.match(workflow, /uses: Tioit-Wang\/pi-agent-action@[0-9a-f]{40} # v1\n +if: steps\.model\.outputs\.model != ''/);
   assert.match(workflow, /pi_args: \$\{\{ steps\.model\.outputs\.pi_args \}\}/);
   assert.doesNotMatch(workflow, /github\.event\.(comment|review)\.body[^\n]*\}\}[^\n]*$/m);
 });

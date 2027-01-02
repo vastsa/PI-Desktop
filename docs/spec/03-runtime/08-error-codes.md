@@ -317,7 +317,7 @@ the bounded window in sibling result fields
 
 ### 3.8 Remote control (RACP-WS / SSH bootstrap)
 
-Emitted by the desktop's remote-host client and the `pi-host` server when a
+Emitted by the desktop's remote-host client and the `aiuo-host` server when a
 session lives on a paired remote machine driven over `RACP-WS`
 (see [19-remote-agent-control-protocol](19-remote-agent-control-protocol.md),
 [../05-security/02-remote-control-security](../05-security/02-remote-control-security.md),
@@ -596,7 +596,12 @@ are flattened to text. Diagnostics may retain the cause type, but must not
 copy request content, search results, credentials or arbitrary cause messages
 into the UI. Do not identify these failures by matching an exception sentence
 or by treating all JavaScript `TypeError`s alike: fetch transport failures
-retain the existing network/retry and cancellation behavior.
+retain the existing network/retry and cancellation behavior. For the `request-preparation` phase, optional `details.source` is a closed diagnostic
+vocabulary: `system-transcript-write`, `plugin-authorization`, or
+`adapter-request-preparation`. It is explicitly marked at the failure site and
+preserved through Pi's error metadata. Unknown or absent sources are omitted;
+no raw cause text is used to infer a source. These values never change retry,
+cancellation, authorization, or the user-facing error summary.
 
 Restored-history validation may fail before a runtime stream exists. In that case
 the existing RPC error `data` carries `errorCode`, `retriable: false`, and safe

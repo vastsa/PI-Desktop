@@ -140,5 +140,9 @@
     return true;
   }
 
-  window.LanKit = { el, icon, copyText, anchor };
+  const enterHint = () => window.matchMedia("(pointer: fine)").matches ? "send" : "enter";
+  const modelLabel = (t, name) => name ? [el("span", { text: name })] : [
+    el("span", { class: "full-label", text: t("selectModel") }), el("span", { class: "compact-label", text: t("modelShort") }),
+  ];
+  window.LanKit = { el, icon, copyText, anchor, enterHint, modelLabel };
 })();

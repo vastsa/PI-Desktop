@@ -1158,6 +1158,16 @@ transient and never restored into durable UI messages or transcript records.
   call does not reuse its old item id. No source messages are mutated; unchanged
   requests retain their identity. Drops are logged with the session and ids
   (D608). Composite result ids are aligned even without a duplicate drop.
+- For Responses requests, the final transcript projection also aliases a wire
+  `call_id` longer than 64 characters (issue #3239), using a deterministic
+  short id that cannot collide with another call in the request. The tool
+  result uses the same alias and the renamed call omits its original server
+  item id. A valid wire id is preserved regardless of composite item length;
+  the durable transcript and tool execution's real id stay unchanged. This
+  allows both live continuation and restored history without replaying tools.
+  The stateless plugin-agent tool loop uses the same request-only projection.
+  Compaction summaries and one-shot completions serialize history as user text;
+  they do not replay structured call ids.
 - A replayed assistant snapshot whose calls are all pending elsewhere is
   removed whole: retaining its text would separate the call from its result
   and make pi-ai synthesize a second output (D620). A partial snapshot retains
@@ -2412,7 +2422,7 @@ build applies that flag by replacing the bundled roots instead of adding them
 and its system enumeration misses public anchors (issue #1187), so the
 launcher omits the flag and the sidecar merges the three sets into the default
 CA set itself at startup (`agent-runtime system-ca`). Restart after updating
-local trust or the extra-CA startup environment. Headless pi-host launch
+local trust or the extra-CA startup environment. Headless aiuo-host launch
 behavior and System/Direct/Custom proxy routing are unchanged.
 
 Explicit certificate verification errors are terminal for both setup and

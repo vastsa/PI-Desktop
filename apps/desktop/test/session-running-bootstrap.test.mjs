@@ -182,10 +182,63 @@ test("a new live run is retained when the bootstrap snapshot did not contain it"
   assert.equal(h.useAppStore.getState().runningSessions.running, true);
 });
 
+test("a conversation opened while startup is finishing stays open", async () => {
+  const { useAppStore } = harness();
+  let finishViews;
+  const viewsRequested = new Promise((resolve) => {
+    useAppStore.setState({
+      refreshPluginViews: () => new Promise((done) => { finishViews = done; resolve(); }),
+    });
+  });
+  const pending = useAppStore.getState().bootstrap();
+  await viewsRequested;
+  assert.equal(useAppStore.getState().ready, true, "the sidebar is already usable");
+  await useAppStore.getState().selectSession("idle");
+  finishViews();
+  await pending;
+  assert.equal(useAppStore.getState().activeSessionId, "idle");
+});
+
+test("startup without a user choice opens the empty home", async () => {
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  assert.equal(useAppStore.getState().activeSessionId, undefined);
+  assert.equal(useAppStore.getState().page, "chat");
+});
+
 test("a session list without a running snapshot remains compatible", async () => {
   const h = harness(null);
   h.useAppStore.setState({ runningSessions: {} });
   await h.useAppStore.getState().bootstrap();
   assert.equal(h.useAppStore.getState().healthOk, true);
   assert.deepEqual(h.useAppStore.getState().runningSessions, {});
+});
+
+test("a long provider client restriction reaches the transcript with metadata, not a duplicate banner", async () => {
+  const { classifyAgentError } = await import("../../../packages/agent-runtime/dist/agent-errors.js");
+  const { isProviderClientRestriction } = await import("@pi-desktop/shared");
+  const { useAppStore } = harness();
+  await useAppStore.getState().bootstrap();
+  await useAppStore.getState().selectSession("running");
+  const raw = "Meta API error (403): " + JSON.stringify({
+    message: "synthetic detail " + "x".repeat(750),
+    code: "client_attestation_denied",
+  });
+  const failure = classifyAgentError(raw);
+  const wire = JSON.parse(JSON.stringify(failure));
+  useAppStore.setState({ error: "old setup error", errorCode: "PROVIDER_UNAUTHORIZED", errorRetriable: false });
+  useAppStore.getState().handleAgentEvent({
+    sessionId: "running", turnId: "active-turn", requestPending: false, ts: 1,
+    event: { type: "error", error: wire },
+  });
+  const state = useAppStore.getState();
+  const row = state.messages.at(-1);
+  assert.equal(state.error, null);
+  assert.equal(state.errorCode, null);
+  assert.equal(state.errorRetriable, null);
+  assert.deepEqual(row.error, wire);
+  assert.equal(row.error.message.length, 601);
+  assert.equal(row.error.retriable, false);
+  assert.equal(row.error.code, "PROVIDER_UNAUTHORIZED");
+  assert.equal(isProviderClientRestriction(row.error.code, row.error.message, row.error.details), true);
 });

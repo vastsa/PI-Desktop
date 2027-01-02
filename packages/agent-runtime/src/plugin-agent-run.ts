@@ -5,6 +5,7 @@ import {
 } from "@pi-desktop/shared";
 import { assistantContent, isRecord, orderToolArguments, toJsonValue, usageToPi } from "./agent-messages.js";
 import { clampOutputToContext, estimateOutputCapInputTokens } from "./output-cap.js";
+import { projectResponsesCallIds } from "./tool-call-dedupe.js";
 import { pluginAgentCacheOptions, withoutConversationHeaders } from "./plugin-agent-cache.js";
 import { isPluginAgentDenied, PluginAgentContextError, pluginAgentModelError, type PluginAgentError } from "./plugin-agent-errors.js";
 import { pluginAgentRetryFetch } from "./plugin-agent-retry.js";
@@ -217,10 +218,12 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
           context.messages.push({ role: "user", content, timestamp: 0 });
         }
       }
-      const estimatedInput = maxTokens === undefined ? 0 : estimateOutputCapInputTokens(context, model);
+      const messages = projectResponsesCallIds(model.api, context.messages);
+      const requestContext = messages === context.messages ? context : { ...context, messages };
+      const estimatedInput = maxTokens === undefined ? 0 : estimateOutputCapInputTokens(requestContext, model);
       const remaining = remainingOutput(estimatedInput);
       if (remaining < minOutput) return finish("max_tokens");
-      const contextOutput = clampOutputToContext(model, context, undefined);
+      const contextOutput = clampOutputToContext(model, requestContext, undefined);
       const outputCap = Math.min(contextOutput, remaining);
       // Budget-based thinking adapters can add reasoning tokens to maxTokens.
       // Their model ceiling bounds the combined count; legacy Anthropic also
@@ -259,7 +262,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
           turnUsage.observe(event);
           wireBatch?.observe(event);
         },
-      }, mergeProviderHeaders(copilotRequestHeaders(provider, context), withoutConversationHeaders(provider.headers)), model.api);
+      }, mergeProviderHeaders(copilotRequestHeaders(provider, requestContext), withoutConversationHeaders(provider.headers)), model.api);
       const reply = await abortable(signal, async () => {
         onEvent?.({ type: "turn", turn: turns + 1 });
         signal.throwIfAborted();
@@ -267,7 +270,7 @@ export async function runPluginAgent(input: PluginAgentRunInput): Promise<Plugin
         pendingFollowUp = false;
         turns++;
         dispatched?.(turns);
-        const stream = models.streamSimple(requestModel, context, options);
+        const stream = models.streamSimple(requestModel, requestContext, options);
         if (onEvent) {
           let observerFailed = false;
           for await (const event of stream) {

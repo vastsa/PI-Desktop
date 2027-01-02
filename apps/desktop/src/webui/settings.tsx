@@ -7,8 +7,6 @@ import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
-import { flattenCatalog } from "@pi-desktop/i18n/locale-info";
-import { en } from "@pi-desktop/i18n/locales/en";
 import { IPC, type UpdateState } from "@pi-desktop/shared";
 import { connect } from "../../webui/racp";
 import { ToastHost } from "../components/Toast";
@@ -19,9 +17,8 @@ import { ErrorBoundary } from "../features/app/chrome";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { api, settingsWritePayload } from "../lib/api";
 import { initLanguageSync } from "../lib/app-language";
+import { loadRendererResources } from "../lib/renderer-catalogs";
 import type { SettingsTabId } from "../lib/settings-search";
-import { lanEn, lanZh } from "../locales/lan";
-import { remoteEn, remoteZh } from "../locales/remote";
 import { useAppStore } from "../stores/app-store";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { createRacpBridge } from "./racp-bridge";
@@ -34,8 +31,9 @@ const ScheduledPage = lazy(async () => ({ default: (await import("../pages/Sched
 const VoicePage = lazy(async () => ({ default: (await import("./VoicePage")).VoicePage }));
 
 /** Pages whose operations a paired owner can use; more follow with their operations. */
-const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "remoteHosts", "about"];
+const TABS: readonly SettingsTabId[] = ["agent", "chat", "behavior", "instructions", "skills", "mcp", "subagents", "projects", "system", "sync", "about"];
 const REFRESH_GAP_MS = 300;
+const openedFromChat = location.hash === "#from-chat";
 
 function followSystemTheme() {
   const light = window.matchMedia("(prefers-color-scheme: light)");
@@ -83,7 +81,7 @@ function Shell({ state, interrupt }: { state: "loading" | "ready" | "offline" | 
   return (
     <div className="webui-settings">
       <header className="webui-settings-bar">
-        <a className="webui-settings-back" href="/">{t("lan:web.back")}</a>
+        <a className="webui-settings-back" href="/" onClick={() => { if (openedFromChat) window.close(); }}>{t("lan:web.back")}</a>
         {state === "denied" || page === "voice" ? null : (
           <nav className="webui-settings-pages" aria-label={t("settings.title")}>
             <a href="#settings" aria-current={page === "settings" ? "page" : undefined}>{t("settings.title")}</a>
@@ -121,10 +119,7 @@ async function start() {
   followSystemTheme();
   await i18n.use(initReactI18next).init({
     lng: "en", fallbackLng: "en", interpolation: { escapeValue: false },
-    resources: {
-      en: { remote: remoteEn, lan: lanEn, translation: flattenCatalog(en as unknown as Record<string, unknown>) },
-      "zh-CN": { remote: remoteZh, lan: lanZh }, "zh-TW": { remote: remoteZh, lan: lanZh },
-    },
+    resources: await loadRendererResources("en"),
   });
   // A signed-out browser belongs on the pairing page.
   const session = await fetch("/session", { credentials: "same-origin" }).catch(() => null);

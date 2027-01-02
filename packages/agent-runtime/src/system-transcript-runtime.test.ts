@@ -62,7 +62,7 @@ function fixture(history: UiMessage[] = [], skills = [skill]) {
   };
   return {
     runtime, agent, rows, requests, errors,
-    failPersistence: () => { persistenceFailure = new Error("disk full"); },
+    failPersistence: () => { persistenceFailure = new Error("disk full: synthetic private path"); },
     respond: (next: () => AssistantMessage) => { respond = next; },
     prompt: async (id: string) => {
       rows.push({ id, role: "user", content: "Continue", createdAt: new Date().toISOString() });
@@ -155,8 +155,9 @@ describe("system state through the Desktop user path", () => {
       await f.prompt("user-1");
       expect(f.requests).toHaveLength(0);
       expect(f.errors).toContainEqual(expect.objectContaining({
-        code: "INTERNAL", retriable: false, details: expect.objectContaining({ origin: "local", phase: "request-preparation" }),
+        code: "INTERNAL", retriable: false, details: expect.objectContaining({ origin: "local", phase: "request-preparation", source: "system-transcript-write" }),
       }));
+      expect(JSON.stringify(f.errors)).not.toContain("synthetic private path");
     } finally { await f.runtime.dispose(); }
   });
 

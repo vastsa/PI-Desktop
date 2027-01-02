@@ -238,7 +238,7 @@ impl Lease {
         }
         tx.execute("INSERT INTO kv (ns, key, value_json, updated_at) VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT(ns, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-            params![HIDDEN_NS, id, raw, chrono::Utc::now().timestamp_millis()])?;
+            params![HIDDEN_NS, id, raw, crate::db::now_ms()])?;
         tx.commit()?;
         Ok(())
     }

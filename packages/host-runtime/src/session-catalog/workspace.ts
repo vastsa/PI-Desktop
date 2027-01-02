@@ -25,7 +25,7 @@ import {
   type RacpApprovalRequest,
 } from "@pi-desktop/shared";
 import { readLanSessionContext } from "./context.js";
-import { projectLanAttachments } from "./attachments.js";
+import { projectGeneratedImages, projectLanAttachments } from "./attachments.js";
 import { readLanModelOptions, type ReadCachedModels } from "./models.js";
 import { lanThinkingView, parseLanThinkingChoice, type ReadThinkingTarget } from "./thinking.js";
 import { normalizeProjectKey, type LanMeta, type LanOrganizationStore } from "./organization.js";
@@ -81,7 +81,7 @@ type HostSession = {
   task?: SessionTaskSlot;
   updatedAt?: string;
 };
-type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; toolArgs?: unknown; toolStatus?: string; parentToolCallId?: string; attachments?: unknown };
+type HostMessage = { id: string; role: string; content?: unknown; toolName?: string; toolArgs?: unknown; toolResult?: unknown; toolStatus?: string; parentToolCallId?: string; attachments?: unknown };
 type HostDetail = HostSession & { messages?: HostMessage[]; messageStart?: number; hasMoreBefore?: boolean };
 
 const PAGE = 50;
@@ -119,7 +119,7 @@ type SessionCatalogOperations = { [K in CatalogOperation]: (input: RacpParams<K>
 
 /**
  * Projects, conversations and their choices as every remote view shows them.
- * Desktop and pi-host both offer it over their own host-core and Agent Host.
+ * Desktop and aiuo-host both offer it over their own host-core and Agent Host.
  */
 export function createLanWorkspace(deps: LanWorkspaceDeps) {
   const live = new Map<string, string>();
@@ -351,9 +351,11 @@ export function createLanWorkspace(deps: LanWorkspaceDeps) {
     if (message.role === "tool") {
       const label = message.toolName ? `${message.toolName}` : "";
       const summary = toolSummary(message.toolArgs, root);
+      const attachments = projectGeneratedImages(message.toolName, message.toolResult, message.content);
       return {
         id: message.id, role: "tool", text: clip(label, MAX_TOOL_TEXT),
         ...(summary ? { summary } : {}), ...(message.toolStatus === "error" ? { failed: true } : {}),
+        ...(attachments.length ? { attachments } : {}),
       };
     }
     return null;

@@ -235,6 +235,61 @@ describe("headless plugin agent over loopback", () => {
     expect(requests[0]?.body).not.toHaveProperty("conversation");
   });
 
+  it.each([false, true])("continues a Responses plugin run when the returned call_id exceeds the replay limit (retry=%s)", async (retry) => {
+    const longId = "call_" + "x".repeat(79);
+    const execute = vi.fn(async () => "offline plugin result");
+    const usage = { input_tokens: 12, output_tokens: 3, total_tokens: 15,
+      input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
+    handler = ({ body }, res) => {
+      if (requests.length === 1) {
+        const item = { id: "fc_long", type: "function_call", call_id: longId,
+          name: "lookup", arguments: "", status: "in_progress" };
+        const locator = { output_index: 0, item_id: item.id };
+        const args = JSON.stringify({ q: "fixture" });
+        const done = { ...item, arguments: args, status: "completed" };
+        sse(res, [
+          { type: "response.created", response: { id: "response_first", status: "in_progress", output: [] } },
+          { type: "response.output_item.added", output_index: 0, item },
+          { type: "response.function_call_arguments.delta", ...locator, delta: args },
+          { type: "response.function_call_arguments.done", ...locator, arguments: args },
+          { type: "response.output_item.done", output_index: 0, item: done },
+          { type: "response.completed", response: { id: "response_first", status: "completed", output: [done], usage } },
+        ]);
+        return;
+      }
+      const items = body.input as Array<{ type: string; call_id?: string }>;
+      if (items.some((item) => item.call_id && item.call_id.length > 64)) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "call_id must be at most 64 characters", type: "invalid_request_error" } }));
+        return;
+      }
+      if (retry && requests.length === 2) {
+        res.writeHead(429, { "retry-after": "0", "content-type": "application/json" });
+        res.end('{"error":{"message":"fixture rate limit"}}');
+        return;
+      }
+      // A completed empty assistant is a valid terminal response for this fixture.
+      sse(res, [{ type: "response.completed", response: { id: "response_second", status: "completed", output: [], usage } }]);
+    };
+    const beforeRetry = vi.fn(async () => undefined);
+    const dispatched = vi.fn();
+    const result = await runPluginAgent(input({ provider: provider({ apiStyle: "responses" }),
+      tools: [lookup(execute)], beforeRetry, dispatched }));
+    expect(requests).toHaveLength(retry ? 3 : 2);
+    expect(beforeRetry).toHaveBeenCalledTimes(retry ? 1 : 0);
+    expect(dispatched.mock.calls).toEqual([[1], [2]]);
+    expect(result.retryCount ?? 0).toBe(retry ? 1 : 0);
+    if (retry) expect(requests[2]?.body).toEqual(requests[1]?.body);
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ q: "fixture" }, `${longId}|fc_long`);
+    const items = requests[1].body.input as Array<{ type: string; call_id?: string; id?: string; output?: string }>;
+    const call = items.find((item) => item.type === "function_call");
+    const output = items.find((item) => item.type === "function_call_output");
+    expect(call?.call_id?.length).toBeLessThanOrEqual(64);
+    expect(call?.id).toBeUndefined();
+    expect(output).toMatchObject({ call_id: call?.call_id, output: "offline plugin result" });
+    expect(result).toMatchObject({ stopReason: "completed", turns: 2, toolCalls: 1 });
+  });
+
   it("uses Anthropic-native cache controls and preserves the cache breakpoint on replay", async () => {
     handler = ({ body }, res) => {
       const initial = body.messages?.length === 1;

@@ -1346,6 +1346,10 @@ applies to that session once it is projected. The startup-only home composer
 may still materialize a session when pasted input arrives before selection.
 Running turns and pending approvals continue to gate the controls.
 
+Launch ends on the empty home, or on the session that owns a live plan. A page
+or session the user opens while startup is still finishing takes precedence and
+stays open.
+
 ## 6. Toast vs inline error
 
 ### 6.1 Toast notifications (use for)
@@ -1600,6 +1604,10 @@ Project drag/drop follows these patterns:
   remains the row tooltip and accessible name. Accepting a file (Enter/Tab/click)
   replaces the `@` token with an inline sentinel-backed leaf-name chip at the
   caret, backed by the full `entry.path`; that confirmation does not send.
+  With a non-empty query and complete local index, scrolling near the bottom
+  or pressing ArrowDown at the loaded file tail appends up to 50 further
+  matches. Earlier rows, scroll position, draft and focus remain available;
+  editing the query resets the list.
   Enter or clicking a local directory replaces the trigger with a removable
   folder card, closes the menu and does not send. Only an exact directory in
   the indexed workspace is accepted. A failed lookup preserves the draft.

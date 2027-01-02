@@ -1,5 +1,6 @@
+use crate::local_time::Zone;
 use anyhow::{bail, Result};
-use chrono::{Datelike, Local, TimeZone, Timelike};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Elapsed minutes between runs of an `interval` task: five minutes to 24
@@ -53,10 +54,10 @@ impl Schedule {
     }
 
     pub fn next(&self, cadence: &str, after: i64) -> Option<i64> {
-        self.next_in(cadence, after, &Local)
+        self.next_in(cadence, after, &Zone::system())
     }
 
-    fn next_in<T: TimeZone>(&self, cadence: &str, after: i64, zone: &T) -> Option<i64> {
+    fn next_in(&self, cadence: &str, after: i64, zone: &Zone) -> Option<i64> {
         if self.validate().is_err()
             || !matches!(cadence, "hourly" | "daily" | "weekly" | "interval")
         {
@@ -73,20 +74,24 @@ impl Schedule {
             .div_euclid(60_000)
             .checked_add(1)?
             .checked_mul(60_000)?;
-        let current = zone.timestamp_millis_opt(after).single()?;
-        let passed_today = (current.hour(), current.minute()) >= (self.hour, self.minute);
+        let current = zone.local(Timestamp::from_millisecond(after).ok()?);
+        let target = (self.hour as i8, self.minute as i8);
+        let passed_today = (current.hour(), current.minute()) >= target;
         // Walk instants rather than constructing nonexistent local DST times.
         for offset in 0..(8 * 24 * 60) {
             let timestamp = first.checked_add(offset * 60_000)?;
-            let local = zone.timestamp_millis_opt(timestamp).single()?;
-            if local.minute() == self.minute
-                && (!passed_today || local.date_naive() != current.date_naive())
-                && local.hour() == self.hour
-                && (cadence != "weekly"
-                    || self.weekdays.as_ref().map_or_else(
-                        || local.weekday().num_days_from_monday() == self.weekday,
-                        |days| days.contains(&local.weekday().num_days_from_monday()),
-                    ))
+            let local = zone.local(Timestamp::from_millisecond(timestamp).ok()?);
+            if (local.hour(), local.minute()) != target
+                || (passed_today && local.date() == current.date())
+            {
+                continue;
+            }
+            let weekday = local.weekday().to_monday_zero_offset() as u32;
+            if cadence != "weekly"
+                || self
+                    .weekdays
+                    .as_ref()
+                    .map_or_else(|| weekday == self.weekday, |days| days.contains(&weekday))
             {
                 return Some(timestamp);
             }
@@ -98,7 +103,13 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
+    use jiff::tz::TimeZone;
+
+    const UTC: Zone = Zone::Named(TimeZone::UTC);
+
+    fn timestamp(value: &str) -> i64 {
+        value.parse::<Timestamp>().unwrap().as_millisecond()
+    }
 
     #[test]
     fn weekly_selection_skips_unselected_days_and_wraps_the_week() {
@@ -109,36 +120,33 @@ mod tests {
             weekdays: Some(vec![0, 2, 4]),
             interval_minutes: None,
         };
-        let monday = Utc
-            .with_ymd_and_hms(2026, 9, 21, 9, 15, 0)
-            .unwrap()
-            .timestamp_millis();
+        let monday = timestamp("2026-09-21T09:15:00Z");
         let day = 86_400_000;
-        assert_eq!(schedule.next_in("weekly", monday - 1, &Utc), Some(monday));
+        assert_eq!(schedule.next_in("weekly", monday - 1, &UTC), Some(monday));
         assert_eq!(
-            schedule.next_in("weekly", monday, &Utc),
+            schedule.next_in("weekly", monday, &UTC),
             Some(monday + 2 * day)
         );
         assert_eq!(
-            schedule.next_in("weekly", monday + 4 * day, &Utc),
+            schedule.next_in("weekly", monday + 4 * day, &UTC),
             Some(monday + 7 * day)
         );
         schedule.weekdays = Some(vec![5, 6]);
         assert_eq!(
-            schedule.next_in("weekly", monday, &Utc),
+            schedule.next_in("weekly", monday, &UTC),
             Some(monday + 5 * day)
         );
         assert_eq!(
-            schedule.next_in("weekly", monday + 5 * day, &Utc),
+            schedule.next_in("weekly", monday + 5 * day, &UTC),
             Some(monday + 6 * day)
         );
         schedule.weekdays = Some(vec![0, 1, 2, 3, 4]);
         assert_eq!(
-            schedule.next_in("weekly", monday + 4 * day, &Utc),
+            schedule.next_in("weekly", monday + 4 * day, &UTC),
             Some(monday + 7 * day)
         );
         schedule.weekdays = Some((0..7).collect());
-        assert_eq!(schedule.next_in("weekly", monday, &Utc), Some(monday + day));
+        assert_eq!(schedule.next_in("weekly", monday, &UTC), Some(monday + day));
     }
 
     #[test]
@@ -146,12 +154,9 @@ mod tests {
         let raw = serde_json::json!({"hour":9,"minute":15,"weekday":4});
         let legacy: Schedule = serde_json::from_value(raw.clone()).unwrap();
         assert!(legacy.weekdays.is_none());
-        let monday = Utc
-            .with_ymd_and_hms(2026, 9, 21, 9, 15, 0)
-            .unwrap()
-            .timestamp_millis();
+        let monday = timestamp("2026-09-21T09:15:00Z");
         assert_eq!(
-            legacy.next_in("weekly", monday, &Utc),
+            legacy.next_in("weekly", monday, &UTC),
             Some(monday + 4 * 86_400_000)
         );
         for days in [vec![], vec![0, 0], vec![7], vec![0, 1, 2, 3, 4, 5, 6, 0]] {
@@ -159,7 +164,7 @@ mod tests {
             input["weekdays"] = serde_json::json!(days);
             let schedule: Schedule = serde_json::from_value(input).unwrap();
             assert!(schedule.validate().is_err());
-            assert_eq!(schedule.next_in("weekly", monday, &Utc), None);
+            assert_eq!(schedule.next_in("weekly", monday, &UTC), None);
         }
     }
 
@@ -172,45 +177,21 @@ mod tests {
             weekdays: None,
             interval_minutes: None,
         };
-        let start = Utc
-            .with_ymd_and_hms(2026, 9, 21, 10, 42, 37)
-            .unwrap()
-            .timestamp_millis()
-            + 123;
+        let start = timestamp("2026-09-21T10:42:37.123Z");
         assert_eq!(
-            schedule.next_in("hourly", start, &Utc),
+            schedule.next_in("hourly", start, &UTC),
             Some(start + 3_600_000)
         );
         assert_eq!(
-            schedule.next_in("hourly", start + 3_600_000, &Utc),
+            schedule.next_in("hourly", start + 3_600_000, &UTC),
             Some(start + 7_200_000)
         );
-        assert_eq!(schedule.next_in("hourly", i64::MAX, &Utc), None);
+        assert_eq!(schedule.next_in("hourly", i64::MAX, &UTC), None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn daylight_saving_skips_missing_and_duplicate_daily_times() {
-        // Isolate TZ in a child; changing the process environment during
-        // parallel Rust tests would race chrono and unrelated filesystem tests.
-        if std::env::var("PI_SCHEDULE_TZ_TEST").as_deref() != Ok("1") {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "scheduled::timing::tests::daylight_saving_skips_missing_and_duplicate_daily_times"])
-                .env("TZ", "America/New_York")
-                .env("PI_SCHEDULE_TZ_TEST", "1")
-                .output().unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stdout)
-            );
-            return;
-        }
-        let timestamp = |value: &str| {
-            chrono::DateTime::parse_from_rfc3339(value)
-                .unwrap()
-                .timestamp_millis()
-        };
+        let zone = Zone::Named(TimeZone::get("America/New_York").unwrap());
         let spring = Schedule {
             hour: 2,
             minute: 30,
@@ -219,7 +200,7 @@ mod tests {
             interval_minutes: None,
         };
         assert_eq!(
-            spring.next("daily", timestamp("2026-03-08T06:00:00Z")),
+            spring.next_in("daily", timestamp("2026-03-08T06:00:00Z"), &zone),
             Some(timestamp("2026-03-09T06:30:00Z"))
         );
         let fall = Schedule {
@@ -230,11 +211,11 @@ mod tests {
             interval_minutes: None,
         };
         assert_eq!(
-            fall.next("daily", timestamp("2026-11-01T05:30:00Z")),
+            fall.next_in("daily", timestamp("2026-11-01T05:30:00Z"), &zone),
             Some(timestamp("2026-11-02T06:30:00Z"))
         );
         assert_eq!(
-            fall.next("hourly", timestamp("2026-11-01T05:30:00Z")),
+            fall.next_in("hourly", timestamp("2026-11-01T05:30:00Z"), &zone),
             Some(timestamp("2026-11-01T06:30:00Z"))
         );
     }
@@ -248,23 +229,20 @@ mod tests {
             weekdays: None,
             interval_minutes: None,
         };
-        let monday = Utc
-            .with_ymd_and_hms(2026, 9, 21, 9, 15, 0)
-            .unwrap()
-            .timestamp_millis();
+        let monday = timestamp("2026-09-21T09:15:00Z");
         assert_eq!(
-            schedule.next_in("hourly", monday, &Utc),
+            schedule.next_in("hourly", monday, &UTC),
             Some(monday + 3_600_000)
         );
         assert_eq!(
-            schedule.next_in("daily", monday, &Utc),
+            schedule.next_in("daily", monday, &UTC),
             Some(monday + 86_400_000)
         );
         assert_eq!(
-            schedule.next_in("weekly", monday, &Utc),
+            schedule.next_in("weekly", monday, &UTC),
             Some(monday + 7 * 86_400_000)
         );
-        assert_eq!(schedule.next_in("manual", monday, &Utc), None);
+        assert_eq!(schedule.next_in("manual", monday, &UTC), None);
     }
 
     #[test]
@@ -300,10 +278,7 @@ mod tests {
 
     #[test]
     fn interval_cadence_waits_its_own_minutes_and_requires_them() {
-        let start = Utc
-            .with_ymd_and_hms(2026, 9, 21, 10, 42, 37)
-            .unwrap()
-            .timestamp_millis();
+        let start = timestamp("2026-09-21T10:42:37Z");
         let mut schedule = Schedule {
             hour: 0,
             minute: 0,
@@ -312,22 +287,22 @@ mod tests {
             interval_minutes: Some(30),
         };
         assert_eq!(
-            schedule.next_in("interval", start, &Utc),
+            schedule.next_in("interval", start, &UTC),
             Some(start + 30 * 60_000),
             "an interval task counts elapsed time, not a calendar"
         );
         schedule.interval_minutes = Some(INTERVAL_MIN_MINUTES);
         assert_eq!(
-            schedule.next_in("interval", start, &Utc),
+            schedule.next_in("interval", start, &UTC),
             Some(start + 300_000)
         );
         schedule.interval_minutes = Some(INTERVAL_MAX_MINUTES);
         assert_eq!(
-            schedule.next_in("interval", start, &Utc),
+            schedule.next_in("interval", start, &UTC),
             Some(start + 86_400_000)
         );
         assert_eq!(
-            schedule.next_in("hourly", start, &Utc),
+            schedule.next_in("hourly", start, &UTC),
             Some(start + 3_600_000),
             "another cadence spends its own rule, not the interval"
         );
@@ -338,16 +313,16 @@ mod tests {
         ] {
             schedule.interval_minutes = minutes;
             assert!(schedule.validate().is_err());
-            assert_eq!(schedule.next_in("interval", start, &Utc), None);
+            assert_eq!(schedule.next_in("interval", start, &UTC), None);
         }
         schedule.interval_minutes = None;
         assert!(schedule.validate().is_ok(), "the value is optional");
         assert_eq!(
-            schedule.next_in("interval", start, &Utc),
+            schedule.next_in("interval", start, &UTC),
             None,
             "an interval task without its value never fires"
         );
         schedule.interval_minutes = Some(30);
-        assert_eq!(schedule.next_in("interval", i64::MAX, &Utc), None);
+        assert_eq!(schedule.next_in("interval", i64::MAX, &UTC), None);
     }
 }

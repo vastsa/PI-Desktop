@@ -3,17 +3,13 @@ import Type from "typebox";
 import type { SessionCollaborationList } from "../../session-collaboration.js";
 import type { ExpertCatalogEntry, ExpertConfirmationRequest, ExpertResolutionStatus, SessionTaskSlot } from "../../session-experts.js";
 import type { ModeControlAction, ModeResolveAction, ModeRun } from "../../types/mode-runs.js";
-import type { RemoteHostBrowseProjectsResult, RemoteHostCreateSessionRequest, RemoteHostCreateSessionResult, RemoteHostProjectsResult, RemoteHostRegisterProjectResult, RemoteHostSessionsResult, RemoteHostSyncProvidersResult } from "../../types/remote-host.js";
 import type { SpeechStatus } from "../../types/speech.js";
-import type { ProjectGroupRecord } from "../../types/workspace.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
 
 const Text = Type.String({ minLength: 1, maxLength: 200_000 });
 const SessionId = Type.Object({ sessionId: Id }, strict);
 const ModeId = Type.Object({ id: Id }, strict);
-const Host = { hostKey: Type.String({ minLength: 1, maxLength: 200 }) };
-const Path = Type.String({ minLength: 1, maxLength: 4096 });
 const Limit = Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]);
 const run = { sessionId: Id, runId: Id, expectedRevision: Type.Integer({ minimum: 1 }) };
 const Run = typed<{ run?: ModeRun | null; continue?: boolean }>();
@@ -75,22 +71,4 @@ export const agentWorkOperations = {
   "voice/downloadModel": defineOperation({ ...owned, params: Type.Object({ modelId: Id }, strict), result: OkResult }),
   "voice/deleteModel": defineOperation({ ...owned, params: Type.Object({ modelId: Id }, strict), result: OkResult }),
   "voice/updateSettings": defineOperation({ ...owned, params: Type.Object({ settings: Type.Unsafe<Record<string, unknown>>({ type: "object" }) }, strict), result: OkResult }),
-
-  /** A machine this Host controls: its folders, projects and conversations. Its owner is this Host. */
-  "remoteHost/projects": defineOperation({ role: "owner", idempotency: "none", params: Type.Object(Host, strict), result: typed<RemoteHostProjectsResult>() }),
-  "remoteHost/browseProjects": defineOperation({ role: "owner", idempotency: "none", params: Type.Object({ ...Host, path: Type.Optional(Path) }, strict), result: typed<RemoteHostBrowseProjectsResult>() }),
-  "remoteHost/registerProject": defineOperation({ ...owned, params: Type.Object({ ...Host, path: Path }, strict), result: typed<RemoteHostRegisterProjectResult>() }),
-  "remoteHost/sessions": defineOperation({ role: "owner", idempotency: "none", params: Type.Object(Host, strict), result: typed<RemoteHostSessionsResult>() }),
-  "remoteHost/createSession": defineOperation({
-    role: "owner", idempotency: "key",
-    params: Type.Object({
-      ...Host, projectId: Id, title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
-      mode: Type.Optional(Type.Unsafe<NonNullable<RemoteHostCreateSessionRequest["mode"]>>({ type: "string" })),
-      permissionMode: Type.Optional(Type.Unsafe<NonNullable<RemoteHostCreateSessionRequest["permissionMode"]>>({ type: "string" })),
-    }, strict), result: typed<RemoteHostCreateSessionResult>(),
-  }),
-  "remoteHost/syncProviders": defineOperation({
-    ...owned, params: Type.Object({ ...Host, providerIds: Type.Array(Id, { minItems: 1, maxItems: 1000 }), setDefault: Type.Boolean() }, strict), result: typed<RemoteHostSyncProvidersResult>(),
-  }),
-  "projectGroup/createRemote": defineOperation({ role: "owner", idempotency: "key", params: Type.Object({ ...Host, name: Type.String({ minLength: 1, maxLength: 200 }), path: Path }, strict), result: typed<{ group: ProjectGroupRecord }>() }),
 };

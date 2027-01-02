@@ -62,9 +62,10 @@ async function scenario(bundle, root, name, timeoutMs, handler, run) {
   }
 }
 
-export async function runScenarios(bundle, root, timeoutMs, report, loadInstructionChain) {
+export async function runScenarios(bundle, root, timeoutMs, report, loadInstructionChain, onlyScenario) {
   const results = [];
   const run = async (...args) => {
+    if (onlyScenario && args[0] !== onlyScenario) return;
     const result = await scenario(bundle, root, args[0], timeoutMs, ...args.slice(1));
     results.push(result);
     report(result);
@@ -107,6 +108,74 @@ export async function runScenarios(bundle, root, timeoutMs, report, loadInstruct
         "Continue must recover the reused runtime without a restart");
     });
   }
+
+  await run("oversized-call-id-live-restore", (body, requests) => {
+    const calls = body.input.filter((item) => item.type === "function_call");
+    const outputs = body.input.filter((item) => item.type === "function_call_output");
+    assert.ok([...calls, ...outputs].every((item) => item.call_id.length <= 64),
+      `Responses rejects call_id longer than 64 characters; got ${Math.max(0, ...[...calls, ...outputs].map((item) => item.call_id.length))}`);
+    assert.equal(new Set(calls.map((item) => item.call_id)).size, calls.length);
+    assert.deepEqual(outputs.map((item) => item.call_id), calls.map((item) => item.call_id));
+    if (requests.length === 1 || requests.length === 3) {
+      const callId = "call_" + "x".repeat(78) + (requests.length === 1 ? "1" : "2");
+      assert.equal(callId.length, 84);
+      return { tool: { name: "Read", args: { path: "nested/fixture.txt" }, callId } };
+    }
+    assert.match(functionResult(body, "Read"), /OFFLINE_READ_RESULT/);
+    assert.equal(calls.length, requests.length === 2 ? 1 : 2);
+    assert.ok(calls.every((item) => item.id === undefined), "renamed calls must not retain the original server item id");
+    if (requests.length > 2) {
+      const first = requests[1].input.find((item) => item.type === "function_call");
+      assert.equal(calls[0].call_id, first.call_id, "alias remains stable across continuation and restart");
+    }
+    return { text: "OVERSIZED_CALL_RECOVERED" };
+  }, async ({ provider, start, dir }) => {
+    const first = await start("before-restart");
+    const params = parameters(provider.baseUrl, dir, "oversized-call");
+    await first.prompt(params, "Read the offline fixture.");
+    assertText(first, "OVERSIZED_CALL_RECOVERED");
+    await first.prompt(params, "Read it again.");
+    assertText(first, "OVERSIZED_CALL_RECOVERED");
+    const history = [];
+    const turns = new Set();
+    const pending = new Map();
+    // The desktop caller persists tool_end as a UiMessage, not as message_end.
+    // Reconstruct that host-owned row from real emitted events in order, using
+    // the same fields as runtime/event-persistence.ts, without a live database.
+    for (const { event, turnId, ts } of first.events) {
+      if (turnId && !turns.has(turnId)) {
+        turns.add(turnId);
+        const user = first.messages.get(`${turnId}-user`);
+        if (user) history.push(user);
+      }
+      if (event.type === "message_end") history.push(event.message);
+      if (event.type === "tool_start") pending.set(event.toolCallId, { event, ts });
+      if (event.type === "tool_end") {
+        const start = pending.get(event.toolCallId);
+        assert.ok(start, "tool end must have its actual start event");
+        pending.delete(event.toolCallId);
+        history.push({
+          id: event.toolCallId, role: "tool", content: JSON.stringify(event.result),
+          createdAt: new Date(start.ts).toISOString(), status: "complete",
+          toolCallId: event.toolCallId, toolName: start.event.toolName, toolArgs: start.event.args,
+          toolResult: event.result, toolStatus: event.isError ? "error" : "success", isError: event.isError,
+        });
+      }
+    }
+    assert.equal(pending.size, 0);
+    assert.equal(first.hostCalls.filter((call) => call.method === "tools.execute").length, 2);
+    assert.equal(history.filter((message) => message.role === "tool" && message.toolCallId?.split("|")[0].length === 84).length, 2,
+      "the real persisted tool rows keep their original identities");
+    const historyPath = join(dir, "ui-history.json");
+    await writeFile(historyPath, JSON.stringify(history, null, 2));
+    await first.stop();
+    const restored = JSON.parse(await readFile(historyPath, "utf8"));
+    const second = await start("after-restart", fixtureHost({ history: restored }));
+    await second.prompt(params, "Continue the saved conversation.");
+    assertText(second, "OVERSIZED_CALL_RECOVERED");
+    assert.equal(second.hostCalls.filter((call) => call.method === "tools.execute").length, 0, "restore must not rerun completed tools");
+    assert.equal(provider.requests.length, 5);
+  });
 
   await run("search-next-prompt", (body, requests) => {
     if (requests.length === 1) return { search: true, text: "SEARCH_FINISHED" };
@@ -371,5 +440,6 @@ export async function runScenarios(bundle, root, timeoutMs, report, loadInstruct
     const health = await sidecar.call("sidecar.health");
     assert.equal(health.ok, true, "a degraded stored record must not terminate the process");
   });
+  assert.ok(results.length > 0, `Unknown scenario: ${onlyScenario}`);
   return results;
 }

@@ -120,7 +120,9 @@
 - **Preconditions:** Isolated Electron profile with Live Voice initially
   disabled, deterministic local provider/media fixtures, and local work-session
   fixtures. No real account, microphone, speaker, paid endpoint, or user's
-  running Desktop instance is used.
+  running Desktop instance is used. Bring the isolated owner window to the
+  foreground before starting each call: hiding the window releases its
+  microphone and ends the call, even during startup.
 - **Steps:**
   1. Confirm neither Live nor Work Composer icon exists while disabled. Every
      account card shows only its provider picker until that account is bound.
@@ -218,7 +220,9 @@
   are reported honestly. Duplicate provider IDs do not dispatch twice,
   terminal state comes from authoritative backend events, result queries project
   only the exact operation summary, and ending Live does not cancel accepted
-  work. Selection references expose no raw paths or IDs and remain call-scoped.
+  work. Closing or replacing a call while its session lookup is pending must
+  reject the late result, even with identical call and session IDs. Selection
+  references expose no raw paths or IDs and remain call-scoped.
   Automatic feedback and task execution remain separate; a renderer signal is
   not evidence that a person heard the result.
 - **Coverage:** `apps/desktop/test/live-work-scope.test.mjs` covers the fresh
@@ -510,7 +514,7 @@ browser milestones are scheduled.
   project KV metadata and authenticated workspace-tool endpoints.
 - **Automation**: `remote-project-dialog-user-path.test.mjs`,
   `remote-workspace-tools.test.mjs`, host-core remote project/relay tests,
-  pi-host workspace-tool tests and Agent runtime remote-workspace tests;
+  aiuo-host workspace-tool tests and Agent runtime remote-workspace tests;
   `PI_HOST_CORE_BINARY=<candidate binary> node scripts/e2e-local-agent-remote-tools.mjs`
   runs a local model fixture through production Desktop relay, WebSocket RACP
   and real Rust Read/Bash execution, asserting zero remote providers, projects
@@ -555,12 +559,12 @@ require a separately authorized target; loopback is not that acceptance.
 
 - **Preconditions**: A Linux test machine runs `sshd` and holds a project
   the desktop can reach with the user's SSH key. A GitHub Releases fixture
-  serves the `pi-host` bundle for that platform at the desktop's version, a
+  serves the `aiuo-host` bundle for that platform at the desktop's version, a
   bundle at another version, and a tampered bundle with a wrong checksum.
   The desktop has one local session open, one user MCP server configured,
   and one installed plugin whose tool requires workspace access.
 - **Steps**: 1) Add the remote machine from the desktop and let the uploaded
-  bootstrap script download, verify, and start `pi-host` over SSH.
+  bootstrap script download, verify, and start `aiuo-host` over SSH.
   2) Observe the pairing exchange and the resulting device token. 3) Create a
   session under a remote project through `project/list` and
   `session/create`. 4) Start a turn whose fixture reads, edits, and runs a
@@ -604,7 +608,7 @@ require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-REMOTE-DEVICE-REVOKE: Revoking a device ends its live access
 
-- **Preconditions**: A headless `pi-host` with two paired devices, both
+- **Preconditions**: A headless `aiuo-host` with two paired devices, both
   connected over loopback `RACP-WS`.
 - **Steps**: 1) From the first device call `session/revoke` with the second
   device's id. 2) Observe the second device's connection. 3) Reconnect with the
@@ -685,7 +689,7 @@ require a separately authorized target; loopback is not that acceptance.
   badge, independently of developer mode. A Linux test machine runs `sshd` with
   `PasswordAuthentication yes` and `PubkeyAuthentication no`, so the login is
   only reachable with a password; the user's local SSH agent holds no usable key
-  for it. A GitHub Releases fixture serves the `pi-host` bundle for that platform
+  for it. A GitHub Releases fixture serves the `aiuo-host` bundle for that platform
   at the desktop's version. A second machine accepts the user's key only.
 - **Steps**: 1) In Settings → Remote Hosts, open the Add form's SSH tab, choose
   a local private-key file in key mode, and confirm its path is displayed. Cancel
@@ -1083,12 +1087,26 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 
 ### E2E-276: Phone, keyboard and large-catalog usability
 
+- **Phone workflow:** In a short 320 px viewport enter a multiline draft,
+  check the labeled controls and open the project picker. Back dismisses it;
+  a second Back navigates normally. Delay first creation and try to type
+  more: only the submitted message arrives. Swipe from the edge and back,
+  scroll vertically, then swipe a session left to pin and archive it. Hold a
+  message, release, copy, quote and edit a prior prompt for resending. Keep
+  the previous draft; no action sends until explicit submission. Check the
+  standalone launch URL and icon dimensions; on supported phones add the
+  HTTPS site to the home screen and check normal sign-in on launch.
+
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
 - **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
-  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  Chinese IME, keyboard-only navigation and a screen reader. With a draft and
+  file ready, switch to Temporary from the underlined project in the greeting,
+  then use the underlined scope word to search and choose another project.
+  Try Escape, arrow keys and Enter. Repeat from an editable empty conversation
+  after choosing a model, then go Back. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
   a project and a conversation, organize a row with a secondary click, move
@@ -1098,7 +1116,11 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
-  restores the prior list position. Screen readers announce important states
+  restores the prior list position. The picker checks the current scope, lists
+  Temporary first and ignores IME confirmation. A new draft keeps its text and
+  files across switches and creates only one conversation in the final project.
+  An existing conversation and its draft stay in their original project.
+  Screen readers announce important states
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
@@ -1106,7 +1128,8 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   lists appear with the connection. Menus open beside their control and inside
   the window, keep keyboard focus and return it on Escape. The new-conversation
   and search pages are ready to type in there, never on a phone.
-  The session context card stays inside the viewport with ≥44 CSS px controls
+  With a mouse at ≥1024 CSS px, controls are 32 CSS px and menu rows 30.
+  The session context card stays inside the viewport with ≥44 CSS px touch controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
@@ -1120,7 +1143,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Preconditions:** A paired browser can open a writable local Agent project
   conversation and a temporary conversation. Use a deterministic fixture
   provider, a text file, a supported image, and an oversized file.
-- **Steps:** Select two files and remove one, switch conversations and return,
+- **Steps:** Select a valid image and an invalid image, preview and close the
+  valid one, open Settings and return. Check the same conversation, text and
+  both attachments, one thumbnail, and no upload. Select two files and remove one, switch conversations and return,
   then send. Repeat with no text and queue an attachment during a reply.
   Cut the connection during send, reconnect and explicitly retry the same
   draft. Try a forged image MIME, oversized selection, archived or Plan
@@ -1225,6 +1250,25 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
   roles. Operating a real window stays manual.
 - **Acceptance:** C, E.
+
+### E2E-RACP-renderer-locales: WebUI and remote controls follow the app language
+
+- **Preconditions:** Isolated Desktop settings and remote host fixtures, plus a
+  paired browser with Full control. No external SSH connection is required.
+- **Steps:** Switch through all shipped languages with LAN and Public WebUI
+  settings and remote host history open. In German, browse a remote folder
+  outside the allowed root. With Traditional Chinese selected, open Settings
+  in the paired browser and navigate to Remote hosts.
+- **Expected:** Both access switches and the reconnect and refresh actions use
+  the selected language without a reload. The folder field and access denial
+  use German. Both the browser’s back link and the host’s reconnect action use
+  Traditional Chinese, not Simplified Chinese or English.
+- **Specs linked:** `04-ux/02-i18n-english-first.md` §6.11.
+- **Acceptance:** A (core shell), E (permissions).
+- **Milestone:** M6+.
+- **Status:** Automated by `lan-webui-settings-user-path.test.mjs`,
+  `remote-project-dialog-user-path.test.mjs`, `pnpm test:e2e:remote-mvp-ui`
+  and `pnpm test:e2e:lan-webui`.
 
 ### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
 
@@ -1342,16 +1386,24 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   callback against a real loopback listener; a real vendor and server stay manual.
 - **Acceptance:** C, E.
 
-### E2E-RACP-direct-host: Reach a pi-host without SSH
+### E2E-RACP-direct-host: Reach an aiuo-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and
-  `pi-host --host <address>` running on the second. Automated on one machine by
+  `aiuo-host --host <address>` running on the second. Automated on one machine by
   `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
-- **Steps:** Run `pi-host pair` and paste the code into **Remote hosts > Pair**.
-  Register a project, open a session and read a file. Pair with the same code
-  again. Connect with a plain `ws://` client and with another Host key. Restart
-  both sides, then revoke the device.
-- **Expected:** The code works once. Plain clients and a wrong Host key are
+- **Steps:** Run `aiuo-host pair` and paste the code into **Remote hosts > Pair**.
+  Register a project, open a session and read a file. Discover models and test
+  connection on OpenAI-compatible (with pasted `/v1/chat/completions`),
+  Anthropic (with pasted `/v1/messages` and omitted `apiStyle`), and local
+  no-auth providers. Create a session from a `project/catalog` ID, run a turn
+  using the auto-default model with a tool call, switch models (checking stale
+  revision `CONFLICT`), and run Anthropic and local no-auth turns. Pair with
+  the same code again. Connect with a plain `ws://` client and with another
+  Host key. Restart both sides, then revoke the device.
+- **Expected:** The code works once. Model discovery, connection testing
+  (including Anthropic `OPTIONS /v1/messages` fallback), auto-default turns,
+  endpoint suffix normalization, and `project/catalog` session creation all
+  succeed without leaking API keys. Plain clients and a wrong Host key are
   refused. After the restart Desktop reconnects without a new code and the
   session is still there. A revoked device stays out.
 - **Acceptance:** D697.

@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import tailwindcss from "@tailwindcss/vite";
 import { build } from "vite";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { repositoryRoot, resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 const root = repositoryRoot();
 const desktop = join(root, "apps/desktop");
@@ -58,7 +58,7 @@ app.setPath("userData", join(__dirname, "profile"));
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
-    show: false, width: 1040, height: 720, useContentSize: true,
+    show: ${showFrameFixture}, width: 1040, height: 720, useContentSize: true,
     webPreferences: { sandbox: true, backgroundThrottling: false },
   });
   const wc = win.webContents;

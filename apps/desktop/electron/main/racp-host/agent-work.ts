@@ -1,4 +1,4 @@
-/** Experts, Plan and Goal, staged modes, extensions, speech and controlled machines for paired devices. */
+/** Experts, Plan and Goal, staged modes, extensions and speech for paired devices. */
 import type { RacpAdminAccess } from "@pi-desktop/racp";
 import { IPC, type SpeechSynthesizeResult } from "@pi-desktop/shared";
 import type { HostUploads } from "./admin";
@@ -29,13 +29,6 @@ export function createAgentWorkOperations({ invoke, uploads, sessions: { local }
     "session/retractPendingPrompt": local((input) => invoke(IPC.invoke.sessionRetractPendingPrompt, input)),
     "mode/validate": (input) => invoke(IPC.invoke.modesValidate, input),
     "extension/uiRespond": (input) => invoke(IPC.invoke.extensionsUiRespond, input),
-    "remoteHost/projects": (input) => invoke(IPC.invoke.remoteHostProjects, input),
-    "remoteHost/browseProjects": (input) => invoke(IPC.invoke.remoteHostBrowseProjects, input),
-    "remoteHost/registerProject": (input) => invoke(IPC.invoke.remoteHostRegisterProject, input),
-    "remoteHost/sessions": (input) => invoke(IPC.invoke.remoteHostSessions, input),
-    "remoteHost/createSession": (input) => invoke(IPC.invoke.remoteHostCreateSession, input),
-    "remoteHost/syncProviders": (input) => invoke(IPC.invoke.remoteHostSyncProviders, input),
-    "projectGroup/createRemote": (input) => invoke(IPC.invoke.projectGroupCreateRemote, input),
     "mode/catalog": () => invoke(IPC.invoke.modesCatalog),
     "session/collaborationList": () => invoke(IPC.invoke.sessionCollaborationList),
     "speech/getStatus": () => invoke(IPC.invoke.speechGetStatus),

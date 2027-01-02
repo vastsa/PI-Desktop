@@ -13,10 +13,24 @@ it. Projects, conversations, keys and files stay on the computer.
 | Where you are | Turn on | Sign in with |
 |---|---|---|
 | Same network or private VPN | **Settings → System → LAN WebUI** | A QR code or 6-digit code |
-| Anywhere, through your own HTTPS proxy | **Settings → System → Public WebUI** | The password you set |
+| Anywhere, through your own HTTPS proxy | **Settings → System → Public WebUI** | Password (browser) or **Pair phone app** QR code (AIUO app) |
 
-Both are off by default. The [README](https://github.com/vastsa/PI-Desktop#continue-from-your-phone)
+Both are off by default. For the AIUO mobile app over Cloudflare Tunnel, Caddy or
+Nginx, turn on **Public WebUI**, click **Pair phone app**, enter your HTTPS
+domain (for example `https://pi.example.com`), and scan the QR code — LAN WebUI
+does not need to be enabled. The [README](https://github.com/vastsa/PI-Desktop#continue-from-your-phone)
 has a proxy example.
+
+## Phone shortcuts
+
+- Swipe right from the left edge for the menu and left to close it. Swipe a
+  conversation left in the list to pin or archive it.
+- Hold a message to copy or quote it. You can also edit your own text and
+  send it again. Tap a draft image to preview it before sending.
+- Back closes the project picker first. Settings opens in another tab; keep
+  the chat tab open to retain unsent text and files. Reloading clears them.
+- On supported browsers, open the HTTPS site and choose **Add to Home Screen**
+  from the browser menu. The computer still needs to be online.
 
 ## What you can do
 
@@ -73,6 +87,6 @@ also appear there.
 
 ## Remote machines
 
-A machine that runs `pi-host` offers conversations, search, models, skills and change
+A machine that runs `aiuo-host` offers conversations, search, models, skills and change
 review. MCP servers, plugins, vendor accounts, goals, the browser and voice calls need
 PI-Desktop itself, so clients do not show them there.

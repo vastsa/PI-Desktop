@@ -1,7 +1,7 @@
 # 19. Session Experts (Plugin Development Contract)
 
 > Directory: `docs/spec/07-plugins`
-> Related ADR: [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](../../adr/session-experts-and-task-slots.md)
+> Related ADRs: [Session Experts, Orthogonal Base Modes, and Exclusive Host Task Slots](../../adr/session-experts-and-task-slots.md) · [Expert display localization](../../adr/0354-session-expert-display-localization.md)
 > Related specs: [Manifest Schema](02-plugin-manifest-schema.md) · [Permissions Matrix](13-plugin-permissions-matrix.md) · [Data Storage](../03-runtime/04-data-storage.md) · [Host RPC](../03-runtime/06-host-rpc-protocol.md) · [IPC Protocol](../03-runtime/01-ipc-protocol.md) · [Error Codes](../03-runtime/08-error-codes.md) · [Builtin Commands](../04-ux/04-builtin-commands.md)
 
 A **Session Expert** is a session-scoped professional runtime environment contributed by a plugin under `contributes.experts[]` in `manifest.json`. Unlike the retired `~/.pi/modes/` files, Session Experts are orthogonal to Base Mode (`agent` | `ptc`) and the exclusive Host Task Slot (`none` | `plan` | `goal`), support multi-version coexistence inside a single plugin package, and execute inside the isolated plugin host worker process with controlled per-session durable state.
@@ -160,9 +160,17 @@ Additional constraints:
 | `id` | `string` | yes | — | Unique Expert id within the plugin (`EXPERT_ID_PATTERN`). |
 | `label` | `string` | yes | — | Non-empty display label shown in the `+` menu, toolbar chip, and hover card. |
 | `description` | `string` | no | — | Short explanation shown on the hover card and menu tooltip. |
+| `i18n` | `Record<string, { label?: string; description?: string }>` | no | — | Display-only translations shared across versions. |
 | `avatar` | `string` | no | monogram | Plugin-relative avatar path (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `<= 256 KiB`). |
 | `latest` | `string` | yes | — | Version offered to new sessions; must be an own key in `versions`. |
 | `versions` | `Record<string, PluginExpertVersionContrib>` | yes | — | 1..16 version definitions. |
+
+The host selects `zh-CN` for `zh`, `zh-CN`, `zh-Hans`, `zh-SG` and their
+supported variants, and `en` otherwise. Each missing or blank Expert field
+falls back to its untranslated value. The source plugin name follows the
+[manifest localization rules](02-plugin-manifest-schema.md#31-localized-labels-i18n).
+Changing language refreshes the catalog and active session without changing
+the binding, runtime label, prompts or permissions.
 
 ### 2.3 `PluginExpertVersionContrib`
 

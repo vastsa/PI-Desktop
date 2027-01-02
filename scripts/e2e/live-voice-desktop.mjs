@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { resolveElectronBinary } from "./boot.mjs";
+import { isolatedWindowArgs, resolveElectronBinary } from "./boot.mjs";
 import { waitFor } from "./wait.mjs";
 
 async function availablePort() {
@@ -33,15 +33,17 @@ export async function launchLiveVoiceDesktop({ root, dataDir, profile, home, cer
     HOME: home,
     USERPROFILE: home,
     PI_DESKTOP_DATA_DIR: dataDir,
-    PI_DESKTOP_START_MAXIMIZED: "0",
+    // macOS can report a fully occluded owner as hidden during startup.
+    PI_DESKTOP_START_MAXIMIZED: syntheticMicrophone && process.platform === "darwin" ? "1" : "0",
     ELECTRON_RENDERER_URL: "",
     ...(certificate ? { NODE_EXTRA_CA_CERTS: certificate } : {}),
   });
   const child = spawn(electronBinary, [
     `--remote-debugging-port=${port}`,
     "--remote-debugging-address=127.0.0.1",
-    `--user-data-dir=${profile}`,
-    ...(syntheticMicrophone ? ["--use-fake-device-for-media-stream"] : []),
+    ...(syntheticMicrophone
+      ? [...isolatedWindowArgs(profile), "--use-fake-device-for-media-stream"]
+      : [`--user-data-dir=${profile}`]),
     ".",
   ], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
   const exit = new Promise((resolve) => child.once("exit", resolve));
@@ -168,7 +170,7 @@ export async function launchLiveVoiceDesktop({ root, dataDir, profile, home, cer
       };
       await send("Runtime.enable");
       await send("Page.enable");
-      return { evaluate, click, clickSelector, clickText, input, invoke, screenshot };
+      return { evaluate, click, clickSelector, clickText, input, invoke, screenshot, bringToFront: () => send("Page.bringToFront") };
     };
     const isMainWindow = (entry) => entry.url.includes("index.html") &&
       !entry.url.includes("plugin-launcher") && !entry.url.includes("live-voice-widget");

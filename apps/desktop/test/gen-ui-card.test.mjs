@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createElement } from "react";
-import { catalogs } from "@pi-desktop/i18n";
+import { catalogs, supportedLocales } from "@pi-desktop/i18n";
 import { slotSsr } from "./helpers/slot-ssr.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
@@ -218,7 +218,8 @@ test("a live card starts as a placeholder with a localized expand control", asyn
 
 test("every locale defines the gen-ui strings", () => {
   const keys = ["expand", "close", "unavailable", "unavailableOutside", "loadPrompt", "frameTitle"];
-  for (const [locale, catalog] of Object.entries(catalogs)) {
+  for (const { id: locale } of supportedLocales) {
+    const catalog = catalogs[locale];
     for (const key of keys) {
       const value = catalog.chat?.genUi?.[key];
       assert.equal(typeof value, "string", `${locale} chat.genUi.${key}`);
@@ -228,7 +229,6 @@ test("every locale defines the gen-ui strings", () => {
       assert.match(catalog.chat.genUi[key], /\{\{title\}\}/, `${locale} ${key}`);
     }
   }
-  assert.equal(Object.keys(catalogs).length, 9);
 });
 
 test("expanded frames share the quota without evicting their inline state", async (t) => {

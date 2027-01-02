@@ -16,7 +16,7 @@ import { liveVoiceOperations } from "./live-voice.js";
 import { conversationOperations } from "./conversations.js";
 import { projectOperations } from "./projects.js";
 import { scheduledOperations } from "./scheduled.js";
-import { configSyncOperations, remoteHostOperations } from "./sync.js";
+import { configSyncOperations } from "./sync.js";
 import { notificationOperations, systemOperations } from "./system.js";
 import { EmptyParams, Id, OkResult, strict, typed } from "./common.js";
 import { defineOperation } from "./define.js";
@@ -68,7 +68,6 @@ export const adminOperations = {
   ...pluginUiOperations,
   ...liveVoiceOperations,
   ...configSyncOperations,
-  ...remoteHostOperations,
   "provider/list": defineOperation({
     role: "owner", idempotency: "none", params: EmptyParams, result: typed<{ providers: ProviderPublic[] }>(),
   }),

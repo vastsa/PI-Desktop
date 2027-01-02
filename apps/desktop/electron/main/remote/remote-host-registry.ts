@@ -1,5 +1,5 @@
 /**
- * Persisted list of paired remote hosts. Each record binds one host key to
+ * Persisted list of paired RACP-WS Hosts. Each record binds one host key to
  * the URL of its RACP-WS endpoint and the encrypted device token the host
  * issued during pairing. The file lives at `<dataDir>/remote-hosts.json` and
  * the token bytes are encrypted with Electron's `safeStorage` before write;
@@ -26,42 +26,28 @@ export interface EncryptionPort {
   decryptString(ciphertext: Buffer): string;
 }
 
-/** One paired host as it lives on disk (every secret stays encrypted at rest). */
+/** One paired Host as it lives on disk (the device token stays encrypted at rest). */
 export type RemoteHostRecord = {
   /** Stable id used in `remote:<hostKey>:<...>` renderer session ids. */
   hostKey: string;
-  /** Human label; shown in a future host list. */
+  /** Human label shown in the Host list and sidebar. */
   label: string;
-  /** `ws://…` or `wss://…` URL for the RACP endpoint. */
+  /** Preferred `ws://…` or `wss://…` URL for the RACP-WS endpoint. */
   url: string;
   /** Device token issued at pairing, presented on every reconnect. */
   deviceToken: string;
-  /**
-   * SSH login password for a host that authenticates with one instead of a
-   * key. Optional and normally absent. It is the second encrypted-at-rest
-   * value in the record and, unlike `metadata`, it is never handed to the
-   * renderer — the only consumers are the tunnel's `ssh` spawn and the
-   * bootstrap that is about to write it.
-   */
-  sshSecret?: string;
-  /** Room for later fields (roles, protocol hints) without a schema bump. */
+  /** Metadata such as `endpoints`, `deviceId`, and pinned `noise` Host key. */
   metadata?: Record<string, unknown>;
 };
 
-/** The on-disk record: the plaintext secrets are replaced with base64
- * ciphertext + version byte, so neither can be recovered without the matching
- * safeStorage keychain. */
+/** The on-disk record: the plaintext device token is replaced with base64 ciphertext. */
 type SerializedRecord = {
   hostKey: string;
   label: string;
   url: string;
   /** Base64 of the `safeStorage.encryptString` output. */
   encryptedDeviceToken: string;
-  /**
-   * Base64 of the encrypted SSH password. Absent for a key-authenticated host
-   * and for every record written before password auth existed, so the file
-   * format needs no version bump.
-   */
+  /** Legacy SSH password field from pre-RACP-only versions; ignored on read and never written. */
   encryptedSshSecret?: string;
   metadata?: Record<string, unknown>;
 };
@@ -95,13 +81,6 @@ function fileNotFound(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: string }).code === "ENOENT";
 }
 
-/**
- * What the last read of the registry file found. Writes may only proceed
- * from `ok`, `absent`, and `corrupt` (after quarantine) — every other
- * outcome means the on-disk records may exist but cannot be seen, and
- * overwriting them would destroy pairing data the user cannot rebuild
- * without re-pairing every host.
- */
 type RegistryRead =
   | { kind: "ok"; hosts: SerializedRecord[] }
   | { kind: "absent" }
@@ -149,13 +128,6 @@ export function createRemoteHostRegistry(
     return { kind: "ok", hosts: parsed.hosts };
   };
 
-  /**
-   * The hosts a read-modify-write may start from. A corrupt file is
-   * quarantined (renamed aside, bytes preserved) so pairing stays available
-   * while the old records remain recoverable; a file that cannot be read or
-   * was written by a newer app version makes the write throw instead of
-   * silently replacing records the caller never saw.
-   */
   const writableHosts = async (): Promise<SerializedRecord[]> => {
     const state = await readFileState();
     switch (state.kind) {
@@ -168,7 +140,6 @@ export function createRemoteHostRegistry(
         try {
           await rename(filePath, quarantine);
         } catch {
-          // The file cannot be moved aside, so it cannot be safely replaced.
           throw Object.assign(
             new Error("remote-hosts.json is corrupt and could not be quarantined; refusing to overwrite"),
             { errorCode: "REMOTE_REGISTRY_UNWRITABLE" },
@@ -193,14 +164,11 @@ export function createRemoteHostRegistry(
   const persist = async (file: SerializedFile): Promise<void> => {
     const tmp = `${filePath}.tmp`;
     await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    // atomic replace — a crash leaves either the old file or the new one, never a torn write
     await rename(tmp, filePath);
   };
 
   return {
     async list() {
-      // Reads stay permissive: while the file is unreadable or unsupported
-      // the UI shows an empty list (as before), but nothing on disk changes.
       const state = await readFileState();
       const hosts = state.kind === "ok" ? state.hosts : [];
       const decoded: RemoteHostRecord[] = [];
@@ -208,36 +176,14 @@ export function createRemoteHostRegistry(
         try {
           const buffer = Buffer.from(record.encryptedDeviceToken, "base64");
           const deviceToken = options.encryption.decryptString(buffer);
-          // A host whose SSH password will not decrypt still has a usable
-          // device token, and dropping the whole record over it would hide a
-          // paired host from the user. It reads back as "no password", which
-          // is exactly the pre-password-auth behaviour.
-          let sshSecret: string | undefined;
-          if (record.encryptedSshSecret) {
-            try {
-              sshSecret = options.encryption.decryptString(
-                Buffer.from(record.encryptedSshSecret, "base64"),
-              );
-            } catch (error) {
-              log("warn", "remote host ssh credential could not be decrypted; dropping it", {
-                hostKey: record.hostKey,
-                error: String(error),
-              });
-            }
-          }
           decoded.push({
             hostKey: record.hostKey,
             label: record.label,
             url: record.url,
             deviceToken,
-            ...(sshSecret !== undefined ? { sshSecret } : {}),
             ...(record.metadata ? { metadata: record.metadata } : {}),
           });
         } catch (error) {
-          // A record we cannot decrypt (keychain moved, wrong OS user) is
-          // dropped from the return: exposing an empty string as the token
-          // would just cause auth failures downstream and the caller has no
-          // way to distinguish that from a real revocation.
           log("warn", "remote host record could not be decrypted; skipping", {
             hostKey: record.hostKey,
             error: String(error),
@@ -260,13 +206,6 @@ export function createRemoteHostRegistry(
           label: record.label,
           url: record.url,
           encryptedDeviceToken: ciphertext,
-          ...(record.sshSecret
-            ? {
-                encryptedSshSecret: options.encryption
-                  .encryptString(record.sshSecret)
-                  .toString("base64"),
-              }
-            : {}),
           ...(record.metadata ? { metadata: record.metadata } : {}),
         };
         const next = hosts.filter((existing) => existing.hostKey !== record.hostKey);

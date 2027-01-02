@@ -31,47 +31,39 @@ function ownerTransport({ server, authenticator }) {
   };
 }
 
-test("new workspace pairing rejects an old Host immediately and closes the connection", async () => {
+test("expectedHostId pinning rejects a mismatched Host immediately and closes the connection", async () => {
   const h = await harness();
   const adapter = createRacpRemoteHostClient({
     transport: ownerTransport(h), clientInfo: { name: "test", version: "1" },
-    requireWorkspace: true,
+    expectedHostId: "host_different",
   });
   try {
-    await assert.rejects(adapter.connect(), error => error.errorCode === "HOST_VERSION_MISMATCH"
-      && /upgrade/i.test(error.message));
+    await assert.rejects(adapter.connect(), error => error.errorCode === "HOST_AUTH_FAILED");
     assert.equal(adapter.state(), "disconnected");
   } finally { await adapter.close(); }
 });
 
-test("legacy Agent remains usable but unsupported workspace calls fail before dispatch", async () => {
+test("adapter exposes negotiated RACP handshake metadata and role-checked operations", async () => {
   const h = await harness();
   const adapter = createRacpRemoteHostClient({
     transport: ownerTransport(h), clientInfo: { name: "test", version: "1" },
   });
   try {
     await adapter.connect();
+    assert.ok(adapter.initialized()?.server.hostId);
+    assert.equal(adapter.supports("session/list"), true);
     assert.ok(Array.isArray((await adapter.client.request("session/list")).sessions));
-    for (const method of ["workspace/toolShell", "workspace/toolExecute", "workspace/toolAbort", "workspace/files", "workspace/pluginFiles"]) {
-      await assert.rejects(adapter.client.request(method, {}), error => error.errorCode === "HOST_VERSION_MISMATCH"
-        && /upgrade/i.test(error.message));
-    }
     assert.equal(adapter.state(), "connected");
   } finally { await adapter.close(); }
 });
 
-test("new workspace connection requires both capabilities and executes the real RACP path", async () => {
+test("workspace operations execute directly over RACP when advertised by the Host", async () => {
   const tools = { shell: async () => ({ id: "bash" }), execute: async () => ({ ok: true, content: "remote" }),
     abort: async () => {}, disconnect: async () => {} };
-  const incomplete = await harness({ operations: { workspaceTools: tools } });
-  const refused = createRacpRemoteHostClient({ transport: ownerTransport(incomplete),
-    clientInfo: { name: "test", version: "1" }, requireWorkspace: true });
-  try { await assert.rejects(refused.connect(), error => error.errorCode === "HOST_VERSION_MISMATCH"); }
-  finally { await refused.close(); }
   const h = await harness({ operations: { workspaceTools: tools,
     workspaceFiles: { read: async () => ({ content: "README" }) } } });
   const adapter = createRacpRemoteHostClient({ transport: ownerTransport(h),
-    clientInfo: { name: "test", version: "1" }, requireWorkspace: true });
+    clientInfo: { name: "test", version: "1" } });
   try {
     await adapter.connect();
     assert.deepEqual(await adapter.client.request("workspace/toolShell", {}), { shell: { id: "bash" } });

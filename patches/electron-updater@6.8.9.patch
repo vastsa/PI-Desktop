@@ -1,0 +1,153 @@
+diff --git a/out/AppUpdater.js b/out/AppUpdater.js
+index d6d5debc7943011135e97124b755a41268199313..18ae241ad6ba7ce714b5a3592c6e20804e462291 100644
+--- a/out/AppUpdater.js
++++ b/out/AppUpdater.js
+@@ -702,6 +702,9 @@ class AppUpdater extends events_1.EventEmitter {
+             return false;
+         }
+         catch (e) {
++            if (e instanceof builder_util_runtime_1.CancellationError) {
++                throw e;
++            }
+             this._logger.error(`Cannot download differentially, fallback to full download: ${e.stack || e}`);
+             if (this._testOnlyOptions != null) {
+                 // test mode
+diff --git a/out/differentialDownloader/DifferentialDownloader.js b/out/differentialDownloader/DifferentialDownloader.js
+index c6e948a79d1bb85122b21d8ddd61a5a842ca2e8d..e90cae57eb8a9c5e188b1ee1de57a9b9edf5b42d 100644
+--- a/out/differentialDownloader/DifferentialDownloader.js
++++ b/out/differentialDownloader/DifferentialDownloader.js
+@@ -98,6 +98,8 @@ class DifferentialDownloader {
+         const newFileFd = await (0, fs_extra_1.open)(this.options.newFile, "w");
+         fdList.push({ descriptor: newFileFd, path: this.options.newFile });
+         const fileOut = (0, fs_1.createWriteStream)(this.options.newFile, { fd: newFileFd });
++        const token = this.options.cancellationToken;
++        let cancelRange;
+         await new Promise((resolve, reject) => {
+             const streams = [];
+             // Create our download info transformer if we have one
+@@ -163,6 +165,10 @@ class DifferentialDownloader {
+             requestOptions.redirect = "manual";
+             w = (index) => {
+                 var _a, _b;
++                if (token.cancelled) {
++                    reject(new builder_util_runtime_1.CancellationError());
++                    return;
++                }
+                 if (index >= tasks.length) {
+                     if (this.fileMetadataBuffer != null) {
+                         firstStream.write(this.fileMetadataBuffer);
+@@ -199,6 +205,8 @@ class DifferentialDownloader {
+                         end: false,
+                     });
+                     response.once("end", () => {
++                        token.removeListener("cancel", cancelRange);
++                        if (token.cancelled) return;
+                         // Pass on that we are downloading a segment
+                         if (downloadInfoTransform) {
+                             downloadInfoTransform.endRangeDownload();
+@@ -219,9 +227,25 @@ class DifferentialDownloader {
+                     request.followRedirect();
+                 });
+                 this.httpExecutor.addErrorAndTimeoutHandlers(request, reject);
++                // A stalled range may never deliver another chunk to the progress transform.
++                cancelRange = () => {
++                    reject(new builder_util_runtime_1.CancellationError());
++                    request.abort();
++                };
++                token.onCancel(cancelRange);
+                 request.end();
+             };
+             w(0);
++        }).finally(async () => {
++            if (cancelRange) token.removeListener("cancel", cancelRange);
++            if (token.cancelled && !fileOut.closed) {
++                // Let the stream finish outstanding writes and close its own descriptor.
++                fdList.splice(1, 1);
++                await new Promise(resolve => {
++                    fileOut.once("close", resolve);
++                    fileOut.destroy();
++                });
++            }
+         });
+     }
+     async readRemoteBytes(start, endInclusive) {
+diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
+index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..3e9ee53e5da3c0d98a88115661ced1adffd02d03 100644
+--- a/out/providers/GitHubProvider.js
++++ b/out/providers/GitHubProvider.js
+@@ -38,12 +38,28 @@ class GitHubProvider extends BaseGitHubProvider {
+         return result == null ? this.getDefaultChannelName() : this.getCustomChannelName(result);
+     }
+     async getLatestVersion() {
+-        var _a, _b, _c, _d, _e;
+         const cancellationToken = new builder_util_runtime_1.CancellationToken();
+         const feedXml = (await this.httpRequest((0, util_1.newUrlFromBase)(`${this.basePath}.atom`, this.baseUrl), {
+             accept: "application/xml, application/atom+xml, text/xml, */*",
+         }, cancellationToken));
+         const feed = (0, builder_util_runtime_1.parseXml)(feedXml);
++        // GitHub can list a tag in Atom before its release assets are published.
++        let firstMissing;
++        for await (const candidate of this.getReleaseCandidates(feed, feedXml, cancellationToken)) {
++            try {
++                return await this.getReleaseInfo(candidate, feed, cancellationToken);
++            }
++            catch (e) {
++                if (e.code !== "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
++                    throw e;
++                }
++                firstMissing ??= e;
++            }
++        }
++        throw firstMissing ?? (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
++    }
++    async *getReleaseCandidates(feed, feedXml, cancellationToken) {
++        var _a, _b, _c;
+         // noinspection TypeScriptValidateJSTypes
+         let latestRelease = feed.element("entry", false, `No published versions on GitHub`);
+         let tag = null;
+@@ -75,16 +91,12 @@ class GitHubProvider extends BaseGitHubProvider {
+                         const isCustomChannel = hrefChannel !== null && !["alpha", "beta"].includes(String(hrefChannel));
+                         // Allow moving from alpha to beta but not down
+                         const channelMismatch = currentChannel === "beta" && hrefChannel === "alpha";
+-                        if (shouldFetchVersion && !isCustomChannel && !channelMismatch) {
+-                            tag = hrefTag;
+-                            latestRelease = element;
+-                            break;
+-                        }
+                         const isNextPreRelease = hrefChannel && hrefChannel === currentChannel;
+-                        if (isNextPreRelease) {
+-                            tag = hrefTag;
+-                            latestRelease = element;
+-                            break;
++                        if ((shouldFetchVersion && !isCustomChannel && !channelMismatch) || isNextPreRelease) {
++                            yield { tag: hrefTag, latestRelease: element };
++                            if (currentChannel !== "beta") {
++                                return;
++                            }
+                         }
+                     }
+                 }
+@@ -107,9 +119,12 @@ class GitHubProvider extends BaseGitHubProvider {
+         catch (e) {
+             throw (0, builder_util_runtime_1.newError)(`Cannot parse releases feed: ${e.stack || e.message},\nXML:\n${feedXml}`, "ERR_UPDATER_INVALID_RELEASE_FEED");
+         }
+-        if (tag == null) {
+-            throw (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
++        if (tag != null) {
++            yield { tag, latestRelease };
+         }
++    }
++    async getReleaseInfo({ tag, latestRelease }, feed, cancellationToken) {
++        var _d, _e;
+         let rawData;
+         let channelFile = "";
+         let channelFileUrl = "";
+@@ -135,7 +150,7 @@ class GitHubProvider extends BaseGitHubProvider {
+             rawData = await fetchData(channel);
+         }
+         catch (e) {
+-            if (this.updater.allowPrerelease) {
++            if (this.updater.allowPrerelease && e.code === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
+                 // Allow fallback to `latest.yml`
+                 rawData = await fetchData(this.getDefaultChannelName());
+             }

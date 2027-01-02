@@ -149,6 +149,7 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
     "es",
     "fr",
     "ko",
+    "ja",
     "pt-BR",
     "pt_BR",
   ]);

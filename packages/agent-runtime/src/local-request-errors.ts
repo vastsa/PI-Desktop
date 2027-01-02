@@ -11,11 +11,14 @@ export type LocalRequestPhase =
   | "context-estimation"
   | "request-preparation";
 
+type LocalRequestErrorSource = "system-transcript-write" | "plugin-authorization" | "adapter-request-preparation";
+
 export type LocalRequestErrorDetails = {
   code: "LOCAL_REQUEST_ERROR";
   phase: LocalRequestPhase;
   message: string;
   causeName?: string;
+  source?: LocalRequestErrorSource;
 };
 
 const LOCAL_MESSAGES: Record<LocalRequestPhase, string> = {
@@ -49,7 +52,8 @@ function isLocalRequestPhase(value: unknown): value is LocalRequestPhase {
  * pi-ai's own acceptance rule, no wider: `code` plus a known `phase`. `message`
  * is deliberately not part of it (upstream synthesizes that field too), so
  * phase-only details are still explicit provenance instead of something to be
- * second-guessed. Everything else in the payload is ignored, not interpreted.
+ * second-guessed. Optional diagnostics below are restricted to fixed values;
+ * all other payload data is ignored.
  */
 function readDetails(value: unknown): LocalRequestErrorDetails | undefined {
   const detail = record(value);
@@ -60,10 +64,15 @@ function readDetails(value: unknown): LocalRequestErrorDetails | undefined {
   // Upstream carries the wrapped failure as `cause` (an Error) on the raw
   // marker and as the flat `causeName` once normalized; both name one original.
   const causeName = detail.causeName ?? record(detail.cause)?.name;
+  // Source is diagnostic only and must be a fixed marker for this exact phase.
+  const source = detail.phase === "request-preparation" &&
+    (detail.source === "system-transcript-write" || detail.source === "plugin-authorization" || detail.source === "adapter-request-preparation")
+    ? detail.source : undefined;
   return {
     code: "LOCAL_REQUEST_ERROR",
     phase: detail.phase,
     message: LOCAL_MESSAGES[detail.phase],
+    ...(source ? { source } : {}),
     ...(typeof causeName === "string" && SAFE_CAUSE_NAMES.has(causeName)
       ? { causeName } : {}),
   };

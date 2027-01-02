@@ -245,7 +245,7 @@ export function Sidebar({
   const refreshProject = useAppStore((s) => s.refreshProject);
   const clearProject = useAppStore((s) => s.clearProject);
   const activateProject = useAppStore((s) => s.activateProject);
-  const renameProject = useAppStore((s) => s.renameProject);
+  const applyEditedProjectGroup = useAppStore((s) => s.applyEditedProjectGroup);
   const toggleSessionPinned = useAppStore((s) => s.toggleSessionPinned);
   const archiveSessionAction = useAppStore((s) => s.archiveSession);
   const restoreSession = useAppStore((s) => s.restoreSession);
@@ -440,9 +440,7 @@ export function Sidebar({
       // Right-click must not dismiss first; contextmenu handlers reopen create menus.
       if (e.button === 2 || (e.pointerType === "mouse" && e.buttons === 2)) return;
       const target = e.target as Node;
-      if ((target as Element)?.closest?.(
-        ".sidebar-popover, .sidebar-row-menu, .notification-popover-portaled",
-      )) return;
+      if ((target as Element)?.closest?.(".sidebar-popover, .sidebar-row-menu")) return;
       closeMenus(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -1271,10 +1269,6 @@ export function Sidebar({
     } catch (error) {
       reportError(error);
     }
-  };
-
-  const editProjectEntry = (entry: ProjectEntry, name: string) => {
-    renameProject(entry.path, name);
   };
 
   const forkSession = async (session: SessionSummary) => {
@@ -2520,15 +2514,7 @@ export function Sidebar({
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
           onSaved={(group) => {
-            editProjectEntry(editProjectFor, group.name);
-            // A promoted primary owns the group name from now on, so the entry
-            // that opens there later already carries it.
-            if (
-              normalizeProjectPath(editProjectFor.path) !==
-              normalizeProjectPath(group.primaryPath)
-            ) {
-              renameProject(group.primaryPath, group.name);
-            }
+            void applyEditedProjectGroup(editProjectFor.path, group);
           }}
           onError={reportError}
         />

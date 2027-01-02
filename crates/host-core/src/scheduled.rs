@@ -448,13 +448,9 @@ pub fn import_tasks(db: &Database, tasks: &[Value]) -> Result<usize> {
     Ok(imported)
 }
 
-/// Record a run start: stamps the task's last_run_at and opens a task_runs row.
-pub fn begin_run(db: &Database, task_id: &str, session_id: Option<&str>) -> Result<String> {
-    begin_run_with_ownership(db, task_id, session_id, true)
-}
-
-/// Record a run start, recording whether the scheduler owns the session (`true`)
-/// or targeted an existing user session (`false`).
+/// Record a run start: stamps the task's last_run_at and opens a task_runs row,
+/// recording whether the scheduler owns the session (`true`) or targeted an
+/// existing user session (`false`).
 pub fn begin_run_with_ownership(
     db: &Database,
     task_id: &str,
@@ -656,7 +652,7 @@ mod tests {
             .unwrap();
         assert!(!updated.enabled);
 
-        let run = begin_run(&db, &task.id, None).unwrap();
+        let run = begin_run_with_ownership(&db, &task.id, None, true).unwrap();
         assert!(finish_run(&db, &run, "completed", None).unwrap());
         assert!(!finish_run(&db, &run, "completed", None).unwrap());
         let runs = list_runs(&db, Some(&task.id), 10).unwrap();

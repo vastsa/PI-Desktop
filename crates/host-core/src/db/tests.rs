@@ -2194,8 +2194,11 @@ fn legacy_single_root_replacement_keeps_sessions_when_the_old_folder_still_exist
         )
         .unwrap();
 
-    // Pre-relocation behavior: the legacy record is returned unchanged.
-    assert_eq!(updated.primary_path, canonical_old);
+    // Swapping an existing legacy folder promotes the edit to a stored group
+    // at the new primary while keeping the old folder's sessions intact (#3257, #2469).
+    let canonical_other = crate::db::canonical_project_path(&other.to_string_lossy()).unwrap();
+    assert!(!updated.legacy);
+    assert_eq!(updated.primary_path, canonical_other);
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_old.as_str())
@@ -2205,6 +2208,96 @@ fn legacy_single_root_replacement_keeps_sessions_when_the_old_folder_still_exist
         Some(canonical_old.as_str())
     );
     assert_eq!(db.list_projects().unwrap().len(), 2);
+    let listed = db.list_project_groups().unwrap();
+    assert!(listed
+        .iter()
+        .any(|candidate| candidate.id == updated.id && candidate.primary_path == canonical_other));
+    assert!(listed
+        .iter()
+        .any(|candidate| candidate.legacy && candidate.primary_path == canonical_old));
+}
+
+#[test]
+fn legacy_single_root_replacement_without_data_suppresses_old_folder() {
+    // #3257: replacing an empty legacy project's folder with another existing
+    // folder must not revert the project or leave a duplicate entry behind.
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("AAA");
+    let other = dir.path().join("BBB");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    db.ensure_project(&old.to_string_lossy(), false).unwrap();
+    let group = db
+        .list_project_groups()
+        .unwrap()
+        .into_iter()
+        .find(|group| group.legacy)
+        .unwrap();
+    let canonical_other = crate::db::canonical_project_path(&other.to_string_lossy()).unwrap();
+
+    let updated = db
+        .update_project_group(
+            &group.id,
+            "AAA",
+            &[other.to_string_lossy().into_owned()],
+            Some(&other.to_string_lossy()),
+        )
+        .unwrap();
+
+    assert!(!updated.legacy);
+    assert_eq!(updated.name, "AAA");
+    assert_eq!(updated.primary_path, canonical_other);
+    let listed = db.list_project_groups().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, updated.id);
+    assert_eq!(listed[0].primary_path, canonical_other);
+}
+
+#[test]
+fn two_step_existing_folder_replacement_without_data_leaves_one_project() {
+    // #3257 two-step repro: create AAA with folder AAA, add BBB and promote BBB
+    // to primary, then remove AAA when both folders exist and AAA has no data.
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("AAA");
+    let other = dir.path().join("BBB");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let created = db
+        .create_project_group("AAA", &[old.to_string_lossy().into_owned()])
+        .unwrap();
+    let canonical_other = crate::db::canonical_project_path(&other.to_string_lossy()).unwrap();
+
+    let promoted = db
+        .update_project_group(
+            &created.id,
+            "AAA",
+            &[
+                old.to_string_lossy().into_owned(),
+                other.to_string_lossy().into_owned(),
+            ],
+            Some(&other.to_string_lossy()),
+        )
+        .unwrap();
+    assert_eq!(promoted.primary_path, canonical_other);
+    assert_eq!(promoted.roots.len(), 2);
+
+    let replaced = db
+        .update_project_group(
+            &created.id,
+            "AAA",
+            &[other.to_string_lossy().into_owned()],
+            Some(&other.to_string_lossy()),
+        )
+        .unwrap();
+    assert_eq!(replaced.id, created.id);
+    assert_eq!(replaced.primary_path, canonical_other);
+    assert_eq!(replaced.roots.len(), 1);
+    let listed = db.list_project_groups().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, created.id);
+    assert_eq!(listed[0].primary_path, canonical_other);
 }
 
 #[test]

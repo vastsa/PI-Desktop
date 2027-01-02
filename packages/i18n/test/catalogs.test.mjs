@@ -13,9 +13,11 @@ import {
   ptBR,
 } from "../src/index.ts";
 
+// Keep the braces: i18next fills only `{{name}}`, and a few native dialogs
+// replace a literal `{name}` themselves, so the two are not interchangeable.
 function placeholders(value) {
   return [...value.matchAll(/{{\s*([^},\s]+)[^}]*}}|{([A-Za-z_][A-Za-z0-9_]*)}/g)]
-    .map((match) => match[1] ?? match[2])
+    .map((match) => (match[1] ? `{{${match[1]}}}` : `{${match[2]}}`))
     .sort();
 }
 
@@ -46,6 +48,23 @@ test("every shipped catalog matches English keys and interpolation variables", (
     assert.deepEqual(Object.keys(flat).sort(), Object.keys(english).sort(), id);
     for (const key of Object.keys(english)) {
       assert.deepEqual(placeholders(flat[key]), placeholders(english[key]), `${id} ${key}`);
+    }
+  }
+});
+
+test("LAN pairing, public access and remote host guidance use each locale's own copy", () => {
+  const keys = [
+    "lan.enable", "lan.pairDescription", "lan.appDescription", "lan.publicWarning",
+    "lan.web.back", "lan.errors.INVALID_PORT", "remote.projectFolder",
+    "remote.pathForbidden", "remote.syncWarning", "remote.hostBootstrapFailed",
+  ];
+  const simplified = flattenCatalog(zhCN);
+  for (const [id, catalog] of Object.entries(catalogs)) {
+    const flat = flattenCatalog(catalog);
+    for (const key of keys) {
+      assert.ok(flat[key]?.trim(), `${id} ${key}`);
+      if (id !== "en") assert.notEqual(flat[key], english[key], `${id} ${key}`);
+      if (id === "zh-TW") assert.notEqual(flat[key], simplified[key], `${id} ${key}`);
     }
   }
 });
@@ -243,6 +262,10 @@ test("locale resolution maps variants onto shipped catalogs and falls back to En
   assert.equal(resolveLocale("ko"), "ko");
   assert.equal(resolveLocale("ko-KR"), "ko");
   assert.equal(resolveLocale("ko_KR"), "ko");
+  assert.equal(resolveLocale("ja"), "ja");
+  assert.equal(resolveLocale("ja-JP"), "ja");
+  assert.equal(resolveLocale("ja_JP"), "ja");
+  assert.equal(resolveLocale("jam"), "en");
   assert.equal(resolveLocale("pt"), "pt-BR");
   assert.equal(resolveLocale("pt-BR"), "pt-BR");
   assert.equal(resolveLocale("pt_BR"), "pt-BR");
@@ -253,17 +276,18 @@ test("locale resolution maps variants onto shipped catalogs and falls back to En
 test("the locale registry lists English first, then other locales by English name", () => {
   assert.deepEqual(
     supportedLocales.map((locale) => locale.id),
-    ["en", "zh-CN", "zh-TW", "de", "es", "tr", "fr", "ko", "pt-BR"],
+    ["en", "zh-CN", "zh-TW", "de", "es", "tr", "fr", "ko", "pt-BR", "ja"],
   );
   assert.deepEqual(
     listedLocales().map((locale) => locale.id),
-    ["en", "zh-CN", "zh-TW", "fr", "de", "ko", "pt-BR", "es", "tr"],
+    ["en", "zh-CN", "zh-TW", "fr", "de", "ja", "ko", "pt-BR", "es", "tr"],
   );
   assert.equal(localeInfoNative("de"), "Deutsch");
   assert.equal(localeInfoNative("es"), "Español");
   assert.equal(localeInfoNative("fr"), "Français");
   assert.equal(localeInfoNative("tr"), "Türkçe");
   assert.equal(localeInfoNative("ko"), "한국어");
+  assert.equal(localeInfoNative("ja"), "日本語");
   assert.equal(localeInfoNative("pt-BR"), "Português (Brasil)");
   assert.equal(english["settings.languageSearchPlaceholder"], "Search languages…");
   assert.equal(english["settings.themeSearchPlaceholder"], "Search themes…");
@@ -287,6 +311,10 @@ test("the locale registry lists English first, then other locales by English nam
   assert.equal(flattenCatalog(ko)["nav.projects"], "프로젝트");
   assert.equal(flattenCatalog(ko)["nav.temporarySessions"], "임시 대화");
   assert.notEqual(flattenCatalog(ko)["app.tagline"], english["app.tagline"]);
+  const japanese = flattenCatalog(catalogs.ja);
+  assert.equal(japanese["settings.language"], "言語");
+  assert.equal(japanese["settings.languageAuto"], "システム設定に合わせる");
+  assert.equal(japanese["nav.projects"], "プロジェクト");
   const brazilian = flattenCatalog(catalogs["pt-BR"]);
   assert.equal(brazilian["settings.language"], "Idioma");
   assert.equal(brazilian["settings.languageAuto"], "Usar idioma do sistema");

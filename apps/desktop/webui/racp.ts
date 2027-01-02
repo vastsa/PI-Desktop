@@ -2,6 +2,7 @@
  * The WebUI's connection to Desktop (ADR racp-unified-control). Bundled into
  * `/racp.js` as the global `LanRacp`; the page itself stays plain DOM scripts.
  */
+import katex from "katex";
 import { RacpClient, createRacpFeed, sha256Hex, webSocketTransport, type RacpClientState } from "@pi-desktop/racp-client";
 import {
   RACP_CHUNK_BYTES, RACP_WS_PATH, rolesAllowOperation, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
@@ -30,6 +31,33 @@ function onReturn(wake: () => void): () => void {
     window.removeEventListener("pageshow", visible);
     window.removeEventListener("online", wake);
   };
+}
+
+/**
+ * Render LaTeX math as pure MathML (no inline CSS, no external fonts, strict-CSP safe).
+ * Returns a sanitized `<math>` DOM node, or `null` when KaTeX cannot parse the expression.
+ */
+export function renderMath(tex: string, displayMode = false): Element | null {
+  const source = typeof tex === "string" ? tex.trim() : "";
+  if (!source) return null;
+  try {
+    const markup = katex.renderToString(source, {
+      displayMode,
+      output: "mathml",
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+    });
+    const doc = new DOMParser().parseFromString(markup, "text/html");
+    const math = doc.querySelector("math");
+    if (!math) return null;
+    // Strip any stray `style` attribute KaTeX emits on MathML tables so strict `style-src 'self'` stays clean.
+    math.removeAttribute("style");
+    for (const node of math.querySelectorAll("[style]")) node.removeAttribute("style");
+    return document.importNode(math, true);
+  } catch {
+    return null;
+  }
 }
 
 export function connect({ onChange, onState }: Options) {

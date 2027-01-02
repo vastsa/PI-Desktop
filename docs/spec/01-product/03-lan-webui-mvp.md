@@ -263,7 +263,7 @@ invalidate stale rows and deep links; do not redirect to a different session.
 The web page is another client of the **running desktop's** sessions. The
 network edge is scoped to WebUI operations; it is not a way to call arbitrary
 Electron IPC, `host.proxy`, local MCP, Rust RPC or SQLite. Rust remains the
-only SQLite owner. No second `pi-host` against the desktop profile, second
+only SQLite owner. No second `aiuo-host` against the desktop profile, second
 transcript store, remote provider copy, or browser-owned execution/queue.
 
 | Shared, authoritative state | Local to each view |
@@ -460,7 +460,10 @@ truncate incoming files.
 
 - Phone: a visit opens a new conversation (the Desktop mascot, a greeting and
   the same composer card a conversation has) in the most recent project. The
-  project name above the composer switches where it runs; the bar's menu opens recent conversations, projects, Search, the
+  underlined project name or “temporarily” in the greeting opens a searchable
+  picker, with Temporary first and the current scope checked. It uses the
+  active project catalog, not native paths. Switching keeps the new draft and
+  its files without creating a conversation. The bar's menu opens recent conversations, projects, Search, the
   archive and Disconnect as a modal drawer. The conversation is created only
   with its first message, a model or a reasoning choice, takes the page's place
   in history and then sends that message or opens that chooser itself. A failed
@@ -471,9 +474,26 @@ truncate incoming files.
   labeled menu, and the composer stays above the keyboard and safe area.
   Desktop browsers keep a persistent project/session rail. Do not hijack
   standard browser navigation, zoom or copy.
+- The first Send captures the submitted text and locks that draft and its
+  files until creation succeeds or fails. Touch keyboards offer a newline;
+  the visible Send button submits. When space runs short, collapse the mascot
+  and greeting before hiding the project switch. Model, reasoning and task
+  controls keep readable labels. Back dismisses the phone project picker
+  before navigating away. Settings opens in a separate tab so the chat tab
+  retains its route, draft and files without storing them on disk.
+- Swipe right from the left edge for the drawer, left to dismiss. A left
+  swipe on a conversation list row offers pin and archive or their inverses;
+  the swipe itself never changes a record. Holding a settled message offers
+  Copy and, in a writable chat, Quote. A user's message also offers editing
+  its text for resending. Append to the existing draft; never resend or
+  reattach history automatically. Local raster previews open full screen
+  before submission. Undecodable files retain ordinary attachment controls.
+- The same-origin web app manifest opens `/` standalone in supporting browsers,
+  without a pairing fragment, deep link or credentials. Home-screen launch
+  uses normal authentication and needs a running Host. No offline cache.
 - Support 320 CSS px width, portrait/landscape, 200% zoom, visible keyboard
-  focus, 44 × 44 CSS px action targets (the wide-window rail under a mouse
-  excepted, see below), descriptive control names and status
+  focus, 44 × 44 CSS px action targets (mouse menus and wide windows with a
+  mouse excepted, see below), descriptive control names and status
   text independent of color. Announce actionable state changes, not every
   token. Preserve Chinese IME composition; Enter for candidate selection must
   not submit. Ship localized controls/errors via Desktop's catalog conventions,
@@ -511,8 +531,9 @@ truncate incoming files.
   new-conversation and search pages open with their field focused; elsewhere
   focus goes to the page title, so no keyboard opens unasked. The page drops
   its Back and menu controls, reads on Desktop's
-  760 px chat column and gives the composer more room. With a mouse, rail rows
-  and reading text use Desktop density (34 px rows, 15 px text); touch keeps
+  760 px chat column and gives the composer more room. With a mouse, the whole
+  page uses Desktop density (14 px text, 32 px controls and rail rows), and
+  menus hanging from a control use 30 px rows at any width; touch keeps
   44 × 44 px targets. Narrower windows and phones never show the rail.
 - The project and conversation list (`#/projects`, Search in the menu) leads
   with Recent conversations across projects (running work always listed), then
@@ -525,7 +546,10 @@ truncate incoming files.
   disconnecting asks for confirmation.
 - A conversation names its project and run state in the header and its model
   in the composer (or the header when it is not editable). An empty one greets
-  as the new-conversation page does, naming where it will run. Answers render the safe Markdown subset
+  as the new-conversation page does. In an editable empty conversation the
+  same picker opens a new draft in another scope; it never moves the existing
+  conversation or takes its draft. Selecting the current scope only dismisses
+  the picker. Read-only greetings are plain text. Answers render the safe Markdown subset
   (no HTML, no remote images, only `http(s)` links opening in a new tab);
   progress notes and tool calls before the latest reply in each exchange fold
   into one expandable summary with tool count, names and how many failed.
