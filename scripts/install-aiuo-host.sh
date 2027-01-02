@@ -26,7 +26,7 @@ PORT_SET=0
 PUBLIC_URL_SET=0
 BROWSE_ROOT_SET=0
 SERVICE_MODE_SET=0
-[ -n "${AIUO_HOST_PUBLIC_URL:-}" ] && PUBLIC_URL_SET=1
+if [ -n "${AIUO_HOST_PUBLIC_URL:-}" ]; then PUBLIC_URL_SET=1; fi
 
 usage() {
   cat <<'EOF'
@@ -88,15 +88,16 @@ INSTALL_ENV_FILE="${DATA_DIR}/aiuo-host/install.env"
 load_saved_install_env() {
   [ -f "$INSTALL_ENV_FILE" ] || return 0
   local key val
-  while IFS='=' read -r key val; do
+  while IFS='=' read -r key val || [ -n "$key" ]; do
     case "$key" in
-      BIND_HOST)    [ "$HOST_SET" -eq 0 ] && [ -n "$val" ] && BIND_HOST="$val" ;;
-      BIND_PORT)    [ "$PORT_SET" -eq 0 ] && [ -n "$val" ] && BIND_PORT="$val" ;;
-      PUBLIC_URL)   [ "$PUBLIC_URL_SET" -eq 0 ] && PUBLIC_URL="$val" ;;
-      BROWSE_ROOT)  [ "$BROWSE_ROOT_SET" -eq 0 ] && [ -n "$val" ] && BROWSE_ROOT="$val" ;;
-      SERVICE_MODE) [ "$SERVICE_MODE_SET" -eq 0 ] && [ -n "$val" ] && SERVICE_MODE="$val" ;;
+      BIND_HOST)    if [ "$HOST_SET" -eq 0 ] && [ -n "$val" ]; then BIND_HOST="$val"; fi ;;
+      BIND_PORT)    if [ "$PORT_SET" -eq 0 ] && [ -n "$val" ]; then BIND_PORT="$val"; fi ;;
+      PUBLIC_URL)   if [ "$PUBLIC_URL_SET" -eq 0 ]; then PUBLIC_URL="$val"; fi ;;
+      BROWSE_ROOT)  if [ "$BROWSE_ROOT_SET" -eq 0 ] && [ -n "$val" ]; then BROWSE_ROOT="$val"; fi ;;
+      SERVICE_MODE) if [ "$SERVICE_MODE_SET" -eq 0 ] && [ -n "$val" ]; then SERVICE_MODE="$val"; fi ;;
     esac
   done <"$INSTALL_ENV_FILE"
+  return 0
 }
 save_install_env() {
   local dir="${DATA_DIR}/aiuo-host"
