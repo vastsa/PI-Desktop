@@ -178,6 +178,8 @@ export type PluginExpertContrib = {
   label: string;
   /** Optional short description explaining when to summon this Expert. */
   description?: string;
+  /** Display-only translations, keyed by locale (`en` and `zh-CN`), shared by all versions. */
+  i18n?: Record<string, { label?: string; description?: string }>;
   /**
    * Optional relative path inside the plugin package to an Expert avatar image
    * (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, or `.svg`, <= 256 KiB).

@@ -48,6 +48,9 @@ function standbyInvokeKey(
 export const pluginViewTransport = {
   invoke: (channel: string, payload?: Record<string, unknown>, userGesture = false) => {
     const gesture = userGesture === true;
+    if ((channel === "composer.appendReference" || channel === "view.setPlacement") && (waiting || !gesture)) {
+      return Promise.reject(new Error("A live view click is required"));
+    }
     if (waiting && activated) {
       const key = standbyInvokeKey(channel, payload, gesture);
       if (key === null) {

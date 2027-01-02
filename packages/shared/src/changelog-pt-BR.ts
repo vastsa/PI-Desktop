@@ -2,6 +2,27 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abra um editor de plugin compatível em uma janela separada e encaixe-o novamente sem perder suas alterações.",
+      "Experimente um tema de plugin por 15 segundos. Se você não confirmar, o tema anterior será restaurado automaticamente.",
+      "Cole na mensagem o link de uma sessão de outro projeto local para compartilhar um trecho da conversa.",
+      "Veja uma prévia da habilidade antes de importá-la para um único subagente personalizado. As outras funções não a herdam.",
+      "Gerencie modelos e altere as configurações de conversa e comportamento em um navegador pareado com controle total.",
+      "Faça mais em um navegador pareado: revise planos, gerencie projetos, tarefas agendadas e plugins e use o navegador integrado do computador.",
+      "As conexões do navegador e dos hosts remotos se recuperam sozinhas após a suspensão ou uma troca de rede.",
+      "Com o campo de mensagem vazio, pressione Alt+Enter (Option+Enter no Mac) para enviar a primeira mensagem comum da fila.",
+      "Hosts remotos saíram da fase experimental: pareie outro PI-Desktop ou aiuo-host diretamente via RACP criptografado na página redesenhada de Hosts remotos.",
+      "A WebUI mantém a densidade compacta do app de desktop com mouse, preserva rascunhos no celular com gestos de toque e renderiza imagens da sessão, fórmulas LaTeX, notas de rodapé e código com destaque de sintaxe.",
+      "Alt+Space encontra aplicativos do Windows por nome localizado, pinyin e executável, com ícones mais nítidos, até 64 itens fixados e superfície fosca no Windows e macOS.",
+      "Escolha tamanho, qualidade, fundo ou formato ao gerar ou editar imagens em modelos compatíveis e veja mensagens de erro do provedor com dados sensíveis ocultados em caso de falha.",
+      "Escolha 日本語 em Configurações → Aparência → Idioma para usar a interface e as notas de versão em japonês, com seleção automática em sistemas em japonês.",
+      "Os menus, cartões suspensos e sessões ativas de Especialistas de sessão acompanham o idioma do app quando há traduções disponíveis e atualizam na hora ao trocar de idioma.",
+      "Role ou pressione Seta para baixo além dos 50 primeiros arquivos @ para carregar o restante sob demanda em workspaces locais completos; avisos mais claros para chaves de API restritas ao cliente oficial e falhas de download de imagem, e abas compartilhadas do gerenciador de arquivos permanecem inativas até serem selecionadas.",
+      "Substituir uma pasta de projeto existente não cria mais duplicatas, o autocompletar de arquivos @ agora indexa e pesquisa todas as pastas de um grupo de projetos, e os downloads de URLs de imagens geradas respeitam as rotas de proxy do sistema, personalizadas e PAC.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

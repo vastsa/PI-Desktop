@@ -90,7 +90,7 @@ function respondSse(res, model, plan, serial) {
     const output_index = output.length;
     const args = JSON.stringify(plan.tool.args);
     const item = {
-      id: `fc_offline_${serial}`, call_id: `call_offline_${serial}`, type: "function_call",
+      id: `fc_offline_${serial}`, call_id: plan.tool.callId ?? `call_offline_${serial}`, type: "function_call",
       name: plan.tool.name, arguments: "", status: "in_progress",
     };
     const locator = { output_index, item_id: item.id };

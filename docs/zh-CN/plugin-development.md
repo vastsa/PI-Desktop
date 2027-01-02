@@ -1429,6 +1429,7 @@ export default defineExpert({
 | `id` | `string` | 必填 | `^[a-z][a-z0-9._-]{0,63}$`；插件内唯一；禁止原型键（`__proto__`、`constructor`、`prototype`）；每个插件最多 **16** 个专家 |
 | `label` | `string` | 必填 | 非空显示名称，用于 `+` 菜单和悬浮卡片（工具栏标签紧凑显示 5 个字符；窗口 `<= 560px` 仅显示头像） |
 | `description` | `string` | 可选 | 悬浮卡片和选择器提示中显示的简短说明 |
+| `i18n` | `Record<string, { label?: string; description?: string }>` | 可选 | 各版本共用的显示文案，语言键为 `en` 和 `zh-CN`。某个字段缺失或为空白时，使用专家原有的 `label` 或 `description`。来源插件名取自 `manifest.i18n`。 |
 | `avatar` | `string` | 可选 | 安全的插件内相对路径，后缀为 `.png`、`.jpg`、`.jpeg`、`.webp`、`.gif` 或 `.svg`，最大 **256 KiB**（`262144` 字节）。禁止远程 URL、绝对路径、`..` 和逃逸符号链接；宿主校验魔数并拦截脚本/外部引用 SVG，缺失或非法时自动回退为首字母徽标 |
 | `latest` | `string` | 必填 | 必须是 `versions` 的自有键；新会话仅可见 `latest` |
 | `versions` | `Record<string, Version>` | 必填 | 1..**16** 项；版本键匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；禁止原型键 |

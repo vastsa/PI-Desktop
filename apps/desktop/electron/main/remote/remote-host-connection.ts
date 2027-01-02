@@ -4,7 +4,7 @@ import type { BackendRouter } from "./backend-router.js";
 import { makeRemoteSessionId } from "./backend-router.js";
 import { createRemoteBackend, type RemoteRacpClient } from "./remote-backend.js";
 import { createRemoteEventBridge } from "./remote-event-bridge.js";
-import { createRemoteSubscriptions } from "./remote-subscriptions.js";
+import { createRacpSubscriptions } from "@pi-desktop/racp-client";
 
 export type RemoteHostClientState = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 export type RemoteSubscriptionClosed = { subscriptionId: string; error: { code: string }; lastSafeCursor: RacpCursor };
@@ -98,7 +98,7 @@ export function createRemoteHostConnection(options: RemoteHostConnectionOptions)
         emit(IPC.event.sessionsChanged, { reason: "remote.session.deleted" });
       },
     });
-    const subscriptions = createRemoteSubscriptions({ client, alive, handle: event => bridge.handle(event),
+    const subscriptions = createRacpSubscriptions({ client, alive, handle: event => bridge.handle(event),
       recover: id => background(recover(id)), log: (message, error) => log("warn", message, error),
     });
     function background(promise: Promise<void>) {

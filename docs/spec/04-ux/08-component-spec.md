@@ -231,11 +231,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 
 - macOS paints a **translucent** native window surface (ADR 0332): the native
   `vibrancy: "sidebar"` material with `visualEffectState: "followWindow"` behind
-  a transparent Electron backing. A material behind a transparent surface is
-  recomposited by WindowServer on every frame the window stays dirty, which held
-  an idle focused window near 40% GPU on Apple Silicon (issue #1064); the
-  `Translucent window` switch is the opt-out for that cost, not the way back to
-  the shipped look. `nativeTheme.themeSource` still follows the app theme
+  a clear `#00000000` backing, without requesting a transparent native window
+  (`transparent: false`). This preserves the default material while allowing
+  normal window occlusion. `nativeTheme.themeSource` still follows the app theme
   preference (`system` / `light` / `dark` / plugin base), and a missing plugin
   theme falls back to `system`. Main and settings navigation share the
   `.sidebar-surface` material, alongside any rendered `.sidebar-rail`; the
@@ -626,6 +624,10 @@ visually distinct from list content.
   reflows continuously, the press position remains anchored, and the final
   width is saved on release. Focus the edge handle and use ArrowLeft/Right,
   Home, or End for keyboard resizing; Escape cancels an active pointer resize.
+  During a drag, the frame and separator preview the width without updating
+  the entire shell on every move. Only a maximized panel or one lending space
+  to the sidebar needs live shared geometry. Cancelling restores both columns
+  to their press-time widths, including borrowed space.
   Double-click the handle to restore the default 275px width, clamped by the
   live three-column budget so the reset never breaches the MainChat floor.
 - Click the viewport-fixed work-panel toggle to reveal or hide the panel
@@ -682,7 +684,10 @@ visually distinct from list content.
   project instead of creating a replacement with orphaned chats. Saving the
   replacement next to the stale row first and removing the stale row in a
   later save relocates the same way. If the old folder still exists, the save
-  is an ordinary swap and the old project keeps its chats. A non-empty
+  is an ordinary swap and the old project keeps its chats; when the old folder
+  owns no chats, the edited project follows the promoted primary in the sidebar,
+  recent list, and active workspace instead of leaving a duplicate project
+  behind (#3257). A non-empty
   independent project at the replacement path rejects the one-save repair
   unchanged and leaves the two-step repair on the ordinary detach. A remote
   project keeps its host-owned binding and shows no promotion action.
@@ -1156,7 +1161,7 @@ the width the row actually has, and a dropped start is marked with an ellipsis, 
 resizing the column refits it. The excerpt rises once when it appears and stays
 still between commits. When reasoning settles the header keeps the newest
 reasoning without motion. While the reasoning streams, the `Thinking` label
-carries a whole-word shimmer: it is the live cue that does not depend on the
+carries a whole-word opacity pulse: the live cue does not depend on the
 excerpt changing, and it stops when the reasoning settles or the row opens.
 Opening the row hands the text to the body: the excerpt keeps its slot but is not
 painted, so nothing repeats and the caret does not move.
@@ -1299,6 +1304,10 @@ the viewport-fixed toggle's `aria-pressed` state changes ink and glyph only —
 never a background or a raised shadow.
 
 With no resource the body remains open and becomes a concise **New** launcher.
+A File Manager tab seeded from another session of the same project is available
+in the strip but does not select itself. Expanding a session with no prior
+selection still shows the launcher; its first inactive tab remains reachable
+by keyboard. Explicit selection is restored on later opens of that session.
 An explicit New tab uses the same data-driven tool list, so selecting a row
 replaces that launcher tab with the destination or activates the existing
 singleton without duplicating it:
@@ -2289,6 +2298,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   decode to the same text. Ordinary prose escapes and image access rules are
   unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Each newly mounted message or generated-image gallery reads current bytes
+  for mutable file paths, so later replies do not reuse stale images after an
+  overwrite or deletion. Inline previews and their viewer share a bounded
+  cache within that mounted scope; content-addressed attachment blobs may
+  share across scopes. Already mounted images are not live file watchers.
   Inline images with local `file:///` or `file://localhost/` URLs use that
   channel too. The renderer converts the URL to a path before sanitization
   and never loads the file URL directly.
@@ -2650,7 +2664,10 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   remains formatted; a message above the full-source bound stays verbatim after
   streaming ends. The visible localized notice explains the display downgrade.
   Searchable/copyable source and source offsets continue to use the complete
-  message. Smooth text release stops above 32 Ki code units. Shiki returns to
+  message. Smooth text release stops above 32 Ki code units. An unfocused or
+  hidden window displays received text immediately, without the blinking
+  cursor or intermediate reveal frames. Refocusing resumes smoothing only for
+  new text; completion, errors and cancellation still flush immediately. Shiki returns to
   plain text before splitting when code exceeds 100,000 code units, 800 lines,
   or a 2,000-code-unit line; tool output uses the same guard. Tool text blocks
   longer than 32 Ki code units show one UTF-16-safe page at a time, with a
@@ -3651,6 +3668,11 @@ reasoning-level control.
   #728, D624).
 - Empty draft height: `.composer-input` uses `min-height: 3lh`, so an idle
   composer shows three lines of input before it grows with the draft.
+- Draft cap scrolling: `.composer-input` caps at `max-height: 7lh` and scrolls
+  (`overflow-y: auto`) once the draft passes the cap; the input scrolls the
+  caret into view for typing, draft restore, history recall, prefill and
+  multiline paste alike, including a caret on an empty last line, so the caret
+  never rests outside the visible draft area (issue #3231).
 - Scroll stability: The thread scrollport reserves one stable trailing gutter,
   so the transcript does not shift when overflow appears while the minimap
   does not create a matching blank strip on the left.
@@ -3702,14 +3724,10 @@ reasoning-level control.
   chrome. Completed task text is struck through and muted; cancelled rows are
   muted; the in-progress row remains primary and medium-weight. Each status
   symbol has a localized accessible name, and each row renders plain text.
-- The only motion is a light band sweeping across the text of the step that is
-  currently working. It is painted into the text itself
-  (`-webkit-background-clip: text`), so no row changes shape, gains a fill, or
-  reserves space for it. Exactly one string carries it at a time: the collapsed
-  header's current-item line while collapsed, and the in-progress row while
-  expanded. The list stays mounted behind the disclosure, so the collapsed
-  state must not sweep the same text twice. A `prefers-reduced-motion` user
-  gets flat primary ink instead of a frozen band.
+- Only the visible in-progress string pulses, using opacity alone: the
+  header's current item when collapsed, the in-progress row when expanded.
+  The mounted but hidden list must not animate the same text twice. Reduced
+  motion leaves the primary text at full opacity.
 - Renderer snapshots are keyed by session id. A `todos.changed` event with an
   older or equal revision is ignored. Session activation and host recovery
   re-read the authoritative snapshot, including already cached checklists; a
@@ -3797,12 +3815,14 @@ reasoning-level control.
   its durable queue entry until the next turn. With no active turn, a promoted
   prompt starts its turn immediately. In both paths the model request waits
   until two seconds after the last immediate input and safe tool settlement.
-  An empty composer never promotes a row. Only the selected row's Send now
-  action can promote it. During a burst, anchor one waiting hint to the latest
+  Empty Alt+Enter promotes the first ordinary row, skipping promoted or
+  uncertain rows; empty Enter does nothing. A draft always takes precedence.
+  During a burst, anchor one waiting hint to the latest
   accepted message, not one per message or per transcript display group. If
   that message is not mounted yet, keep one unanchored waiting hint at the
   transcript tail instead of duplicating it, then move it to the row when present.
-- A pending queue row is locked until Host admission returns its durable id: move
+- The empty-composer shortcut can remember a promotion during admission and
+  apply it once to that row's durable id. A pending row's controls stay locked: move
   up/down, Send now, edit, and remove are disabled. All five tooltips explain
   that it is saving; Send now also displays the localized Saving label. Direct edit/remove actions leave the pending row and draft
   unchanged; after admission, ordinary waiting-row actions become available.
@@ -3833,9 +3853,9 @@ reasoning-level control.
 - Stop never clears queued prompts. Removing a row is explicit; the queue itself
   is Host-owned and durable (D386 / ADR 0213, ADR 0265), so a restart restores it
   in delivery order, held until the desktop attaches as the owner.
-- `turn_end` is not an idle signal. Send and host persistence remain blocked
-  through subsequent tool turns and blocking automatic checkpoint generation
-  until `agent_end` or `error`; the draft and runtime selectors stay editable
+- `turn_end` is not an idle signal. Enter queues follow-ups through subsequent
+  tool turns and checkpoint generation. During compaction, Alt+Enter queues
+  priority input rather than steering until the checkpoint settles. The draft and runtime selectors stay editable
   and hold the latest next-turn choice. A manual-only checkpoint becomes idle
   on its matching `compaction_end`.
 - Auto-grow: textarea measures wrapped visual lines, starts at one visible
@@ -4212,7 +4232,23 @@ Anatomy:
   does not send. Enter or clicking a local directory creates the same removable
   folder card as pasting it. Tab or the row's browse button continues into
   that directory. Remote directories only support continuation.
-  Entries come from `fs/index` (D124, D209, D362).
+  Entries come from `fs/index` (D124, D209, D362). In a multi-folder logical
+  project group (ADR 0249), `fs/index` and `fs/search` cover every folder of
+  the group: primary-folder entries remain workspace-relative, while
+  non-primary entries carry a unique folder-prefixed display/search `path` and
+  their native `absolutePath` so accepted file chips and directory cards
+  unambiguously address the sibling folder.
+  For a non-empty query over a complete local index, all matching paths are
+  reachable by scrolling near the end of the list or navigating past its
+  loaded tail with ArrowDown. New matches are appended in batches of at most
+  50 file rows in the existing score order, without moving previously loaded
+  files or changing the draft, focus, or file scope. The current-directory
+  selection row appears once after the loaded files. During a batched query,
+  it and any plugin completion rows occupy a separate bounded scroll region
+  below the file list, so file scrolling cannot displace these actions. Up
+  from the first row reaches the last action directly; Down past the last
+  option continues loading file matches while any remain. Changing
+  the query, token, workspace, or index resets the list to its first batch.
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list
@@ -4247,11 +4283,11 @@ Anatomy:
   Reference-only drafts are sendable. Builtin/plugin dispatch still bypasses
   the model-ready gate when no prompt text or file reference is sent.
 - A `pi-desktop://session/<id>` link in the draft is the reference itself: no
-  new trigger symbol joins `@` files and `/` commands, and the link stays
-  visible plaintext while the draft is unsent. Immediately before dispatch,
-  main resolves each link to another conversation in the same project into a
-  bounded excerpt attachment (§20B). An unknown id, a self-reference, and a
-  conversation in another project stay plaintext.
+  new trigger symbol joins file mentions and slash commands. The existing
+  chip can reopen the conversation independently of excerpt availability.
+  Main resolves same-group links and explicit Composer targets in other
+  registered local groups (links or standalone UUIDs) into bounded excerpts
+  (§20B). Unknown, self and remote targets do not grant cross-project reads.
 - The Agent/PTC/Plan/Goal mode aliases can prefix a prompt in the same draft:
   `/agent-mode <prompt>`, `/ptc-mode <prompt>`, `/plan-mode <prompt>`, and `/goal-mode <prompt>` apply
   the mode first, then send `<prompt>` plus any serialized references through
@@ -5178,7 +5214,7 @@ Conversation overflow                    Composer draft (unsent)
 |---|---|
 | Reference attached | The body link renders as a chat-icon chip named with the catalog's reference label and the referenced conversation's current title; the message shows no second block for it |
 | Reference skipped | Nothing is attached; the body link still renders as that chip |
-| Another project | Skipped the same way: that transcript is not this turn's context |
+| Another local project | An explicitly submitted link uses the same chip and bounded excerpt without another confirmation. The chip alone does not prove that an excerpt was attached. |
 | Self-reference | Dropped before any read, so the conversation itself is never a reference |
 | Empty referenced conversation | The resolver attaches nothing and the message keeps the link |
 | Chip activated | The referenced conversation becomes the active session |
@@ -5206,13 +5242,18 @@ Conversation overflow                    Composer draft (unsent)
 - The draft shows a pasted link as that chip, and the submitted text still
   carries the link: prose is never rewritten on the wire, and the attached
   excerpt is additive.
-- Boundary: both chats must have a nonempty project path. Different local roots must
-  be registered in the same current Host project group (ADR 0249); directory
-  ancestry alone is insufficient. The current conversation is dropped before
-  any read, and a link to another project, an
-  unknown id, or a `remote:` identifier stays plaintext rather than becoming a
-  reference. A paste cannot make the app read a transcript its reader could not
-  open.
+- Boundary: both chats must have a nonempty project path. Different local roots
+  require the same current Host group (ADR 0249) or an explicit Composer target
+  in another registered local group. An ordinary desktop user may also submit a
+  standalone conversation UUID (case-insensitive). Explicit prose links after
+  fenced code remain eligible even when examples fill the link limit.
+  Self-links do not trigger a missing-excerpt warning. No additional prompt
+  or new chip is required.
+  Resubmitting a failed, cached or edited draft uses its current references,
+  not a record of keystrokes. Restoring a queue automatically does not renew
+  cross-project access; the model is told when the excerpt is unavailable.
+  Internal messages cannot grant cross-project access. Self, missing, ambiguous
+  roots and remote targets cannot create cross-project excerpts.
 - User-message chips retain the draft's compact atomic outline, badge, label
   scale and 4px side margins, without the editing control. File and session
   markers are separated from adjoining words on send so they remain distinct.
@@ -5319,7 +5360,9 @@ carry their originating session; switching back to another conversation cannot
 replay that request there or empty its file list beneath a populated history option.
 Rounds without changes do not
 replace Latest. Main and delegated Write/Edit evidence share a file list; actual
-execution roots distinguish identically named files. The file header opens all
+execution roots distinguish identically named files. Inline absolute labels and
+Review file tooltips join relative paths using the recorded root's separator,
+without rewriting snapshot paths or file-open requests. The file header opens all
 of that file's recorded operations in order, without claiming a net diff.
 The toolbar counts visible distinct root/path file groups, not operation records.
 A file group appears only when its recorded additions or deletions are greater

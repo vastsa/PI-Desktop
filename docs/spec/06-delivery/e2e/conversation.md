@@ -51,6 +51,22 @@ automatic delivery, Stop, late reports and interrupted request ordering.
   and `apps/desktop/test/compaction-summary-user-path.test.mjs`. Parser coverage:
   `apps/desktop/test/markdown-void-elements.test.mjs`.
 
+## E2E-SUBAGENT-delegation-preferences
+
+- **Specs linked**: [Agent runtime §5f](../../03-runtime/02-agent-runtime.md).
+- **Acceptance criterion**: The parent prompt and complete built-in Task catalog
+  leave delegation choices to the user without a task-size threshold.
+- **Milestone**: M6+.
+- **Status/Coverage**: Manual request inspection pending. Runtime unit tests in
+  `runtime.test.ts` cover prompt composition and the built-in catalog only,
+  not provider transport or model behavior.
+
+With a subagent enabled, inspect the first Agent request with project
+instructions requesting delegation for single-file lookups, then repeat
+with delegation prohibited. Confirm each instruction reaches the model
+and neither the parent prompt nor the Task description imposes a competing
+default or minimum task size. Check the request, not a model's choice.
+
 ## E2E-SUBAGENT-styles
 
 Start two delegates in a local session with the default **Topology** style.
@@ -536,6 +552,24 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   default silently. Persisted bindings retain their existing behavior.
 - **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
 - **Milestone:** Maintenance. **Status:** Automated by
+
+## E2E-IMAGES-output-controls
+
+- **Steps:** Run `scripts/e2e-image-generation.mjs` against its isolated host.
+  Request two high-quality 2160x3840 covers, a default icon and a rejected icon.
+- **Expected:** The HTTP fixture receives size and quality only for the covers.
+  Its 1x1 result reports 1x1, with no resize or retry. The saved original can
+  be used for a subsequent edit.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
+## E2E-IMAGES-provider-error
+
+- **Steps:** Render a mixed batch with a preview, a timeout and a provider
+  rejection in `scripts/e2e-image-generation-ui.mjs`.
+- **Expected:** The rejection shows the stable code, provider code and message
+  as plain text. The timeout remains code-only and the preview stays usable.
+- **Specs:** 03-runtime/21-image-generation. **Acceptance:** B.
+
 ## E2E-IMAGES-remove-configured-model
 
 - **Preconditions:** API-boundary fixture with an image-marked model and another
@@ -632,7 +666,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   and an open autocomplete menu still take precedence over send. The composer
   grows by exactly one line per newline, the caret stays on the new empty line
   instead of resolving to a neighbouring one, ArrowDown cannot move it below
-  that line, and the character typed there stays on it.
+  that line, and the character typed there stays on it. Past the seven-line
+  height cap the input scrolls internally instead of clipping, and the caret
+  stays inside the visible input area; that holds for typing and for carets
+  placed programmatically (draft restore, history recall, prefill, multiline
+  paste), including a caret on an empty last line below the fold.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/08-component-spec.md` §11.5,
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
@@ -641,8 +679,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Electron. Type three lines, click the end of line one, insert one break, click
   each painted line, then type and backspace at the end. Check the exact draft,
   line geometry, selection and caret, including an empty last line, consecutive
-  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit. On a disposable desktop with
-  its own empty clipboard, add `--isolated-clipboard` to check native copy as well.
+  breaks, native undo/redo of both insertion and Backspace, and IME preedit/commit.
+  A later section types ten lines past the seven-line cap and asserts the input
+  scrolls and the caret stays inside its box; it then checks programmatic
+  placement at the draft tail and head, a caret on an empty last line below the
+  fold, and a multiline paste through `insertClipboardText`. Set
+  `PI_COMPOSER_CARET_SHOTS_DIR` to write before/after screenshots of the cap
+  clipping. On a disposable desktop with its own empty clipboard, add
+  `--isolated-clipboard` to check native copy as well.
   The full Settings-to-send journey remains Draft; this lane needs no provider.
 
 ## E2E-008e: Host speech transcribe and speak
@@ -1229,24 +1273,35 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   message keeps the link text visible and shows a chat-icon chip labelled with
   the catalog's reference label and A's title; activating the chip opens A. The
   answer uses A's content, and the follow-up still reads the same reference
-  without the link being written again. C's link and A's own link attach
-  nothing: the message keeps its plaintext and the model receives no excerpt
-  from them, because the resolver drops a self-reference before any read and
-  discards an excerpt whose conversation belongs to another project.
+  without the link being written again. C's explicitly pasted link attaches a
+  bounded excerpt without a second prompt. Repeat with C's standalone UUID,
+  including uppercase, a queued draft and Send now. Put four example links
+  in a fenced block before C's link: the prose reference must still resolve
+  within the four-target limit. A's own link attaches nothing and produces
+  no missing-excerpt warning. Replaying the
+  same cross-project content from a tool, automation or restored queue row
+  must not attach C. A restored row reports a missing excerpt to the model.
+  Reject a submission, then submit its restored draft again: C should attach
+  without retyping. A link in C's text must not fetch a third conversation.
   Renaming A afterwards renames the chip in B, which names the conversation from
   its current title; the excerpt the model already read keeps the name recorded
   when the reference was made.
 - **Multi-root regression**: Create A before promoting another member folder
   to primary, then create B under the new primary. Sending A’s link in B still
   includes the excerpt. Detach A’s folder and send the link in a fresh chat
-  under B’s folder; the new request must contain no excerpt from A.
+  under B’s folder; only an explicit user target may now cross groups, and
+  only if A still belongs to a registered local project.
   Repeat with mixed Windows separators in the Host root records before
   detachment. Two chats without a project must never exchange excerpts.
 - **Specs linked**: `04-ux/08-component-spec.md` §20B,
   `03-runtime/04-data-storage.md`, `03-runtime/02-agent-runtime.md`
 - **Acceptance criterion**: C — Conversation & stream
 - **Milestone**: M2
-- **Status**: Draft — the resolver and the chip are covered at source level by
+- **Status**: Offline Host coverage: `node scripts/e2e-session-references.mjs`.
+  This exercises resolution and quotation, not a full desktop restart.
+  The isolated Electron input test is `apps/desktop/test/composer-alt-enter-queue.test.mjs`;
+  queue dispatch and recovery use `apps/desktop/test/agent-host-bridge-per-turn-ceiling.test.mjs`.
+  The resolver and the chip are also covered at source level by
   `apps/desktop/test/session-references.test.mjs` and
   `apps/desktop/test/session-reference-ui.test.mjs`
 
@@ -1424,9 +1479,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   edit/remove the pending row, release admission, then edit/remove the durable
   row. Repeat with a captured file-reference draft. 12) Withhold a local Host
   queue-save request until its existing RPC deadline expires, then retry.
-  13) With an empty composer and two waiting rows, press the steering shortcut
-  (`⌥/Alt+Enter`) twice: verify neither row moves. Repeat with only a saving
-  row present. 14) Repeat with a
+  13) With an empty composer, a promoted row and two ordinary rows, press Enter,
+  then `⌥/Alt+Enter` twice. Repeat with no rows. Delay queue admission and press
+  Enter on a draft followed immediately by empty Alt+Enter. Exercise both
+  successful and rejected admission and a session change before acknowledgement.
+  14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
   both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
   transcript append confirmation, and restart the Host. Reopen A and verify the
@@ -1462,8 +1519,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   on Send now, and remain visible without restoring a second draft. Once acknowledged, remove deletes the durable row and edit restores
   exactly its captured draft; neither row reappears after refresh. A local Host
   admission timeout clears the pending row, reports the error, and restores
-  the rejected composer draft; retry can queue normally. With an empty composer
-  the steering shortcut never promotes anything. With a draft present it
+  the rejected composer draft; retry can queue normally. Empty Enter does nothing.
+  Empty Alt+Enter promotes one ordinary row per press in order, skipping promoted
+  and uncertain rows, and does nothing without an ordinary row. A shortcut during
+  save promotes the same input once, never a placeholder id or a replacement row
+  after failure, session change or a new permission restriction. With a draft present it
   prioritizes only that draft and leaves existing rows in order. A Send now row
   stays visible in both queues until its transcript append is confirmed. After
   a restart with an unconfirmed append, the row restores as "Check before
@@ -2076,8 +2136,8 @@ tree left on disk and verify that the Host resumes its cleanup.
   15. Archive one project session, open it from Projects, and return to Projects.
   16. Return to the app shell and open Plugins.
 - **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Conversation → Context management offers a single global Compression strategy selector; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
-  Cloud sync and Remote Hosts appear in packaged Settings with Experimental
-  badges on their navigation rows and page titles; see `04-ux/06-settings-ia.md`.
+  Cloud sync and Remote Hosts both appear in packaged Settings. Only Cloud sync
+  shows an Experimental badge on its navigation row and page title; see `04-ux/06-settings-ia.md`.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md`, `03-runtime/11-provider-model-system.md`
 - **Acceptance**: B (model configuration), F (project persistence)
 - **Milestone**: M4
@@ -2094,7 +2154,7 @@ this does not claim an installed full-app settings journey.
 
 - **Preconditions**: App running on macOS; the harness can exercise English,
   Simplified Chinese, Traditional Chinese, Turkish, German, Spanish, French,
-  Korean, and Brazilian Portuguese system locales.
+  Japanese, Korean, and Brazilian Portuguese system locales.
 - **Steps**:
   1) Open Settings → Appearance.
   2) In the Appearance card, open the Theme picker. Confirm System, Light, and
@@ -2107,16 +2167,17 @@ this does not claim an installed full-app settings journey.
      must not override the selected app palette.
   4) In the Language row, open the searchable picker. Confirm Auto is pinned
      at the top with the detected native name and that English, 简体中文,
-     繁體中文, Türkçe, Deutsch, Español, Français, 한국어, and Português (Brasil)
+     繁體中文, Türkçe, Deutsch, Español, Français, 日本語, 한국어, and Português (Brasil)
      are listed by native name. With Simplified Chinese selected as the OS
      locale, selecting Auto applies Simplified Chinese; with Traditional Chinese
      selected, Auto applies Traditional Chinese; with Brazilian Portuguese
-     selected, Auto applies pt-BR.
+     selected, Auto applies pt-BR. With Japanese selected, Auto applies `ja`.
   5) Select English, 简体中文, 繁體中文, Türkçe, Deutsch, Español, Français,
-     한국어, and Português (Brasil) in turn and confirm shell chrome switches
+     日本語, 한국어, and Português (Brasil) in turn and confirm shell chrome switches
      to each locale without a reload. Confirm `zh-Hant` and `zh-HK` resolve to
      繁體中文, `de-DE` to Deutsch, `es-MX` to Español, `fr-CA` to Français,
-     `ko-KR` to 한국어, and `pt`, `pt-BR`, `pt_BR`, and `pt-PT` to pt-BR.
+     `ja`, `ja-JP`, and `ja_JP` to 日本語, `ko-KR` to 한국어, and `pt`, `pt-BR`,
+     `pt_BR`, and `pt-PT` to pt-BR.
   6) Type a native name or English name into the language search and confirm
      unmatched locales disappear. Type a theme name into the theme search and
      confirm unmatched options disappear.
@@ -2126,13 +2187,12 @@ this does not claim an installed full-app settings journey.
   then any plugin themes after a divider. Auto resolves the OS locale through
   the main process (`app.getLocale()`), passes it safely through the sandboxed
   preload bridge, and reflects the detected native name inline in the menu;
-  zh-TW, Turkish, German, Spanish, French, Korean, and Brazilian Portuguese
-  are complete shell catalogs, including release-note copy; switching options
-  updates the live UI without a reload.
+  all shipped locales include release notes. Selecting 日本語 saves `ja`, sets
+  the document language to `ja` and shows 外観 and 言語 without a reload.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/02-i18n-english-first.md`
 - **Acceptance**: A (core shell), H (localization)
 - **Milestone**: M4
-- **Status**: Partially automated in `scripts/e2e-settings-scroll.mjs` for pt-BR picker selection and live copy; the full locale list and OS Auto-resolution matrix remain documented.
+- **Status**: Partially automated in `scripts/e2e-settings-scroll.mjs` for pt-BR and ja picker selection and live copy; the full locale list and OS Auto-resolution matrix remain documented.
 
 ## E2E-091a: Theme changes keep the Windows frameless background aligned
 
@@ -2363,7 +2423,9 @@ this does not claim an installed full-app settings journey.
   bottom/global entry. The completion opens nothing: the panel keeps whatever
   the user left it showing, and Review appears only after the user opens it.
   Every review card, inline and in the Review tab, is
-  collapsed by default and expands on demand. The Review tab lists A's
+  collapsed by default and expands on demand. With recorded root `C:\repo`
+  and relative path `src/app.ts`, the inline card and the Review file tooltip
+  both show `C:\repo\src\app.ts`. The Review tab lists A's
   chronological recorded changes, independent of Git status, repository
   presence, commit state, focus refresh,
   or workspace switching. Added, modified, and deleted statuses plus line
@@ -3666,6 +3728,51 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   Electron renderer. The full desktop journey against a large real tree is
   Draft (run only in a capable environment when this surface changes).
 
+## E2E-COMPOSER-complete-index-file-lazy-load: All file matches in a complete local index remain reachable
+
+- **Preconditions**: A complete local single-root index with more than 50
+  matches for a non-empty query, including a deeply nested file beyond the
+  first batch, a directory with more than 49 matching descendants, and an
+  active composer. Repeat with a truncated index and a remote workspace.
+- **Steps**: 1) Type `@composer`; wheel-scroll near the bottom until the deep
+  file appears and until the matches are exhausted. 2) Restart the query and
+  navigate with ArrowDown past the initial batch, then ArrowUp. Select the
+  deep file. 3) From a later batch, refine the query, remove and recreate the
+  trigger at the same position, refresh the same-workspace index and switch
+  workspaces. 4) Accept a directory while its resolve request is pending,
+  load another batch, and let it finish; repeat but edit the query instead.
+  5) With a current-directory row or a synthetic plugin group, check mouse
+  hit testing and keyboard selection before exhausting files; wheel-scroll
+  the file list and confirm the selected action stays visible.
+  6) Exercise duplicate tail events, IME freeze, a 320 px composer, and
+  remote and truncated index behavior.
+- **Expected**:
+  - Initially at most 50 file rows appear; each tail load adds at most 50
+    matches in existing rank order, without pagination controls, omissions,
+    duplicates, scroll jumps or keyboard wrapping at an unexhausted tail.
+    Previously loaded files remain reachable; the current-directory row
+    appears exactly once after the file group. In a batched query, the
+    current-directory action and plugin group are in a separate bounded
+    scroll region; both are reachable by mouse and keyboard before file
+    exhaustion and stay visible when file matches are appended.
+  - The draft, input focus and file scope are unchanged. Accepting the deep
+    file inserts the exact relative-path reference without sending. The
+    complete local index does not issue `fs/search`.
+  - Query, fresh token, workspace and index snapshot changes reset the list.
+    IME composition does not load more; repeated tail events cannot append
+    the same batch twice. Loading more does not cancel an already-accepted
+    directory; editing the query prevents a stale resolve from modifying it.
+  - Remote and truncated indexes retain their existing bounded behavior.
+- **Specs linked**: `04-ux/08-component-spec.md` §11.8,
+  `04-ux/09-interaction-patterns.md` §8a.1, D124 and D669.
+- **Acceptance**: C (conversation & stream), Quality.
+- **Milestone**: M5.
+- **Status**: Automated by `pnpm test:e2e:composer-autocomplete` and
+  `scripts/e2e-composer-file-lazy-load.mjs` (optional `--repo-index` uses
+  the public repository's tracked paths for #3282). The real isolated
+  Electron renderer uses synthetic index and directory-resolution replies,
+  no model calls or personal files. Full cross-platform desktop E2E is separate.
+
 ## E2E-102d: Non-vision and oversized images use the path fallback
 
 - **Preconditions**: One known non-vision model and one known vision-capable
@@ -3817,15 +3924,33 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-141: An exhausted retry budget ends the turn with a visible, retriable row
 
-- **Preconditions**: A session where `Edit` on one path fails with a
-  non-recoverable code every time.
+- **Preconditions**: Use a file containing both repeated and unique text.
+  For failures, match the repeated text to trigger `EDIT_LEGACY_MATCH_FAILED`.
+  For successful edits, replace the unique text. Run each variant in a fresh prompt.
 - **Steps**:
-  1. Emit three failing `Edit` calls on the same path within one prompt.
+  1. Emit one failing `Edit` on the same path in each of three assistant
+     messages within one prompt.
   2. Observe the transcript after the agent loop stops.
   3. Send a follow-up prompt in the same session.
   4. Repeat with three failing `apply_patch` shell commands instead of `Edit`.
-- **Expected**: The third call carries the termination hint and the loop stops,
-  but the turn does not merely complete: the transcript ends on an assistant
+  5. In PTC, fail one edit, then succeed on the same path in the next reply.
+     In the next reply, fail three edits in one script or one edit in each
+     of three scripts. Catch each error and verify all three are recorded.
+     Send one failing scripted edit in each of two more replies. Only the
+     third reply after the success should exhaust the budget.
+  6. In Agent with scripts enabled, fail one scripted edit in each of the
+     first two replies. In the third, fail a scripted and a direct edit on
+     the same path in both orders. Both results must terminate without a
+     fourth model request.
+  7. Repeat step 6 with the second edit in the third reply succeeding.
+     Test both orders. Verify the file changed, the failure stays visible,
+     and the successful tool result does not terminate the turn. The model
+     must receive a fourth request without a budget error. In a second run,
+     fail one scripted edit in each of replies four through six and verify
+     that only reply six exhausts the new budget.
+- **Expected**: The third counted failure carries the termination hint. If a
+  later write in that reply recovers the same key, the loop continues as in
+  step 7. Otherwise the loop stops and the transcript ends on an assistant
   error row with `MUTATION_RETRY_BUDGET_EXHAUSTED`, marked retriable, naming the
   path and the next action, and the same code arrives as an error event. When the
   last error is `EDIT_PARSE_FAILED`, the row's recovery hint explains the syntax
@@ -4349,6 +4474,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
+  - After overwriting a workspace image, a later assistant reply referencing
+    the same path displays the new bytes; after deletion a later reply uses
+    the file chip, not stale cached bytes. The already mounted original
+    remains unchanged. The isolated Electron transcript fixture verifies
+    this against the image-read IPC boundary.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
   - Clicking a loaded image chip or inline image opens the zoom viewer over
     that message's images instead of the side panel; Preview in the side
@@ -4507,23 +4637,25 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-SESSION-collaboration-sidebar: Open a worker from its creator
 
-- **Preconditions**: A retained project has a creator, an idle worker, a failed
-  worker and a worker waiting for permission. A second project and temporary
+- **Preconditions**: A retained project has a creator, an idle worker, two failed
+  workers and a worker waiting for permission. A second project and temporary
   chats also have creator/worker pairs. No plugin has opted in initially.
 - **Steps**: Enable a loaded opt-in scoped to the first project. In its history,
   inspect the folded counts and open the permission-waiting worker directly.
   Use the disclosure with the keyboard; selecting the creator must still open
   the creator. Pin a worker or its creator; page through Recent with the creator
-  initially outside its limit. Switch to global scope, then disable the plugin,
-  including while a list read is still in flight.
+  initially outside its limit. Switch to global scope and back, fail a list
+  read, then recover. Fold the restored creator and open its failure picker
+  during a pending list read. Disable the plugin before releasing the reply.
 - **Expected**: Only same-page, unpinned, in-scope pairs nest, one level deep;
   each session occurs at most once per list. Counts distinguish failed from
   waiting workers. Shortcuts open the correct session, and selecting a group
   member reveals its group. The second project and temporary chats remain flat
   until covered. Pins retain direct access; an independently visible worker
   stays reachable when its creator is pinned, filtered or outside the page.
-  Disabling restores the flat rows and their selection immediately; no stale
-  reply restores the group and no new collaboration-list reads are issued.
+  The picker receives focus and offers only the two failed workers. Disabling
+  removes the open picker and restores flat rows and their selection immediately;
+  no stale reply restores the group and no new collaboration-list reads are issued.
 - **Specs linked**: `04-ux/09-interaction-patterns.md` §1.6
 - **Automation**: `apps/desktop/test/sidebar-collaboration-user-path.test.mjs`
   (renderer interaction with fixture IPC); bounded and malformed relationship
@@ -4675,6 +4807,9 @@ and promoted input, the durable echo and the next outbound request separately.
      reserved by steering. Inspect row order, recovered text and owning turn.
   9. Reload the renderer after steering is accepted but before its reply starts,
      then press Stop and inspect the persisted transcript.
+  10. Hold a manual `/compact` checkpoint, then repeat with automatic compaction
+      in a live turn. Send one draft with Enter and a second with Alt+Enter.
+      Repeat with Enter immediately followed by empty Alt+Enter during save.
 - **Expected**: Enter queues an ordinary follow-up. Alt+Enter creates a user
   row in the current turn with no queue row or new public `agent_start`.
   Started tools finish, then the next request contains the corrections/images.
@@ -4684,7 +4819,10 @@ and promoted input, the durable echo and the next outbound request separately.
   the next request includes all three distinct inputs in order. An intervening
   ordinary send stays queued through automatic report delivery and does not
   extend the window. Repeat during background-only waiting: a priority draft
-  opens a foreground turn while the ordinary row waits. From idle, send an
+  opens a foreground turn while the ordinary row waits. During compaction both
+  drafts queue, with priority only for Alt+Enter. No steering, new prompt, Stop
+  or abort interrupts compaction. On release deliver priority first, preserving
+  the permission ceiling and quiet window. From idle with waiting rows, send an
   immediate draft or press Alt+Enter: the row echoes and the turn starts
   immediately, the controlled clock shows no model request before 2,000 ms,
   and Stop before dispatch cancels that request in both paths. Fail a queued
@@ -5305,11 +5443,21 @@ clears the query. Cmd/Ctrl+K still opens global search.
   distinct images; confirm each result appears once in the conversation gallery
   while the assistant confirms completion in text. Edit a generated image,
   inspect partial failures, then restart the host/session. Return a
+  URL-backed image, then interrupt the separate HTTP download after a successful
+  generation response (including a body interrupted after headers), interrupt
+  the generation request itself, and inject an explicitly enabled fake-IP
+  transport to the local fixture with a connection failure, 503 and 401. Return a
   multi-megabyte `b64_json` image (well above 5.5M base64 characters, below
   the image size cap). Attempt the tool in a durable Plan session and verify no
   HTTP request occurs.
 - **Expected:** One image binding persists without changing the chat default;
   generated files, edit sources and transcript references survive restart.
+  The URL-backed image is saved byte-for-byte; a disconnected pinned download
+  returns `IMAGE_DOWNLOAD_FAILED`, while a disconnected generation request
+  returns `IMAGE_REQUEST_FAILED`. A failed fake-IP download reports
+  `IMAGE_DOWNLOAD_FAILED`, including HTTP errors from the image host. Two 401
+  download failures do not cancel a later successful generation; no extra
+  generation request or failed output file is created.
   The large image is saved byte-for-byte instead of failing with
   `IMAGE_REQUEST_FAILED` (#2128).
   Each successful image appears once in its result card instead of being

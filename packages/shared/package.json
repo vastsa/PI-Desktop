@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/shared",
-  "version": "0.25.2",
+  "version": "0.26.0-beta.7",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -13,6 +13,18 @@
     "./protocol": {
       "types": "./dist/protocol.d.ts",
       "import": "./dist/protocol.js"
+    },
+    "./racp": {
+      "types": "./dist/racp.d.ts",
+      "import": "./dist/racp.js"
+    },
+    "./racp-jsonrpc": {
+      "types": "./dist/racp/jsonrpc.d.ts",
+      "import": "./dist/racp/jsonrpc.js"
+    },
+    "./racp-parity": {
+      "types": "./dist/racp/parity.d.ts",
+      "import": "./dist/racp/parity.js"
     },
     "./file-line-reference": {
       "types": "./dist/file-line-reference.d.ts",
@@ -34,7 +46,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --exclude \"dist/**\"",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {

@@ -45,6 +45,11 @@ Upstream notes: [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1
 
 ## Patch audit
 
+- The local request-error compatibility helper preserves an optional,
+  closed-vocabulary preparation source through `LocalRequestError` metadata
+  so journal write, plugin authorization, and adapter preparation failures
+  remain distinguishable without including payload or exception text.
+
 The agent-core and coding-agent patches apply without changes. In the pi-ai
 patch, two hunks were rebased by hand from the pristine package archives:
 

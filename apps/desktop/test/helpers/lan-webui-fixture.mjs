@@ -1,10 +1,20 @@
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { register } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { WebSocket } from "ws";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "ts-import-hooks.mjs")));
-const { createLanWorkspace } = await import("../../electron/main/lan-webui/workspace.ts");
+const { createAgentHostBridge } = await import("../../electron/main/agent-host-bridge.ts");
+const { createDesktopRacpHost } = await import("../../electron/main/racp-host/index.ts");
+const { registerSessionConfigureIpc } = await import("../../electron/main/ipc/session-configure-ipc.ts");
+const { createSessionCoordination } = await import("../../electron/main/runtime/session-coordination.ts");
+const { IPC, RACP_WS_PATH } = await import("@pi-desktop/shared");
+const { RacpClient, webSocketTransport } = await import("@pi-desktop/racp-client");
+const { createLanWorkspace } = await import("@pi-desktop/host-runtime");
 export const { createLanServer } = await import("../../electron/main/lan-webui/server.ts");
 
 /** Markdown, consecutive tool steps and unsafe content the page must defuse. */
@@ -35,8 +45,8 @@ const richTranscript = [
   },
 ];
 
-/** A fake Desktop: host-core catalog, Agent Host bridge and internal IPC. */
-export function desktop({ dataDir } = {}) {
+/** Desktop with the shipped Agent Host bridge and RACP Host over a fake host-core and internal IPC. */
+export function desktop({ dataDir, liveVoice, pluginUi }) {
   const groups = [
     { id: "g-a", name: "Alpha", primaryPath: "/work/a", roots: [{ path: "/work/a", name: "a", position: 0 }], pinned: false, lastOpenedAt: 2, createdAt: 0, updatedAt: 0 },
     { id: "g-b", name: "Beta", primaryPath: "/work/b", roots: [{ path: "/work/b", name: "b", position: 0 }, { path: "/work/b2", name: "b2", position: 1 }], pinned: false, lastOpenedAt: 1, createdAt: 0, updatedAt: 0 },
@@ -54,7 +64,8 @@ export function desktop({ dataDir } = {}) {
   const calls = [];
   const turns = [];
   const activeTurns = new Map();
-  const queue = new Map();
+  const prompts = [];
+  const rendered = [];
   const permissions = new Map([["s-b1", [{}]]]);
   const decisions = [];
   let permissionSequence = 0;
@@ -67,8 +78,32 @@ export function desktop({ dataDir } = {}) {
       turnId: activeTurns.get(sessionId),
     };
     permissions.set(sessionId, [...(permissions.get(sessionId) ?? []), request]);
-    workspace.ingest({ sessionId, event: { type: "tool_permission_request", request } });
+    const envelope = { sessionId, turnId: request.turnId, ts: Date.now(), event: { type: "tool_permission_request", request } };
+    bridge.ingest(envelope);
+    workspace.ingest(envelope);
     return requestId;
+  }
+  const deliver = (sessionId, event) => {
+    const envelope = { sessionId, turnId: activeTurns.get(sessionId), ts: Date.now(), event };
+    bridge.ingest(envelope);
+    workspace.ingest(envelope);
+    racpHost.observeEvent(IPC.event.agentMessage, envelope);
+  };
+  const answers = [];
+  const confirmations = [];
+  /** The agent asks the person; `questions` as the asktool sends them. */
+  function ask(sessionId, questions) {
+    const requestId = `ask-${++permissionSequence}`;
+    deliver(sessionId, { type: "asktool_request", request: { requestId, sessionId, toolCallId: `call-${permissionSequence}`, questions } });
+    return requestId;
+  }
+  const plans = [];
+  /** A Plan or Goal handed in for approval, as host-core stores it. */
+  function propose(sessionId, { kind = "plan", title = "Add login", markdown = "# Steps\n\n1. Write the test", question = "Start with this?" } = {}) {
+    const id = `proposal-${++permissionSequence}`;
+    plans.push({ id, sessionId, kind, title, markdown, question, plan: markdown, turnId: "t", toolCallId: "c", version: 1, status: "pending" });
+    deliver(sessionId, { type: "planning_state", state: "awaiting_approval", kind, proposalId: id, title, question, version: 1 });
+    return id;
   }
   const recorded = new Map();
   const providers = [
@@ -83,7 +118,23 @@ export function desktop({ dataDir } = {}) {
   const host = {
     async call(method, params) {
       if (method === "project.groups.list") return { groups };
+      if (method === "projects.list") return { projects: [] };
+      if (method === "permissions.pending") return { requests: permissions.get(params.sessionId) ?? [] };
+      if (method === "session.containsMessage") return { exists: false, contains: false };
+      if (method === "experts.confirmations.list") return { confirmations };
+      if (method === "plans.pending") return { plans: plans.filter(({ sessionId }) => sessionId === params.sessionId) };
+      if (method === "session.queueList") return { entries: [] };
+      if (method === "session.queuePush") return { entry: { ...params, position: 1, steerAttempted: false, createdAt: new Date().toISOString() } };
+      if (method === "session.queueRemove") return { removed: true };
       if (method === "session.list") return { sessions };
+      if (method === "session.configure") {
+        const { id, ...config } = params;
+        calls.push(["configure", [id, config]]);
+        const session = sessions.find((s) => s.id === id);
+        const { providerId, modelId, thinkingLevel } = config;
+        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
+        return { session };
+      }
       if (method === "providers.list") return { providers };
       if (method === "settings.get") return { imageGeneration: { providerId: "local-ai", modelId: "gpt-image-1" } };
       if (method === "session.get") {
@@ -96,7 +147,7 @@ export function desktop({ dataDir } = {}) {
             messages: [...(params.id === "s-tmp" ? richTranscript : params.id.startsWith("s-new-") ? [] : [
               { id: "m1", role: "user", content: "hello" },
               { id: "m2", role: "assistant", content: "hi there" },
-              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash" },
+              { id: "m3", role: "tool", content: "/secret/path output", toolName: "Bash", toolArgs: { command: "pnpm test" }, toolStatus: "error" },
               { id: "m4", role: "assistant", content: "nested", parentToolCallId: "t1" },
             ]), ...(recorded.get(params.id) ?? [])],
           },
@@ -144,32 +195,56 @@ export function desktop({ dataDir } = {}) {
       throw new Error(`unexpected host call ${method}`);
     },
   };
-  const bridge = {
-    agentHost: {
-      async startTurn(principal, params) {
-        turns.push({ principal, params });
-        if (activeTurns.has(params.sessionId) && params.admission === "reject_if_busy") {
-          throw Object.assign(new Error("busy"), { code: "AGENT_BUSY" });
+  /** What the sidecar does when a turn ends. */
+  function endTurn(sessionId) {
+    const envelope = { sessionId, turnId: activeTurns.get(sessionId), ts: Date.now(), event: { type: "agent_end", messageIds: [] } };
+    activeTurns.delete(sessionId);
+    bridge.ingest(envelope);
+    workspace.ingest(envelope);
+    racpHost.observeEvent(IPC.event.agentMessage, envelope);
+  }
+  /** The shipped Agent Host over a runtime that only records what it was asked to do. */
+  function agentHostBridge() {
+    let started = 0;
+    const live = createAgentHostBridge({
+      channels: IPC.invoke, getHost: () => host, log: () => {}, isSessionBusy: (sessionId) => activeTurns.has(sessionId),
+      async invoke(channel, [request]) {
+        if (channel === IPC.invoke.agentPrompt) {
+          const turnId = `run-turn-${++started}`;
+          prompts.push(request);
+          activeTurns.set(request.sessionId, turnId);
+          const envelope = { sessionId: request.sessionId, turnId, ts: Date.now(), event: { type: "agent_start" } };
+          live.ingest(envelope);
+          workspace.ingest(envelope);
+          return { accepted: true, turnId };
         }
-        const id = `turn-${turns.length}`;
-        turns.at(-1).runtimeId = `run-${id}`;
-        if (activeTurns.has(params.sessionId)) queue.set(params.sessionId, [...(queue.get(params.sessionId) ?? []), { id, content: params.input.text, attachments: params.input.attachments }]);
-        else activeTurns.set(params.sessionId, `run-${id}`);
-        return { turn: { id } };
+        if (channel === IPC.invoke.agentAbort) {
+          endTurn(request.sessionId);
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.askToolResolve) {
+          answers.push(request);
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.plansResolve) {
+          plans.splice(plans.findIndex(({ id }) => id === request.proposalId), 1);
+          decisions.push(request);
+          return { ok: true };
+        }
+        if (channel === IPC.invoke.toolResolvePermission) return workspaceDeps.invoke("resolveTool", [request]);
+        throw new Error(`unexpected runtime call ${channel}`);
       },
-      activeRuntimeTurnId(sessionId, subject) {
-        const id = activeTurns.get(sessionId);
-        return turns.some((entry) => entry.runtimeId === id && entry.params.sessionId === sessionId && entry.principal.subject === subject) ? id : undefined;
-      },
-    },
-    queue: {
-      list: (sessionId) => queue.get(sessionId) ?? [],
-      async remove(turnId) {
-        for (const [key, entries] of queue) queue.set(key, entries.filter((entry) => entry.id !== turnId));
-      },
-    },
-    pendingInteractiveRequests: async (sessionId) => ({ asks: [], permissions: permissions.get(sessionId) ?? [] }),
-  };
+    });
+    const { agentHost } = live;
+    const startTurn = agentHost.startTurn.bind(agentHost);
+    agentHost.startTurn = async (principal, params) => {
+      const result = await startTurn(principal, params);
+      turns.push({ principal, params });
+      return result;
+    };
+    return live;
+  }
+  const bridge = agentHostBridge();
   const organization = {
     read: () => structuredClone(meta),
     patch(entry) {
@@ -177,11 +252,21 @@ export function desktop({ dataDir } = {}) {
       bucket[entry.key] = { ...(bucket[entry.key] ?? {}), ...entry.patch };
     },
   };
+  // Desktop's own session lock and configuration handler: the lock is not reentrant.
+  const { acquireSessionOperation } = createSessionCoordination({ activeTurns, getMainWindow: () => null, getViewingSessionId: () => null });
+  let configureChannel;
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar: { handle: (_channel, handler) => { configureChannel = handler; } },
+    getHost: () => host, getSidecar: () => null, activeTurns, acquireSessionOperation,
+    plugins: { broadcastEvent() {} }, modeCatalog: { snapshotFor: async () => undefined },
+    sessionCapabilityContext: async () => ({ providers, defaults: {} }), enrichSession: (session) => session,
+  });
   const workspaceDeps = {
     getHost: () => host,
     getBridge: () => bridge,
-    channels: { sessionCreate: "create", sessionConfigure: "configure", sessionRename: "rename", projectGroupRename: "groupRename", agentAbort: "abort", toolResolvePermission: "resolveTool" },
-    acquireSessionOperation: async () => () => {},
+    channels: { sessionRename: "rename", projectGroupRename: "groupRename" },
+    acquireSessionOperation,
+    configureHeldSession,
     readCachedModels: async () => [{ modelId: "retired-chat", discoveryState: "unlisted" }, { modelId: "unconfigured-chat" }],
     // Unpinned sessions run the saved default, Steady; Swift has no reasoning control.
     async readThinkingTarget({ providerId, modelId }) {
@@ -191,28 +276,18 @@ export function desktop({ dataDir } = {}) {
         : { ...target, supportsReasoning: false, supportedThinkingLevels: ["off"], defaultThinkingLevel: null };
     },
     activeTurns,
-    isTurnDispatchable: (sessionId, turnId) => activeTurns.get(sessionId) === turnId,
     async invoke(channel, args) {
+      if (channel === "configure") return configureChannel(...args);
       calls.push([channel, args]);
       if (channel === "create") {
         const id = `s-new-${++created}`;
         sessions.push({ id, title: "", projectPath: args[0].projectPath ?? null, mode: "agent", updatedAt: "2026-11-09" });
         return { session: { id } };
       }
-      if (channel === "configure") {
-        const [id, { providerId, modelId, thinkingLevel }] = args;
-        const session = sessions.find((s) => s.id === id);
-        Object.assign(session, { providerId, modelId, thinkingLevel: thinkingLevel ?? session.thinkingLevel ?? "off" });
-        return { session };
-      }
       if (channel === "rename") {
         const session = sessions.find((s) => s.id === args[0]);
         session.title = args[1];
         return {};
-      }
-      if (channel === "abort") {
-        activeTurns.delete(args[0].sessionId);
-        return { ok: true };
       }
       if (channel === "resolveTool") {
         const [resolution] = args;
@@ -229,12 +304,106 @@ export function desktop({ dataDir } = {}) {
   };
   const workspace = createLanWorkspace({
     ...workspaceDeps,
-    dataDir,
     log: () => {},
     organization,
-    notifyDesktop: (sessionId) => calls.push(["notify", sessionId ?? null]),
+    notifyDesktop: (sessionId) => {
+      calls.push(["notify", sessionId ?? null]);
+      racpHost.observeEvent(IPC.event.sessionsChanged, { sessionId });
+    },
   });
-  return { workspace, workspaceDeps, host, calls, turns, activeTurns, queue, meta, sessions, groups, decisions, requestToolPermission, recorded };
+  const channels = { [IPC.invoke.sessionCreate]: "create", [IPC.invoke.sessionConfigure]: "configure", [IPC.invoke.sessionRename]: "rename" };
+  /** `access` is what the listeners' owner supplies: devices and the page's views. */
+  const logs = [];
+  let real = {};
+  let received = [];
+  /** Desktop handlers by their own channel, for operations the page does not use. */
+  const handlers = { set(next, calls) { real = next; received = calls; } };
+  /** One open tab whose pictures say how often it was used; tests replace its methods. */
+  const browser = {
+    pages: [{ sessionId: "s-a1", tabId: "tab-1", url: "http://localhost:3000/", title: "Local app", isLoading: false, canGoBack: true, canGoForward: false }],
+    used: [],
+    getPages(sessionId) { return this.pages.filter((page) => page.sessionId === sessionId); },
+    async navigate({ url }, sessionId, tabId) { return Object.assign(this.getPages(sessionId).find((page) => page.tabId === tabId), { url }); },
+    async openTab({ url }, sessionId) {
+      const state = { sessionId, tabId: `tab-${this.pages.length + 1}`, url, title: "Opened", isLoading: false, canGoBack: false, canGoForward: false };
+      this.pages.push(state);
+      return { tabId: state.tabId, state };
+    },
+    action(action) { this.used.push([action]); },
+    async cdpCommand(method, params) {
+      if (method === "Page.captureScreenshot") return { data: Buffer.from(this.picture?.() ?? `picture ${this.used.length}`).toString("base64") };
+      if (method === "Runtime.evaluate") return { result: { value: [400, 800] } };
+      this.used.push([method, params]);
+      return {};
+    },
+  };
+  function createRacpHost(access) {
+    const racp = createDesktopRacpHost({
+      ...access, liveVoice, browser, pluginUi, dataDir, version: "1.0.0", browseRoot: dataDir, log: (...entry) => logs.push(entry), getAgentHost: () => bridge.agentHost, getHost: () => host,
+      invoke: async (channel, args) => {
+        if (!real[channel]) return workspaceDeps.invoke(channels[channel], args);
+        received.push([channel, args]);
+        const result = await real[channel](...args);
+        racp.observeInvoke(channel);
+        return result;
+      },
+      sendToRenderer: (channel, payload) => { rendered.push([channel, payload]); racp.observeEvent(channel, payload); },
+    });
+    return racp;
+  }
+  const racpHost = createRacpHost({
+    catalog: workspace.catalog, admitTurn: workspace.admitTurn, projectPath: workspace.projectPath,
+    devices: { list: async () => [], setRoles: async () => {} }, revokeDevice: async () => false,
+    apps: { authenticate: () => null, pair: async () => { throw new Error("not used"); } },
+  });
+  return { browser, racpHost, createRacpHost, bridge, workspace, workspaceDeps, host, calls, turns, prompts, rendered, activeTurns, meta, sessions, groups, decisions, answers, confirmations, requestToolPermission, ask, propose, endTurn, recorded, handlers, logs };
+}
+
+/** The page's RACP client: a browser sends its cookie and Origin by itself. */
+export async function connectPage(t, origin, cookie, { headers = {}, ...options } = {}) {
+  const Socket = class extends WebSocket {
+    constructor(url, protocols) { super(url, protocols, { headers: { Cookie: cookie, Origin: origin, ...headers } }); }
+  };
+  const client = new RacpClient({
+    transport: webSocketTransport({ url: `${origin.replace("http", "ws")}${RACP_WS_PATH}`, WebSocket: Socket }), client: { name: "page", version: "1" }, ...options,
+  });
+  t.after(() => client.close());
+  await client.connect();
+  return client;
+}
+
+let request = 0;
+/** Send a message the way the page does. */
+export async function send(client, sessionId, text, { queue = false, key, ...input } = {}) {
+  const { turn } = await client.call("turn/start", {
+    sessionId, admission: queue ? "queue" : "reject_if_busy", input: { text, ...input },
+    ...(key ? { idempotencyKey: key } : {}), context: { requestId: key ?? `r${++request}` },
+  });
+  return turn.id;
+}
+
+/** The shipped listener over that Desktop, and devices that pair with it. */
+export async function webui(t, { now, assets = new Map(), liveVoice, pluginUi } = {}) {
+  const dataDir = await realpath(await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "lan-webui-")));
+  const fake = desktop({ dataDir, liveVoice, pluginUi });
+  const server = createLanServer({ racp: fake.racpHost, now, assets });
+  const { port } = await server.start("127.0.0.1", 0);
+  const origin = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await server.stop();
+    fake.racpHost.dispose();
+    fake.workspace.dispose();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  async function pair(label = "Phone", roles) {
+    const page = browser(origin);
+    assert.deepEqual(await page.request("POST", "/pair", { code: server.issueCode().value, label }), { status: 200, body: { state: "paired" } });
+    const { id } = server.devices().at(-1);
+    if (roles) server.setRoles(id, roles);
+    await page.signIn();
+    return { id, page, connect: (options) => connectPage(t, origin, page.cookie(), options) };
+  }
+  return { ...fake, dataDir, server, origin, pair };
 }
 
 /** A tiny cookie-keeping browser against the real HTTP listener. */
@@ -243,14 +412,13 @@ export function browser(origin) {
   let csrf = "";
   const cookie = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
   const request = async (method, path, body, extra = {}) => {
-    const multipart = body instanceof FormData;
     const headers = { Accept: "application/json", ...extra };
     if (jar.size) headers.Cookie = cookie();
     if (method === "POST") {
-      if (!multipart) headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = "application/json";
       if (csrf && !("X-CSRF-Token" in extra)) headers["X-CSRF-Token"] = csrf;
     }
-    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? (multipart ? body : JSON.stringify(body ?? {})) : undefined });
+    const response = await fetch(`${origin}${path}`, { method, headers, body: method === "POST" ? JSON.stringify(body ?? {}) : undefined });
     for (const raw of response.headers.getSetCookie()) {
       const [pair] = raw.split(";");
       const [name, value] = pair.split("=");
@@ -262,9 +430,9 @@ export function browser(origin) {
   };
   return {
     request,
-    events: (path, signal) => fetch(`${origin}${path}`, { headers: { Cookie: cookie() }, signal }),
+    cookie,
     async signIn() {
-      const me = await request("GET", "/v1/me");
+      const me = await request("GET", "/session");
       csrf = me.body.csrf;
       return me;
     },

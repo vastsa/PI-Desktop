@@ -1,0 +1,222 @@
+/* Desktop's Settings in a browser: a slim bar, and a phone layout for the rail. */
+.webui-settings {
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-primary);
+}
+
+.webui-settings-bar {
+  display: flex;
+  min-height: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-md);
+}
+
+.webui-settings-back {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--ds-text-primary);
+}
+
+.webui-settings-pages {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: 4px;
+}
+
+.webui-settings-pages a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.webui-settings-pages a[aria-current="page"] {
+  color: var(--ds-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.webui-settings-notice {
+  display: grid;
+  gap: 16px;
+  margin: auto;
+  padding: 24px;
+  justify-items: center;
+  text-align: center;
+}
+
+.webui-settings > .settings-shell-full {
+  height: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+/* Portals live beside the page root; the phone rules reach them through the surface. */
+@media (max-width: 720px) {
+  .webui-settings > .settings-shell-full {
+    flex-direction: column;
+  }
+
+  .webui-settings .settings-nav {
+    width: 100%;
+    flex: 0 0 auto;
+    background: transparent;
+  }
+
+  .webui-settings .settings-nav-top,
+  .webui-settings .settings-nav-group-label {
+    display: none;
+  }
+
+  .webui-settings .settings-nav-scroll,
+  .webui-settings .settings-nav-group {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .webui-settings .settings-nav-scroll {
+    overflow: auto hidden;
+    padding: 4px 16px 10px;
+  }
+
+  .webui-settings .settings-nav-item {
+    width: auto;
+    min-height: 44px;
+    padding: 0 14px;
+    white-space: nowrap;
+  }
+
+  .webui-settings .settings-content {
+    padding: 12px 16px calc(32px + env(safe-area-inset-bottom));
+  }
+
+  .webui-settings .settings-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  /* Three pages do not fit beside the way back. */
+  .webui-settings-bar {
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+
+  .webui-settings-pages {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    overflow: auto hidden;
+    white-space: nowrap;
+  }
+
+  .webui-settings-pages a {
+    padding: 0 8px;
+  }
+
+  .webui-settings .page-frame {
+    padding: 12px 16px calc(32px + env(safe-area-inset-bottom));
+  }
+
+  /* A lone switch fits beside its title. */
+  .webui-settings .settings-row:has([role="switch"]) {
+    flex-flow: row nowrap;
+    align-items: center;
+  }
+
+  .webui-settings .settings-row:has([role="switch"]) > .settings-row-copy {
+    flex: 1;
+  }
+
+  .webui-settings .settings-row:has([role="switch"]) > .settings-row-control {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  /* iOS zooms the page on focus below 16px. */
+  :root[data-surface="webui-settings"] :is(input, select, textarea) {
+    font-size: var(--text-lg);
+  }
+
+  :root[data-surface="webui-settings"] .overlay {
+    padding: 8px;
+  }
+
+  :root[data-surface="webui-settings"] .dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 16px);
+  }
+}
+
+.webui-project-actions,
+.webui-project-clone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.webui-project-clone .field-input {
+  flex: 1 1 180px;
+}
+
+.webui-voice {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 16px calc(env(safe-area-inset-bottom) + 24px);
+  overflow: auto;
+}
+
+.webui-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: auto 0 0;
+  font-size: var(--text-lg);
+}
+
+.webui-voice-note {
+  max-width: 480px;
+  margin: 0;
+  color: var(--ds-text-secondary);
+  text-align: center;
+}
+
+.webui-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.webui-voice button,
+.webui-voice-target {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
+
+.webui-voice-transcript {
+  width: min(100%, 640px);
+  user-select: text;
+}
+
+.webui-voice-transcript [data-role="user"] {
+  color: var(--ds-text-secondary);
+}
+
+.webui-voice > :last-child {
+  margin-bottom: auto;
+}

@@ -15,6 +15,8 @@ import {
   PLUGIN_PANEL_LOCALE_ARGUMENT_PREFIX,
   PLUGIN_PANEL_WINDOW_CONTROL_CHANNEL,
   PLUGIN_PANEL_WINDOW_STATE_CHANNEL,
+  resolvePluginPanelChromeLabels,
+  type PluginPanelChromeLabels,
   type PluginPanelWindowControlAction,
   type PluginPanelTheme,
 } from "../shared/plugin-panel-chrome";
@@ -56,9 +58,7 @@ if (composerFileLines) {
   }, true);
   window.addEventListener("dragend", () => { composerDragStart = undefined; }, true);
 }
-// A bridge call made directly from a trusted input handler is a user action
-// the host may use to bring the main window forward. The window closes once
-// the event's task ends, so timers and answer callbacks stay background work.
+// Only the trusted input task may request focus or move a view.
 let gestureResetTimer: ReturnType<typeof setTimeout> | null = null;
 const userGesture = createPluginUserGestureState((reset) => {
   if (gestureResetTimer !== null) clearTimeout(gestureResetTimer);
@@ -76,6 +76,18 @@ for (const type of PLUGIN_USER_GESTURE_EVENTS) {
 }
 const isGestureActive = () => userGesture.active();
 
+// One append per trusted click dispatch. Do not reuse the broader gesture
+// window (which includes keys, pointerdown and a timer) for draft mutations.
+let referenceClick: MouseEvent | undefined;
+window.addEventListener("click", (event) => {
+  referenceClick = event.isTrusted && event.button === 0 ? event : undefined;
+}, true);
+function consumeReferenceClick(): boolean {
+  const click = referenceClick;
+  referenceClick = undefined;
+  return !!click?.isTrusted && !!click.eventPhase;
+}
+
 const bridge = {
   ...(composerFileLines ? {
     capabilities: { composerFileLines: true },
@@ -92,7 +104,8 @@ const bridge = {
   } : {}),
   ...pluginViewTransport,
   invoke: (channel: string, payload?: Record<string, unknown>) =>
-    pluginViewTransport.invoke(channel, payload, isGestureActive()),
+    pluginViewTransport.invoke(channel, payload,
+      channel === "composer.appendReference" ? consumeReferenceClick() : isGestureActive()),
   send: (channel: string, payload?: Record<string, unknown>) =>
     pluginViewTransport.send(channel, payload, isGestureActive()),
   on: (event: string, handler: (...args: unknown[]) => void) => {
@@ -142,15 +155,6 @@ window.addEventListener(
   },
   true,
 );
-
-type ChromeLabels = {
-  toolbar: string;
-  minimize: string;
-  maximize: string;
-  restore: string;
-  close: string;
-  safeArea: string;
-};
 
 function isDevelopmentPanel(): boolean {
   return process.argv.includes("--pi-plugin-panel-development=1");
@@ -552,110 +556,19 @@ function installWidgetDragMap(dragRegion: HTMLElement): void {
  * `view` — before page scripts run, so CSS can branch on it without a bridge
  * round trip.
  */
+let detachedView = process.argv.includes("--pi-plugin-initial-panel");
+ipcRenderer.on("pi-plugin-panel-event:view:placement", (_, layout) => {
+  if (!isEmbeddedPanel()) return;
+  detachedView = layout?.placement === "detached";
+  publishPanelShape();
+});
 function publishPanelShape(): void {
-  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() ? "view" : "panel";
+  const shape = isWidgetPanel() ? "widget" : isEmbeddedPanel() && !detachedView ? "view" : "panel";
   document.documentElement?.setAttribute("data-pi-plugin-panel-shape", shape);
 }
 
-function chromeLabels(input = panelLocale()): ChromeLabels {
-  const locale = input.replaceAll("_", "-").toLowerCase();
-  const traditionalChinese =
-    locale === "zh-tw" ||
-    locale.startsWith("zh-tw-") ||
-    locale === "zh-hant" ||
-    locale.startsWith("zh-hant-") ||
-    locale === "zh-hk" ||
-    locale.startsWith("zh-hk-") ||
-    locale === "zh-mo" ||
-    locale.startsWith("zh-mo-");
-  if (traditionalChinese) {
-    return {
-      toolbar: "外掛面板視窗控制項",
-      minimize: "最小化",
-      maximize: "最大化",
-      restore: "還原",
-      close: "關閉",
-      safeArea: "開發提示 · 頂部 46px 為拖曳區",
-    };
-  }
-  if (locale.startsWith("ko")) {
-    return {
-      toolbar: "플러그인 패널 창 컨트롤",
-      minimize: "최소화",
-      maximize: "최대화",
-      restore: "복원",
-      close: "닫기",
-      safeArea: "개발 안내 · 상단 46px는 드래그 전용",
-    };
-  }
-  if (locale.startsWith("tr")) {
-    return {
-      toolbar: "Eklenti paneli pencere denetimleri",
-      minimize: "Küçült",
-      maximize: "Büyüt",
-      restore: "Geri yükle",
-      close: "Kapat",
-      safeArea: "Geliştirici ipucu · üst 46 piksel yalnızca sürükleme alanıdır",
-    };
-  }
-  if (locale.startsWith("de")) {
-    return {
-      toolbar: "Plugin-Panel-Fenstersteuerung",
-      minimize: "Minimieren",
-      maximize: "Maximieren",
-      restore: "Wiederherstellen",
-      close: "Schließen",
-      safeArea: "Entwicklerhinweis · die oberen 46 px dienen nur zum Ziehen",
-    };
-  }
-  if (locale.startsWith("es")) {
-    return {
-      toolbar: "Controles de ventana del panel del complemento",
-      minimize: "Minimizar",
-      maximize: "Maximizar",
-      restore: "Restaurar",
-      close: "Cerrar",
-      safeArea: "Aviso de desarrollo · los 46 px superiores son solo para arrastrar",
-    };
-  }
-  if (locale.startsWith("fr")) {
-    return {
-      toolbar: "Contrôles de fenêtre du panneau du plugin",
-      minimize: "Réduire",
-      maximize: "Agrandir",
-      restore: "Restaurer",
-      close: "Fermer",
-      safeArea: "Indication de développement · les 46 px supérieurs servent uniquement au déplacement",
-    };
-  }
-  if (locale.startsWith("pt")) {
-    return {
-      toolbar: "Controles de janela do painel do plugin",
-      minimize: "Minimizar",
-      maximize: "Maximizar",
-      restore: "Restaurar",
-      close: "Fechar",
-      safeArea: "Dica de desenvolvimento · os 46px superiores são apenas para arrastar",
-    };
-  }
-  if (locale.startsWith("zh")) {
-    return {
-      toolbar: "插件面板窗口控制",
-      minimize: "最小化",
-      maximize: "最大化",
-      restore: "还原",
-      close: "关闭",
-      safeArea: "开发提示 · 顶部 46px 为拖拽区",
-    };
-  }
-  return {
-    toolbar: "Plugin panel window controls",
-    minimize: "Minimize",
-    maximize: "Maximize",
-    restore: "Restore",
-    close: "Close",
-    safeArea: "Dev hint · top 46px is drag-only",
-  };
+function chromeLabels(input = panelLocale()): PluginPanelChromeLabels {
+  return resolvePluginPanelChromeLabels(input);
 }
 
 function createControlButton(

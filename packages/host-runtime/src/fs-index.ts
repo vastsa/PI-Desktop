@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   fuzzyMatchPath,
   selectBestMatches,
@@ -224,8 +224,151 @@ function slotFor(root: string): Promise<CacheSlot> {
   return build;
 }
 
-export async function getWorkspaceFileIndex(root: string): Promise<FsIndexResult> {
-  return (await slotFor(root)).index;
+export type WorkspaceIndexRoot = {
+  path: string;
+  name?: string;
+  primary?: boolean;
+};
+
+export type WorkspaceIndexTarget = string | readonly WorkspaceIndexRoot[];
+
+type NormalizedIndexRoot = {
+  path: string;
+  name: string;
+  primary: boolean;
+};
+
+function pathSegments(rootPath: string): string[] {
+  return rootPath.replaceAll("\\", "/").split("/").filter(Boolean);
+}
+
+function defaultRootName(rootPath: string): string {
+  return pathSegments(rootPath).at(-1) ?? rootPath;
+}
+
+function normalizeRoots(target: WorkspaceIndexTarget): NormalizedIndexRoot[] {
+  if (typeof target === "string") {
+    const trimmed = target.trim();
+    return trimmed ? [{ path: trimmed, name: defaultRootName(trimmed), primary: true }] : [];
+  }
+  const seen = new Set<string>();
+  const list: NormalizedIndexRoot[] = [];
+  for (const item of target) {
+    const trimmed = String(item?.path ?? "").trim();
+    if (!trimmed) continue;
+    const key = resolve(trimmed);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rawName = String(item?.name ?? "").trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+    list.push({
+      path: trimmed,
+      name: rawName || defaultRootName(trimmed),
+      primary: item.primary === true,
+    });
+  }
+  if (list.length === 0) return [];
+  const primaryIndex = list.findIndex((root) => root.primary);
+  if (primaryIndex < 0) {
+    list[0]!.primary = true;
+  } else if (primaryIndex > 0) {
+    const [primary] = list.splice(primaryIndex, 1);
+    list.unshift(primary!);
+  }
+  for (let i = 1; i < list.length; i += 1) list[i]!.primary = false;
+  return list;
+}
+
+/**
+ * Assign a unique POSIX prefix to each non-primary folder so sibling folders
+ * with the same basename remain distinguishable in `@` results.
+ */
+function secondaryPrefixes(secondaries: readonly NormalizedIndexRoot[]): string[] {
+  const labels = secondaries.map((root) => root.name);
+  const segs = secondaries.map((root) => pathSegments(root.path));
+  const extra = secondaries.map(() => 0);
+  const fold = (label: string) =>
+    process.platform === "win32" || process.platform === "darwin" ? label.toLowerCase() : label;
+
+  for (let round = 0; round < 6; round += 1) {
+    const counts = new Map<string, number>();
+    for (const label of labels) {
+      const key = fold(label);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let progressed = false;
+    for (let i = 0; i < labels.length; i += 1) {
+      if ((counts.get(fold(labels[i]!)) ?? 0) <= 1) continue;
+      const parts = segs[i]!;
+      const nextExtra = extra[i]! + 1;
+      if (parts.length > nextExtra) {
+        extra[i] = nextExtra;
+        labels[i] = parts.slice(-(nextExtra + 1)).join("/");
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+
+  const used = new Map<string, number>();
+  return labels.map((label) => {
+    const key = fold(label);
+    const seen = (used.get(key) ?? 0) + 1;
+    used.set(key, seen);
+    return seen === 1 ? label : `${label} (${seen})`;
+  });
+}
+
+function mapRootEntry(
+  root: NormalizedIndexRoot,
+  prefix: string | null,
+  entry: FsIndexEntry,
+): FsIndexEntry {
+  if (!prefix) return entry;
+  return {
+    path: `${prefix}/${entry.path}`,
+    kind: entry.kind,
+    absolutePath: join(root.path, ...entry.path.split("/")),
+  };
+}
+
+export async function getWorkspaceFileIndex(target: WorkspaceIndexTarget): Promise<FsIndexResult> {
+  const roots = normalizeRoots(target);
+  if (roots.length === 0) return { entries: [], truncated: false };
+  if (roots.length === 1) return (await slotFor(roots[0]!.path)).index;
+
+  const prefixes = [null, ...secondaryPrefixes(roots.slice(1))];
+  const slots = await Promise.all(roots.map((root) => slotFor(root.path)));
+  const combined: Array<{ entry: FsIndexEntry; ownDepth: number; rootOrder: number }> = [];
+  let truncated = false;
+
+  for (let i = 0; i < roots.length; i += 1) {
+    const root = roots[i]!;
+    const prefix = prefixes[i] ?? null;
+    const slot = slots[i]!;
+    if (slot.index.truncated) truncated = true;
+    for (const entry of slot.index.entries) {
+      combined.push({
+        entry: mapRootEntry(root, prefix, entry),
+        ownDepth: depth(entry.path),
+        rootOrder: i,
+      });
+    }
+  }
+
+  combined.sort((a, b) => {
+    if (a.ownDepth !== b.ownDepth) return a.ownDepth - b.ownDepth;
+    if (a.rootOrder !== b.rootOrder) return a.rootOrder - b.rootOrder;
+    return a.entry.path.localeCompare(b.entry.path);
+  });
+
+  if (combined.length > FS_INDEX_MAX_ENTRIES) {
+    truncated = true;
+    return {
+      entries: combined.slice(0, FS_INDEX_MAX_ENTRIES).map((item) => item.entry),
+      truncated,
+    };
+  }
+  return { entries: combined.map((item) => item.entry), truncated };
 }
 
 /** Search and chat references need the listing beyond the composer's snapshot. */
@@ -247,18 +390,41 @@ export async function getWorkspaceFileListing(root: string): Promise<Listing> {
  * (#1781). A listing from the snapshot-sized walk is deepened once per slot.
  */
 export async function searchWorkspaceFiles(
-  root: string,
+  target: WorkspaceIndexTarget,
   query: string,
   limit = FS_SEARCH_MAX_RESULTS,
 ): Promise<FsIndexResult> {
   const needle = query.trim().slice(0, FS_SEARCH_MAX_QUERY);
   if (!needle) return { entries: [], truncated: false };
-  const listing = await getWorkspaceFileListing(root);
-  const best = selectBestMatches(matchEntries(listing.entries, needle), limit, (hit) => ({
+  const roots = normalizeRoots(target);
+  if (roots.length === 0) return { entries: [], truncated: false };
+  if (roots.length === 1) {
+    const listing = await getWorkspaceFileListing(roots[0]!.path);
+    const best = selectBestMatches(matchEntries(listing.entries, needle), limit, (hit) => ({
+      score: hit.score,
+      text: hit.entry.path,
+    }));
+    return { entries: best.map((hit) => hit.entry), truncated: !listing.complete };
+  }
+
+  const prefixes = [null, ...secondaryPrefixes(roots.slice(1))];
+  const listings = await Promise.all(roots.map((root) => getWorkspaceFileListing(root.path)));
+  const allEntries: FsIndexEntry[] = [];
+  let truncated = false;
+  for (let i = 0; i < roots.length; i += 1) {
+    const root = roots[i]!;
+    const prefix = prefixes[i] ?? null;
+    const listing = listings[i]!;
+    if (!listing.complete) truncated = true;
+    for (const entry of listing.entries) {
+      allEntries.push(mapRootEntry(root, prefix, entry));
+    }
+  }
+  const best = selectBestMatches(matchEntries(allEntries, needle), limit, (hit) => ({
     score: hit.score,
     text: hit.entry.path,
   }));
-  return { entries: best.map((hit) => hit.entry), truncated: !listing.complete };
+  return { entries: best.map((hit) => hit.entry), truncated };
 }
 
 function* matchEntries(

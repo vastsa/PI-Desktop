@@ -243,14 +243,12 @@ test("closeAll cancels an opening adapter before awaiting open and owns cleanup 
   const started = Promise.withResolvers();
   const adapter = fakeAdapter({ sessions: [makeSession("late")] });
   let closes = 0;
-  let disposals = 0;
   adapter.connect = () => { started.resolve(); return connecting.promise; };
   adapter.close = async () => { closes++; connecting.reject(new Error("connect canceled")); };
   const router = createBackendRouter();
   const boot = createRemoteHostsBoot({
     dataDir: dir, encryption: reversibleEncryption(), router, emit: () => undefined,
     clientInfo: { name: "test", version: "0.15.0" }, buildAdapter: () => adapter,
-    tunnels: { close: async () => undefined, dispose: async () => { disposals++; } },
   });
   await boot.registry.upsert({ hostKey: "pending", label: "Pending", url: "wss://pending", deviceToken: "t" });
   const opening = boot.open().then(value => ({ value }), error => ({ error }));
@@ -266,45 +264,79 @@ test("closeAll cancels an opening adapter before awaiting open and owns cleanup 
   assert.equal(canceledAtShutdown, 1, "shutdown must close a connecting adapter immediately");
   assert.ok(result.error, "an interrupted open must reject rather than report success");
   assert.equal(closes, 1, "open failure and closeAll share the same cleanup");
-  assert.equal(disposals, 1, "concurrent closeAll calls share shutdown");
   assert.equal(router.resolveBackend(IPC.invoke.sessionGet, [{ id: makeRemoteSessionId("pending", "late") }]), null);
 });
 
-test("closeAll disposes a pending SSH forward before draining host operations", async () => {
-  const { createSshTunnelManager } = await import("../electron/main/remote/ssh-tunnel.ts");
+test("updateHost renames and moves a paired host while preserving its pinned Noise key", async () => {
   const { dir, cleanup } = await tmpDir();
-  const forwarding = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  let disposed = 0;
-  let forwardCloses = 0;
-  let adapters = 0;
-  const tunnels = createSshTunnelManager({
-    reservePort: async () => 1234,
-    buildTransport: () => ({
-      execWithInput: async () => ({ stdout: 'PI_HOST_READY {"hostId":"fixture","host":"127.0.0.1","port":1234,"version":"0.15.0"}', stderr: "", code: 0 }),
-      forward: () => { started.resolve(); return forwarding.promise; }, dispose: () => { disposed++; },
-    }),
-  });
+  const seenRecords = [];
   const boot = createRemoteHostsBoot({
     dataDir: dir, encryption: reversibleEncryption(), router: createBackendRouter(), emit: () => undefined,
-    clientInfo: { name: "test", version: "0.15.0" }, tunnels,
+    clientInfo: { name: "test", version: "0.15.0" },
+    buildAdapter: (record) => { seenRecords.push(record); return fakeAdapter(); },
+  });
+  await boot.addHost({
+    hostKey: "mac-studio",
+    label: "Studio",
+    url: "ws://192.168.1.10:3712/v1/racp/ws",
+    deviceToken: "tok",
+    metadata: { transport: "direct", deviceId: "dev_1", noise: { hostId: "h_1", hostPublicKey: "pk_1" } },
+  });
+  const updated = await boot.updateHost({ hostKey: "mac-studio", label: "Mac Studio", endpoint: "192.168.1.25:3712" });
+  assert.equal(updated.label, "Mac Studio");
+  assert.equal(updated.url, "ws://192.168.1.25:3712/v1/racp/ws");
+  assert.deepEqual(updated.endpoints, ["ws://192.168.1.25:3712/v1/racp/ws", "ws://192.168.1.10:3712/v1/racp/ws"]);
+  const stored = (await boot.registry.list())[0];
+  assert.deepEqual(stored.metadata?.noise, { hostId: "h_1", hostPublicKey: "pk_1" });
+  assert.equal(seenRecords.at(-1).url, "ws://192.168.1.25:3712/v1/racp/ws");
+  await boot.closeAll();
+  await cleanup();
+});
+
+test("removeHost best-effort revokes device on the remote Host when online", async () => {
+  const { dir, cleanup } = await tmpDir();
+  const adapter = fakeAdapter();
+  adapter.supports = (op) => op === "device/revoke";
+  const boot = createRemoteHostsBoot({
+    dataDir: dir, encryption: reversibleEncryption(), router: createBackendRouter(), emit: () => undefined,
+    clientInfo: { name: "test", version: "0.15.0" }, buildAdapter: () => adapter,
+  });
+  await boot.addHost({
+    hostKey: "box", label: "Box", url: "ws://10.0.0.5:3712/v1/racp/ws", deviceToken: "tok",
+    metadata: { transport: "direct", deviceId: "dev_99" },
+  });
+  await boot.removeHost("box");
+  assert.deepEqual(
+    adapter.requests.filter((entry) => entry.method === "device/revoke").map((entry) => entry.params),
+    [{ deviceId: "dev_99" }],
+  );
+  assert.deepEqual(await boot.list(), []);
+  await boot.closeAll();
+  await cleanup();
+});
+
+test("legacy SSH records stay readable on disk as action-required without opening a socket", async () => {
+  const { dir, cleanup } = await tmpDir();
+  let adapters = 0;
+  const boot = createRemoteHostsBoot({
+    dataDir: dir, encryption: reversibleEncryption(), router: createBackendRouter(), emit: () => undefined,
+    clientInfo: { name: "test", version: "0.15.0" },
     buildAdapter: () => { adapters++; return fakeAdapter(); },
   });
-  const opening = boot.addHost({ hostKey: "pending-ssh", label: "SSH", url: "ws://127.0.0.1:1234/v1/racp/ws", deviceToken: "t",
-    metadata: { transport: "ssh", ssh: { host: "remote.example", remotePort: 1234, version: "0.15.0" } },
-  }).then(value => ({ value }), error => ({ error }));
-  await started.promise;
-  const closing = boot.closeAll();
-  const disposedAtShutdown = disposed;
-  forwarding.resolve({ localPort: 1234, close: async () => { forwardCloses++; } });
-  const result = await opening;
-  await closing;
+  await boot.registry.upsert({
+    hostKey: "old-ssh", label: "Old Linux", url: "ws://127.0.0.1:9443/v1/racp/ws", deviceToken: "tok",
+    metadata: { transport: "ssh", ssh: { host: "old.example", remotePort: 9443, version: "0.25.0" } },
+  });
+  const opened = await boot.open();
+  assert.equal(opened, 0);
+  assert.equal(adapters, 0);
+  const listed = await boot.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].status, "action-required");
+  assert.equal(listed[0].legacySsh, true);
+  assert.equal(listed[0].connected, false);
+  await boot.closeAll();
   await cleanup();
-  assert.equal(disposedAtShutdown, 1, "pending SSH creation must be canceled before waiting on openHost");
-  assert.ok(result.error);
-  assert.equal(adapters, 0, "a late tunnel must not create an adapter after shutdown");
-  assert.equal(forwardCloses, 1);
-  assert.equal(disposed, 1);
 });
 
 test("closeAll closes the adapter without waiting for subscription cleanup to finish", async () => {
@@ -336,50 +368,6 @@ test("closeAll closes the adapter without waiting for subscription cleanup to fi
   assert.equal(canceledAtShutdown, 1);
   assert.equal(closes, 1);
   assert.equal(router.resolveBackend(IPC.invoke.sessionGet, [{ id: makeRemoteSessionId("h", "late") }]), null);
-});
-
-test("bootstrapHost closes its unadopted outcome when shutdown rejects its queued action", async () => {
-  const { dir, cleanup } = await tmpDir();
-  const connecting = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  const completed = Promise.withResolvers();
-  const adapter = fakeAdapter();
-  adapter.connect = () => { started.resolve(); return connecting.promise; };
-  adapter.close = async () => { connecting.reject(new Error("connection closed")); };
-  let forwardCloses = 0;
-  let adoptions = 0;
-  const version = "0.15.0";
-  const forward = { localPort: 1234, close: async () => { forwardCloses++; } };
-  const boot = createRemoteHostsBoot({
-    dataDir: dir, encryption: reversibleEncryption(), router: createBackendRouter(), emit: () => undefined,
-    clientInfo: { name: "test", version }, buildAdapter: () => adapter,
-    log: (_level, message) => { if (message === "ssh bootstrap completed") completed.resolve(); },
-    tunnels: { close: async () => undefined, dispose: async () => undefined, adopt: async () => { adoptions++; } },
-    sshBootstrap: {
-      buildTransport: () => ({
-        exec: async () => ({ code: 0, stdout: "Linux\nx86_64\n", stderr: "" }),
-        execWithInput: async () => ({ code: 0, stderr: "", stdout: `PI_HOST_READY ${JSON.stringify({ hostId: "host", host: "127.0.0.1", port: 1234, version })}\nPI_HOST_PAIRING_TOKEN ${JSON.stringify({ token: "fixture-token", expiresAt: 1893456000000 })}` }),
-        forward: async () => forward, dispose: () => undefined,
-      }),
-      fetchChecksum: async () => `${"a".repeat(64)}  pi-host-${version}-linux-x64.tar.gz`,
-      reservePort: async () => 1234, exchangePairing: async () => "fixture-device-token",
-    },
-  });
-  const previous = boot.addHost({ hostKey: "ssh-remote.example-box", label: "Box", url: "wss://host", deviceToken: "t" }).catch(error => error);
-  await started.promise;
-  const pairing = boot.bootstrapHost({ host: "remote.example", label: "Box" }).then(value => ({ value }), error => ({ error }));
-  await completed.promise;
-  // Let the completed bootstrap hand its outcome to the per-host serial queue.
-  await Promise.resolve();
-  const closing = boot.closeAll();
-  connecting.resolve();
-  await previous;
-  const result = await pairing;
-  await closing;
-  await cleanup();
-  assert.ok(result.error);
-  assert.equal(adoptions, 0);
-  assert.equal(forwardCloses, 1, "a queued action rejected before entry still owns its bootstrap outcome");
 });
 
 test("workspace execution keeps model configuration local and extends only the tool deadline", async () => {

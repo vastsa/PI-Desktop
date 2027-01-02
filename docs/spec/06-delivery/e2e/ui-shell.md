@@ -89,7 +89,17 @@ Status: Automated (unit / component / Electron E2E):
 - Close the entry locally and switch twice: it stays closed there, not elsewhere.
   Close the final entry in A. A fresh same-project C still gets the tab with a
   collapsed dock; a session in another project does not.
-- Automated path: `node scripts/e2e-project-file-manager-tab.mjs`.
+- Expanding C manually shows the default launcher, with File Manager available
+  but not selected. The inactive tab is keyboard reachable; explicitly choosing
+  it selects one existing tab, and collapsing and reopening C restores that
+  selection.
+- A late plugin catalog likewise adds the entry without activating it; this
+  case is covered by the store unit test, not the Electron probe:
+  `node --test apps/desktop/test/project-file-manager-tab.test.mjs`.
+- Updating the local session message count twenty times does not commit the
+  unchanged launcher. Switching the same session to a remote source replaces
+  the local view; an unresolved remote id never displays local tools.
+- Electron path: `node scripts/e2e-project-file-manager-tab.mjs`.
 
 ## E2E-SIDEBAR-upgrade-layout-recovery
 
@@ -691,13 +701,17 @@ Status: Automated (unit / component / Electron E2E):
 
 - **Long-message regression**: Send a log longer than 65,536 characters as
   message text, reopen the saved chat, then Edit and resend with a short
-  clarification. The editor and outgoing request must retain the final log
-  lines, without a display truncation marker. A failed full-history read must
-  show an error without opening a clipped editor; switching chats while the
-  read is pending, including A→B→A with the same retained message array, must
-  not open a stale editor or publish stale history. A fresh Edit after returning
-  must still load the complete text and resend successfully. Automated coverage also
-  preserves attachments and the typed slash-command seed.
+  clarification. Opening the editor hydrates only the targeted prompt via a
+  bounded single-message read (`messageAround`, `messageLimit: 1`, uncapped)
+  without loading or mounting earlier transcript pages, and confirming the edit
+  preserves the active window's `messageStart` / `hasMoreBefore` paging state.
+  The editor and outgoing request must retain the final log lines, without a
+  display truncation marker. A failed canonical-message read must show an error
+  without opening a clipped editor; switching chats while the read is pending,
+  including A→B→A with the same retained message array, must not open a stale
+  editor or publish stale history. A fresh Edit after returning must still load
+  the complete text and resend successfully. Automated coverage also preserves
+  attachments and the typed slash-command seed.
 
 ## E2E-069: Platform-specific sidebar header behavior
 
@@ -1065,6 +1079,8 @@ Status: Automated (unit / component / Electron E2E):
 - **Expected**:
   - Work panel body reads as quiet `#fafafa` inset paper with a white header band.
   - Settings fields, browser URL, segment tracks, and shortcut keycaps use light inset fills; focused fields lift with a neutral ring.
+  - The selected settings row mixes 12% accent into the active navigation
+    token in Oklab, including when a custom theme overrides the base (D684).
   - Toggle on-state keeps a white knob on the near-black track.
   - Hover fills on file-tree/diff/resize ease with shared motion tokens, and the divider matches the sidebar: a 32px centered grip on direct hover/focus, not a full-height hairline; keyboard focus and an in-progress drag use the solid accent.
   - Light dialog scrim is softer than the dark 45% veil (~28% ink).
@@ -1199,6 +1215,11 @@ Status: Automated (unit / component / Electron E2E):
      the Skills toolbar has the same single primary action shape as MCP, with
      the concise New label; the level-specific Import action is available in
      each Skills group header.
+     With `F:\Python\sample_server\` selected, check that the project labels
+     and tooltips read `F:\Python\sample_server\.agents\skills` in Skills and
+     `F:\Python\sample_server\.agents\servers` in MCP. Import into the selected
+     project and verify the original project path reaches the host unchanged.
+     A read-only remote Skills header follows the remote directory's separators.
      On first paint confirm skeleton rows appear; on a later refresh confirm
      the rows already on screen stay and the list dims instead.
   3. Exercise the level filter and the search field. Confirm All / Global /
@@ -2221,9 +2242,13 @@ About. Repeat in English and Simplified Chinese with reduced motion.
   solid theme surfaces without whole-window transparency or a strong artificial
   blur/card treatment. Sidebar collapse/expand, resize, traffic-light placement,
   and drag/no-drag hit regions remain unchanged.
-- **Specs linked**: `04-ux/08-component-spec.md` §1.7, §3.4; decisions-log D304 / D348
+- Keep a project running, add more projects and start a tool while the window
+  is unfocused. Status marks remain visible but still. Refocus to resume on a
+  shared 100 ms grid; reduced motion and settling the tasks stop the loops.
+  Run with both window surfaces. Finite transitions must still finish.
+- **Specs linked**: `04-ux/08-component-spec.md` §1.7, §3.4; `04-ux/07-ui-design-system.md` §8.7; ADR 0332
 - **Milestone**: M6
-- **Status**: Partially automated (`macos-sidebar-vibrancy.test.mjs` source contract); native visual verification Draft
+- **Status**: Partially automated (`window-background.test.mjs`, `macos-opaque-window-surface.test.mjs`, `node scripts/bench-desktop-motion.mjs`); native visual verification Draft
 
 ## US-UI-75 Light message-edit plate
 - Open a populated transcript in light and dark themes and choose Edit on a
@@ -3101,6 +3126,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
   7. Drag the handle wide, double-click it, and confirm the width returns to the
      default 275px. Repeat after a minimum-width drag and on a squeezed window
      where the live cap is the binding bound.
+  8. With populated session groups, compare equal left and right divider
+     gestures. Trace steady movement separately from press and release.
+     Ordinary sidebar previews must avoid shell-wide style recalculation and
+     keep the separator value and visible width in sync at each step.
+  9. Reopen the sidebar after the panel has forced it closed. Drag narrower
+     and press Escape: the panel must give back the previewed space. Maximize
+     the panel and drag again; both columns must fill the window continuously.
 - **Expected**: The handle is discoverable on direct hover/focus without a
   full-height white/accent rail when the sidebar body is hovered, has no native
   window drag or text-selection side effect, and remains anchored to the press
@@ -3125,8 +3157,11 @@ PowerShell-launched fixture; activation must not restore the native outline.
 - **Acceptance**: A (app shell), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Unit/source-contract covered (`sidebar-preferences.test.mjs`,
-  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`); rendered desktop
-  drag and relaunch journey remains pending
+  `sidebar-resize.test.mjs`, `sidebar-resize-math.test.mjs`). Run
+  `node scripts/e2e-three-column-layout.mjs --sidebar-resize` on a built desktop
+  for real pointer, keyboard, width sharing and performance checks. The trace
+  compares style work to the populated shell size, not a machine-specific
+  timing threshold. Full relaunch remains a manual check.
 
 ## E2E-170: Shell titlebars use borderless chrome
 
@@ -3828,11 +3863,13 @@ PowerShell-launched fixture; activation must not restore the native outline.
 
 ## E2E-Recent-sessions-fold
 
-- **Steps:** Start with project and temporary sessions and a legacy setting
-  that disallowed folding. Collapse Recent, reopen it, then reload.
+- **Steps:** Start with project and temporary sessions, no saved sidebar layout,
+  and a legacy setting that disallowed folding. Collapse Recent, reload, then
+  reopen it and reload again.
 - **Expected:** Recent starts expanded with a disclosure. Collapsing removes
-  only its body. Reopening restores its page and rows, the projects below are
-  unaffected, and the fold state is not saved.
+  only its body. Each reload preserves the last fold state on this device,
+  without changing host settings. Reopening restores the rows and leaves the
+  project groups below unaffected.
 
 ## E2E-LAYOUT-sidebar-height
 

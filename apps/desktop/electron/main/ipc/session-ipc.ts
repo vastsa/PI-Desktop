@@ -12,7 +12,6 @@ import {
   isModelConfigImportSource,
   isModeId,
   type ModelConfigImportDraft,
-  type Mode,
   type SessionThinkingLevel,
 } from "@pi-desktop/shared";
 import {
@@ -32,7 +31,7 @@ import { localNativeProjectPaths, searchSessionsAcrossSources } from "../service
 import type { IpcRegistrar } from "./types";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts.js";
 import type { ExpertServices } from "../experts";
-import { validateSessionBaseModeSwitch, validateSessionCreateExpert } from "../experts/expert-launch";
+import { validateSessionCreateExpert } from "../experts/expert-launch";
 
 type RuntimeSession = {
   id?: string;
@@ -640,57 +639,6 @@ export function registerSessionIpc({
     if (openError) throw new Error(openError);
     return { ok: true, path: scratchPath };
   });
-  handle(
-    IPC.invoke.sessionConfigure,
-    async (
-      id: string,
-      config: {
-        mode: Mode;
-        providerId?: string;
-        modelId?: string;
-        thinkingLevel?: SessionThinkingLevel;
-        permissionMode?: "inherit" | "ask" | "accept-edits" | "auto";
-        fastMode?: boolean;
-      },
-    ) => {
-      rejectNativeMutation(id, "configuration");
-      if (!host) throw new Error("host unavailable");
-      const releaseOp = await acquireSessionOperation(id);
-      let result: { session?: RuntimeSession | null };
-      try {
-        await validateSessionBaseModeSwitch({
-          host, registry: getExpertServices?.()?.registry, sessionId: id, nextMode: config.mode, isTurnRunning: activeTurns.has(id),
-        });
-        const modeSnapshot = await modeCatalog.snapshotFor(config.mode);
-        result = await host.call<{ session?: RuntimeSession | null }>("session.configure", { id, ...config, ...(modeSnapshot ? { modeSnapshot } : {}) });
-      } finally {
-        releaseOp();
-      }
-      if (!result.session) return result;
-      await sidecar?.call("agent.invalidateCacheWarming", { sessionId: id }).catch(() => undefined);
-      const { providers, defaults } = await sessionCapabilityContext();
-      const session = enrichSession(result.session, providers, defaults);
-      if (
-        config.providerId !== undefined ||
-        config.modelId !== undefined ||
-        config.thinkingLevel !== undefined
-      ) {
-        const modelKey =
-          session.providerId && session.modelId
-            ? `${session.providerId}/${session.modelId}`
-            : null;
-        plugins.broadcastEvent("session:modelChanged", [
-          {
-            sessionId: id,
-            modelKey,
-            thinkingLevel: session.thinkingLevel,
-          },
-        ]);
-      }
-      return { ...result, session };
-    },
-  );
-
   handle(IPC.invoke.sessionImportScan, async () => {
     const { sessions, truncated } = await scanAllSources();
     scannedImportSessions = new Map(

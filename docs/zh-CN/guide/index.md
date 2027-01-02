@@ -12,6 +12,7 @@ PI-Desktop 是一个本地优先的 AI 编程代理桌面客户端。它让工�
 | 你想了解… | 从这里开始 |
 |---|---|
 | 应用界面长什么样 | [界面截图](/zh-CN/guide/screenshots) |
+| 如何用手机或浏览器操作 | [手机与浏览器](/zh-CN/guide/phone-and-browser) |
 | 如何运行周期任务 | [定时任务](/zh-CN/guide/automations) |
 | 在沙箱中批量调用工具 | [PTC: batch tool calls in a sandbox (English)](/guide/ptc) |
 | 召唤会话专家与运行 Plan/Goal | [会话专家](/zh-CN/guide/session-experts) |

@@ -30,14 +30,14 @@ test("file autocomplete rows show the leaf name with the full relative path", ()
 });
 
 test("accepted files become compact references while folder browsing keeps completion", () => {
-  assert.match(autocomplete, /title=\{item\.entry\.path\}/);
+  assert.match(autocomplete, /title=\{item\.entry\.absolutePath \?\? item\.entry\.path\}/);
   assert.match(autocomplete, /aria-label=\{item\.entry\.path\}/);
   assert.match(
     autocompleteHook,
     /item\.kind === "path" && item\.entry\.kind === "file"/,
   );
   assert.match(autocompleteHook, /\.\.\.applyCompletion\(value, trigger, ""\)/);
-  assert.match(autocompleteHook, /path: item\.entry\.path/);
+  assert.match(autocompleteHook, /path: item\.entry\.absolutePath \?\? item\.entry\.path/);
   assert.match(
     autocompleteHook,
     /formatFileInsert\(item\.entry\.path, item\.entry\.kind\)/,

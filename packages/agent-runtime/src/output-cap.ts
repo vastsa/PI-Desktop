@@ -39,6 +39,7 @@ import {
 } from "@earendil-works/pi-ai/utils/hosted-search";
 import { admitManyImageRequest } from "./image-admission.js";
 import { truncateTextWithMarker } from "./agent-messages.js";
+import { projectResponsesCallIds } from "./tool-call-dedupe.js";
 
 /** Default output budget when a model omits or invalidates `maxTokens`. */
 const FALLBACK_MAX_TOKENS = 8_192;
@@ -372,8 +373,9 @@ export function requestTranscript(
   context: TranscriptContext,
 ): TranscriptContext {
   const transcript = resolveTranscript(context, supportsMidConversationSystemMessages(model));
-  if (model.api !== "anthropic-messages") return transcript;
-  const messages = admitManyImageRequest(transcript.messages);
+  const messages = model.api === "anthropic-messages"
+    ? admitManyImageRequest(transcript.messages)
+    : projectResponsesCallIds(model.api, transcript.messages);
   return messages === transcript.messages ? transcript : { ...transcript, messages };
 }
 

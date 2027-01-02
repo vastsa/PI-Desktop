@@ -1,8 +1,8 @@
 /**
  * Settings-only channels for importing Chrome cookies into the work browser.
  *
- * Every call is pinned to the trusted main window: plugins, plugin views, and
- * the agent have no route to these handlers. Cookie values never leave Main;
+ * Calls come from the trusted main window or an owner's device: plugins, plugin
+ * views, and the agent have no route to these handlers. Cookie values never leave Main;
  * the renderer receives profile names and counts only.
  */
 import { homedir } from "node:os";
@@ -29,14 +29,12 @@ export function registerBrowserCookiesIpc({
   const supported = process.platform === "darwin";
   let running = false;
 
-  registrar.handleWithEvent(IPC.invoke.browserCookiesStatus, async (event): Promise<BrowserCookieImportStatus> => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.browserCookiesStatus, async (): Promise<BrowserCookieImportStatus> => {
     if (!supported) return { supported, profiles: [] };
     return { supported, profiles: await listChromeProfiles(chromeUserDataDir(homedir())) };
   });
 
-  registrar.handleWithEvent(IPC.invoke.browserCookiesImport, async (event, input: unknown): Promise<BrowserCookieImportResult> => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.browserCookiesImport, async (input: unknown): Promise<BrowserCookieImportResult> => {
     if (!supported) throw new Error("Importing Chrome cookies is only supported on macOS.");
     const request = validateBrowserCookieImportRequest(input);
     if (running) throw new Error("A cookie import is already running.");
@@ -55,8 +53,7 @@ export function registerBrowserCookiesIpc({
     }
   });
 
-  registrar.handleWithEvent(IPC.invoke.browserCookiesClear, async (event) => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.browserCookiesClear, async () => {
     const target = session.fromPartition(WORK_BROWSER_PARTITION);
     await target.clearStorageData({ storages: ["cookies"] });
     await target.cookies.flushStore();

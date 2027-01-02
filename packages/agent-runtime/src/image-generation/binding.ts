@@ -22,7 +22,7 @@ export type ImageEndpoint = {
   /** Effective typed model from the host's shared Pi account registry. */
   nativeModel?: ImageModel<ImageApi>;
 };
-export type ImageBinding = { models: Models; model: ImageModel<ImageApi>; accountId?: string };
+export type ImageBinding = { models: Models; model: ImageModel<ImageApi>; accountId?: string; codexImages?: boolean };
 
 /**
  * OpenRouter serves image models on two routes, and Pi's catalog names the one
@@ -94,5 +94,5 @@ export function createImageBinding(endpoint: ImageEndpoint, downloads: ImageDown
         : openAIImagesAdapter(downloads, codexImages ? "codex-json" : "multipart"),
     },
   });
-  return { models, model, accountId: endpoint.providerId };
+  return { models, model, accountId: endpoint.providerId, codexImages };
 }

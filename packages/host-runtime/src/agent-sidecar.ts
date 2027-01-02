@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { COMPUTER_CALL_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS, IMAGE_BATCH_TIMEOUT_MS, imageGenerationPrompts, readNdjsonLines, rpcTimeoutMs, rpcErrorFromWire, rpcErrorToWire } from "@pi-desktop/shared";
 import type { ProcessExitHandler, StderrHandler } from "./host-process.js";
+import { localToolInput, type LocalToolHandler, type LocalToolResult } from "./local-tool-input.js";
 
 // stderr lines kept per sidecar so an unexpected exit can be reported with the
 // process's last words instead of a bare "agent sidecar exited".
@@ -9,21 +10,7 @@ const SIDECAR_STDERR_TAIL_LINES = 40;
 
 export type SidecarNotificationHandler = (method: string, params: unknown) => void;
 
-/** Result shape the sidecar's tool executor expects from tools.execute. */
-export type LocalToolResult = {
-  ok: boolean;
-  content: unknown;
-  isError?: boolean;
-  errorCode?: string;
-};
-
-export type LocalToolHandler = (input: {
-  sessionId: string;
-  toolCallId: string;
-  args: unknown;
-  expertRole?: string;
-  signal: AbortSignal;
-}) => Promise<LocalToolResult>;
+export type { LocalToolHandler, LocalToolResult } from "./local-tool-input.js";
 
 export type ProjectInstructionResolver = (input: {
   sessionId: string;
@@ -683,12 +670,7 @@ export class AgentSidecar {
                   errorCode: "TOOL_DISABLED_IN_PLAN",
                   content: `${toolName} is unavailable in Plan mode.`,
                 }
-              : await this.runLocalTool(localTool, {
-                  sessionId: String(params.sessionId ?? ""),
-                  toolCallId: String(params.toolCallId ?? ""),
-                  args: params.args,
-                  ...(typeof params.expertRole === "string" ? { expertRole: params.expertRole } : {}),
-                }, params);
+              : await this.runLocalTool(localTool, localToolInput(params), params);
           this.writeToChild(
             JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n",
           );

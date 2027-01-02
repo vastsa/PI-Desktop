@@ -10,6 +10,12 @@ const [chatSurface, en, zh] = await Promise.all([
   read("../../../packages/i18n/src/locales/zh-CN/index.ts"),
 ]);
 
+const extractChatSection = (source) => {
+  const match = source.match(/\n  chat: \{[\s\S]*?\n  \},/);
+  assert.ok(match, "expected top-level chat section in locale file");
+  return match[0];
+};
+
 test("temporary empty home has a distinct session state without project actions", () => {
   assert.match(chatSurface, /activeSessionId[\s\S]*sessions\.find/);
   assert.match(
@@ -26,8 +32,10 @@ test("temporary empty home has a distinct session state without project actions"
     chatSurface,
     /heroProject \? \([\s\S]*?\) : isTemporarySession \? \([\s\S]*?temporaryTitleParts/,
   );
-  assert.match(en, /emptyTitleTemporary:/);
-  assert.doesNotMatch(en, /emptySubtitle(?:Temporary)?:/);
-  assert.match(zh, /emptyTitleTemporary:/);
-  assert.doesNotMatch(zh, /emptySubtitle(?:Temporary)?:/);
+  const enChat = extractChatSection(en);
+  const zhChat = extractChatSection(zh);
+  assert.match(enChat, /emptyTitleTemporary:/);
+  assert.doesNotMatch(enChat, /emptySubtitle(?:Temporary)?:/);
+  assert.match(zhChat, /emptyTitleTemporary:/);
+  assert.doesNotMatch(zhChat, /emptySubtitle(?:Temporary)?:/);
 });

@@ -19,6 +19,7 @@ import {
   PLUGIN_LAUNCHER_MAX_WIDTH,
   PLUGIN_LAUNCHER_MIN_CONTENT_HEIGHT,
   PLUGIN_LAUNCHER_MIN_WIDTH,
+  launcherMaterial,
   readLauncherWindowState,
   resolveLauncherBounds,
   writeLauncherWindowState,
@@ -120,12 +121,15 @@ export function createLauncher({
     }
 
     const creation = (async () => {
+      const material = launcherMaterial(process.platform, process.getSystemVersion());
       const window = new BrowserWindow({
         ...pluginLauncherBounds(),
         title: `${APP_NAME} Plugin Launcher`,
         show: false,
         frame: false,
-        transparent: true,
+        transparent: material !== "acrylic",
+        ...(material === "acrylic" ? { backgroundMaterial: "acrylic" as const } : {}),
+        ...(material === "vibrancy" ? { vibrancy: "popover" as const, visualEffectState: "active" as const } : {}),
         backgroundColor: "#00000000",
         // The user drags this panel wider to fit their own grid; the eight
         // columns stay aligned from the minimum width up.
@@ -196,11 +200,12 @@ export function createLauncher({
         if (process.env.ELECTRON_RENDERER_URL) {
           const url = new URL(process.env.ELECTRON_RENDERER_URL);
           url.searchParams.set("surface", "plugin-launcher");
+          url.searchParams.set("material", material);
           await window.loadURL(url.toString());
         } else {
           await window.loadFile(
             join(getModuleDirectory(import.meta.url), "../renderer/index.html"),
-            { query: { surface: "plugin-launcher" } },
+            { query: { surface: "plugin-launcher", material } },
           );
         }
         return window;

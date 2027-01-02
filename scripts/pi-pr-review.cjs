@@ -105,7 +105,7 @@ async function eligible(api, expected) {
     return;
   }
   const needsDocs = names.some((name) =>
-    /^(docs\/|README[^/]*\.md$|AGENTS\.md$|CLAUDE\.md$|packages\/shared\/src\/changelog[^/]*\.ts$|scripts\/check-[^/]*\.mjs$|\.github\/workflows\/docs-check\.yml$)/.test(name));
+    /^(docs\/|README[^/]*\.md$|(?:.*\/)?AGENTS\.md$|CLAUDE\.md$|packages\/shared\/src\/changelog[^/]*\.ts$|scripts\/check-[^/]*\.mjs$|\.github\/workflows\/docs-check\.yml$)/.test(name));
   if (needsDocs && !latest.has(".github/workflows/docs-check.yml")) {
     core.info("Waiting for the documentation workflow.");
     return;

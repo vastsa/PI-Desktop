@@ -5,7 +5,6 @@ import type {
 } from "@pi-desktop/shared";
 import { isRenderableAttachment } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
-import { requestPrompt } from "../../lib/continuation-source";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
   clearSessionPermissions,
@@ -20,7 +19,12 @@ import { withReviewChangeState } from "../../lib/workspace-review";
 import { settleStoppedAssistantMetrics } from "../../lib/context-usage";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "../runtime/session-runtime";
-import { prepareTranscriptAction } from "../runtime/transcript-action";
+import {
+  readBoundedTailRecovery,
+  readEditableUserMessage,
+  resolveRetryPromptRoot,
+  resolveUserCutWindow,
+} from "../runtime/transcript-action";
 import type { StoreAccess } from "./types";
 
 export type TranscriptSliceDependencies = StoreAccess & {
@@ -98,55 +102,39 @@ export function createTranscriptSlice({
 
     retryAssistantMessage: async (messageId) => {
       if (!canEdit()) return;
-      const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId);
-      const state = get();
-      if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return;
-      const index = state.messages.findIndex((message) => message.id === messageId);
-      if (index < 0) return;
-      const target = state.messages[index];
-      if (target.role !== "assistant") return;
-      const root = requestPrompt(state.messages, index);
+      const root = await resolveRetryPromptRoot({ get }, api.getSession, messageId);
       if (!root) return;
       await get().editUserMessage(root.id, root.content, root.attachments);
     },
 
     prepareUserMessageEdit: async (messageId, signal) => {
       if (!canEdit()) return null;
-      const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId, signal);
-      const state = get();
-      if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return null;
-      const message = state.messages.find((candidate) => candidate.id === messageId);
-      return message?.role === "user" && !message.sessionMessage ? message : null;
+      return readEditableUserMessage({ get }, api.getSession, messageId, signal);
     },
 
     editUserMessage: async (messageId, content, attachments) => {
       if (!canEdit()) return false;
-      const prepared = await prepareTranscriptAction({ get, set }, runtime, messageId);
+      const cut = await resolveUserCutWindow({ get }, api.getSession, messageId);
+      if (!cut) return false;
+      const { sessionId, target, kept, window } = cut;
       const state = get();
-      if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return false;
-      const sessionId = state.activeSessionId;
-      if (!sessionId) return false;
+      if (state.activeSessionId !== sessionId || state.isRunning) return false;
       if (state.pendingPlans[sessionId]?.status === "pending") return false;
       const prompt = content.trim();
-      const userIndex = state.messages.findIndex(
-        (message) => message.id === messageId,
-      );
-      if (userIndex < 0 || state.messages[userIndex].role !== "user") return false;
       if (
         !prompt &&
-        !(attachments ?? state.messages[userIndex].attachments)?.length
+        !(attachments ?? target.attachments)?.length
       ) {
         return false;
       }
       const promptAttachments = promptAttachmentsFromMessage(
-        attachments ?? state.messages[userIndex].attachments,
+        attachments ?? target.attachments,
       );
-      const kept = state.messages.slice(0, userIndex);
-      const truncateFromMessageId = state.messages[userIndex].id;
+      const truncateFromMessageId = target.id;
       const optimisticMessage = optimisticUserMessage(
         crypto.randomUUID(),
         prompt,
-        (attachments ?? state.messages[userIndex].attachments ?? [])
+        (attachments ?? target.attachments ?? [])
           // A session reference re-resolves from its link text on send; it is
           // not an optimistic file reference.
           .filter(isRenderableAttachment)
@@ -160,6 +148,19 @@ export function createTranscriptSlice({
 
       set((current) => ({
         messages: [...kept, optimisticMessage],
+        ...(window
+          ? {
+              sessionHistory: {
+                ...current.sessionHistory,
+                [sessionId]: window,
+              },
+            }
+          : {}),
+        ...(current.transcriptViews?.[sessionId]
+          ? {
+              transcriptViews: withoutRecordKey(current.transcriptViews, sessionId),
+            }
+          : {}),
         isRunning: true,
         error: null,
         errorCode: null,
@@ -181,12 +182,20 @@ export function createTranscriptSlice({
         return true;
       } catch (error) {
         try {
-          const detail = await api.getSession(sessionId);
+          const recovered = await readBoundedTailRecovery(api.getSession, sessionId);
           set((current) => ({
             messages:
               current.activeSessionId === sessionId
-                ? detail.session?.messages ?? kept
+                ? recovered?.messages ?? kept
                 : current.messages,
+            ...(current.activeSessionId === sessionId && recovered
+              ? {
+                  sessionHistory: {
+                    ...current.sessionHistory,
+                    [sessionId]: recovered.window,
+                  },
+                }
+              : {}),
             isRunning:
               current.activeSessionId === sessionId ? false : current.isRunning,
             runningSessions: { ...current.runningSessions, [sessionId]: false },

@@ -1,12 +1,11 @@
 import i18n from "i18next";
 import {
-  flattenCatalog,
   isAppLocale,
   resolveLocale,
   type AppLocale,
 } from "@pi-desktop/i18n/locale-info";
 import type { AppSettings } from "@pi-desktop/shared";
-import { loadRendererCatalog } from "./renderer-catalogs.ts";
+import { loadRendererCatalog, rendererNamespaces } from "./renderer-catalogs.ts";
 
 export type AppLanguageSetting = NonNullable<AppSettings["language"]>;
 
@@ -46,13 +45,9 @@ export async function applyAppLanguage(
     if (request !== languageRequest) return;
     const catalog = await loadRendererCatalog(target);
     if (request !== languageRequest) return;
-    i18n.addResourceBundle(
-      target,
-      "translation",
-      flattenCatalog(catalog as unknown as Record<string, unknown>),
-      true,
-      true,
-    );
+    for (const [namespace, bundle] of Object.entries(rendererNamespaces(catalog))) {
+      i18n.addResourceBundle(target, namespace, bundle, true, true);
+    }
     await i18n.changeLanguage(target);
     if (request === languageRequest) document.documentElement.lang = target;
   });

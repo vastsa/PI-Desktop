@@ -222,8 +222,12 @@
   A new recording cancels the timer and its terminal phase starts a fresh
   window. A rejected start does not strand the unload. An active phase at the
   callback or service disposal prevents unloading.
+  With the renderer subscriptions connected to a stub window, a simulated
+  download followed by start and stop delivers the model ID and progress,
+  then the listening and done phases on the shared Dictation event channels.
 - **Coverage:** `apps/desktop/test/voice-service-idle-unload.test.mjs` runs the
-  production `VoiceService` lifecycle with only the runtime and clock mocked.
+  production `VoiceService` lifecycle and renderer subscriptions with a
+  stubbed window, audio runtime and controlled idle clock.
   The separate Linux RSS measurement verifies that `TranscribeModel.dispose()`
   returns memory to the OS and that the existing lazy-load path reloads it.
 - **Specs:** [Live Voice](../../03-runtime/live-voice.md).
@@ -324,7 +328,7 @@
   published Release assets for `PI-Desktop-X.Y.Z-linux-arm64.AppImage`,
   `pi-desktop_X.Y.Z_arm64.deb`, `pi-desktop-X.Y.Z-aarch64.rpm`,
   `PI-Desktop-X.Y.Z-linux-arm64.asar`, and
-  `pi-host-X.Y.Z-linux-arm64.tar.gz` with its `.sha256`. 4) Confirm
+  `aiuo-host-X.Y.Z-linux-arm64.tar.gz` with its `.sha256`. 4) Confirm
   `latest-linux.yml` still lists the x64 AppImage while
   `latest-linux-arm64.yml` lists the arm64 one. 5) Install the arm64 AppImage,
   deb, or rpm on an arm64 Linux machine and launch it.
@@ -442,8 +446,8 @@
   `vastsa/PI-Desktop`; the CNB pipeline at `aixk/Pi-Desktop` listens for
   `api_trigger_mirror`; a GitHub Release tag such as `vX.Y.Z` exists with
   uploaded artifacts.
-- **Steps**: 1) Publish or edit that GitHub Release, or dispatch
-  `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
+- **Steps**: 1) Push a release tag and let `release.yml` finish, edit that
+  GitHub Release, or dispatch `mirror-to-cnb.yml` with the same tag. 2) Inspect the Actions log for the
   resolved tag and the POST to `api.cnb.cool`. 3) Confirm the CNB pipeline
   starts with `MIRROR_TAGS` equal to that tag.
 - **Expected**: The job runs only on `vastsa/PI-Desktop`. Manual dispatch
@@ -800,7 +804,7 @@
 ## E2E-067B: Shipped-locale update notes and full changelog dialog (D164/D345/D349)
 
 - **Preconditions**: The shipped `packages/shared` CHANGELOG contains aligned
-  `en`, `zh-CN`, `zh-TW`, `ko`, and `pt-BR` stable history; product language
+  `en`, `zh-CN`, `zh-TW`, `ko`, `pt-BR`, and `ja` stable history; product language
   can be switched.
   For the compact update path, use a packaged or fixture updater state with a
   catalogued `availableVersion`.
@@ -809,8 +813,8 @@
   and close behavior by close control, Escape, and backdrop. 3) Force or wait
   for update discovery so status is manual `available`, in-app `downloading`,
   or `downloaded`; inspect the ambient banner and Settings Updates row, then
-  reopen Release notes. 4) Switch UI language to zh-CN, then zh-TW, then ko,
-  then pt-BR and re-inspect without invoking a new check. 5) Repeat the compact
+  reopen Release notes. 4) Switch to zh-CN, zh-TW, ko, pt-BR and ja in turn.
+  Re-inspect both views without a new check. 5) Repeat the compact
   update path with a version absent from the catalog.
 - **Expected**: `UpdateState.releaseNotes` is plain multi-line product
   highlights selected by Main from the shipped-locale catalog — never a
@@ -861,13 +865,15 @@
 
 - **Preconditions**: Packaged build. GitHub Releases carries a release tag and a
   newer prerelease tag, each with `latest*.yml` feeds and no `beta*.yml`.
+  The Atom feed also lists a newer beta tag without either platform manifest.
 - **Steps**: 1) Open Settings → Info → Updates and confirm the row reads
   *Preview program* with a *Join the preview program* action. 2) Check for
   updates. 3) Choose *Join the preview program*; read the consent dialog, cancel
   it once, then join by accepting. 4) Inspect the row and the check that
-  follows. 5) Restart the app and reopen Settings → Info. 6) From a newer test
-  build, leave the program and read the leaving dialog. 7) While a download is
-  in flight, join or leave again.
+  follows. 5) Publish the missing `latest*.yml`, check again, then restart the
+  app and reopen Settings → Info. 6) From a newer test build, leave the program
+  and read the leaving dialog. 7) While a download is in flight, join or leave
+  again.
 - **Expected**: The row starts unjoined and the dialog names all three facts —
   test builds arrive first, they share local data with the release version, and
   a migrated data set cannot be rolled back. Cancelling leaves the state
@@ -875,14 +881,21 @@
   with *Leave the preview program*. The release channel keeps
   `allowPrerelease = false`, so only the latest published release is offered.
   The preview channel sets `allowPrerelease = true` with the `beta` provider
-  channel and offers the newest published release, prerelease or release; the
-  missing `beta*.yml` falls back to `latest*.yml` without surfacing an error
-  state. The choice survives the restart. Neither program offers a downgrade:
+  channel. When `beta*.yml` returns 404, it tries the same tag's `latest*.yml`.
+  If both return 404, it continues to the first ready stable or beta release,
+  even when the unfinished tag is a stable release.
+  The next check offers the new beta once its manifest is published. Other
+  request failures and invalid manifests still surface as errors. The choice
+  survives the restart. Neither program offers a downgrade:
   leaving from a newer test build reports up-to-date until the next release. A
   download that was already running when the program changed keeps downloading;
   a check that was in flight is superseded, its download cancelled, and the
   channel's discovery replaces the old notice. No IPC channel is added and the
   renderer still cannot supply a feed URL.
+- **No ready candidates**: With preview enabled, limit the Atom feed to one
+  stable tag and one beta tag. Return 404 for `beta*.yml` and `latest*.yml` on
+  each tag. A manual check fails with `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`;
+  Settings shows an error rather than reporting that the app is up to date.
 - **Specs linked**: `04-ux/09-interaction-patterns.md` §1.9,
   `03-runtime/07-process-model.md`, `05-security/01-security.md`,
   `08-meta/decisions-log.md` (D692), ADR 0022
@@ -1155,7 +1168,7 @@
   snapshot. Invalid or unauthorized writes do not mutate or emit. TodoDock
   renders plain text, separates collapsed progress from the current item,
   uses glyph status marks in a flat expanded list, does not take focus,
-  strikes through completed task text, sweeps a light band across the working
+  strikes through completed task text, pulses the opacity of the working
   step's text only (the header line while collapsed, its row while expanded),
   resets expansion on session changes,
   lists every ordered row with the dock's
@@ -1215,14 +1228,19 @@
 - **Milestone**: M5+
 - **Status**: Documented
 
-## E2E-211: Windows portable ZIP launches after extraction (D603)
+## E2E-211: Windows portable ZIP and standalone EXE (D603)
 
-- **Preconditions**: A Windows x64 tag or `dist:win` package has produced both
-  `PI-Desktop-Setup-<version>.exe` and `PI-Desktop-Portable-<version>.zip` from
-  the shared electron-builder config; a clean user profile is available; the
+- **Preconditions**: The Windows x64 lane produced the NSIS installer, portable
+  ZIP and standalone `PI-Desktop-Portable-<version>.exe`. Verify all three
+  uploads. Check the NSIS app's packaged `piDistribution` is `installed` and
+  the standalone EXE's unpacked `resources/app.asar/package.json` reports
+  `portable`. Repeat the update checks below with the standalone EXE launched
+  from its original location. Use a clean profile for each format; the
   account is a standard user without administrator elevation.
 - **Steps**: 1) Inspect the release directory and `latest.yml`. 2) Extract the
   portable ZIP to a user-writable directory without running the NSIS installer.
+  Before launching it, check that `package.json` inside `resources/app.asar`
+  has `piDistribution: "zip"`, not the installer default `"installed"`.
   3) Launch the extracted `PI-Desktop.exe`. 4) Confirm there is no
   administrator prompt and that the running app has the PI-Desktop icon and
   taskbar entry. 5) Open Settings → Info and confirm Manual is selected by
@@ -1230,7 +1248,7 @@
   restore Manual. 6) Invoke Check for Updates. 7) Confirm Settings → Info offers
   the releases page rather than Restart to update. 8) Quit and relaunch the
   extracted executable.
-- **Expected**: Both Windows artifacts are space-free and uploaded. `latest.yml`
+- **Expected**: All three Windows artifact names are space-free. `latest.yml`
   points at the NSIS installer only. The extracted ZIP app starts without a
   setup wizard or administrator prompt, keeps the normal PI-Desktop taskbar
   identity/icon, uses the existing application data directory, and reports
@@ -1245,8 +1263,11 @@
   ADR 0197 / D603
 - **Acceptance**: Quality (release packaging)
 - **Milestone**: M6+
-- **Status**: Unit/source-contract covered (`auto-update.test.mjs`); native
-  Windows launch remains runner validation (run only in a capable environment when this surface changes)
+- **Status**: Unit/source-contract covered (`auto-update.test.mjs`).
+  `windows-distribution.test.mjs` exercises electron-builder hook resolution
+  with both the repository and desktop workspace roots and verifies actual
+  ASAR update markers. Native Windows packaging and launch remain runner
+  validation (run only in a capable environment when this surface changes)
 
 ## E2E-UPDATE-preference-and-once-only-reminder
 
@@ -1281,7 +1302,9 @@
   cancellation token only after Manual is selected. Switch back to Automatic
   before cancellation finishes and verify the same version downloads again
   after cleanup; late progress/completion from the cancelled transfer must
-  not enable installation.
+  not enable installation. Repeat on Windows with a differential HTTP 206
+  response stalled after the first chunk. The client must close the range
+  without another byte from the server and stage the same release on retry.
   8) After a download completes, switch to Manual and back to Automatic.
   Verify an already-settled download does not block retry, the verified cached
   installer is reused, and Restart to update hands it to the native installer.
@@ -1448,6 +1471,25 @@
   `runtime.test.ts` covers the parent prompt path; `subagent-fallback.test.ts`
   drives the real Pi adapter over local HTTP with two executions and three
   requests; `tool-call-identity.test.ts` covers retained identities after trim.
+
+## E2E-RUNTIME-oversized-responses-call-id
+
+- **Preconditions:** A deterministic local Responses fixture emits tool call
+  ids of 84 characters, with two different ids sharing the same long prefix.
+- **Steps:** Execute two consecutive Read calls and continue from their
+  results; stop the runtime, restore the persisted transcript, and prompt again.
+- **Expected:** Each outgoing Responses `call_id` is at most 64 characters;
+  the calls and outputs remain paired and distinct. The alias stays stable
+  across continuation and restore, the Host journal retains the actual ids,
+  and the restored run does not execute completed tools again. A valid 64
+  character call id keeps its identity, and other API families are unchanged.
+- **Specs:** `03-runtime/02-agent-runtime.md` §5.
+- **Automation:** `pnpm test:e2e:hosted-search --scenario oversized-call-id-live-restore`
+  (also included in the full suite), and `tool-call-identity.test.ts` using
+  the real Responses converters. `plugin-agent-run.test.ts` exercises the
+  stateless plugin agent over loopback SSE; summary coverage confirms tool
+  history is serialized as user text rather than call items. Offline local
+  HTTP, no live credentials.
 
 ## E2E-RUNTIME-system-update-during-tool-call-restore
 

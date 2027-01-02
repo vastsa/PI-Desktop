@@ -20,7 +20,8 @@ pages, and a user may come back to a half-filled form.
 `BrowserHost` records when each page was last used: shown by the user, hidden
 by a switch, or operated on by the agent through the page's trusted session.
 Every agent page call goes through one entry point that counts calls in flight.
-A sweep every minute releases a page only when all of these hold:
+The minute sweep runs only while a loaded page exists. Successful navigation
+or restoration starts it again. A page is released only when all of these hold:
 
 - it is not the selected page;
 - no agent call is in flight on it and its conversation has no running turn;

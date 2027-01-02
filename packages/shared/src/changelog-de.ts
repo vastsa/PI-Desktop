@@ -2,6 +2,27 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Öffne unterstützte Plugin-Editoren in einem eigenen Fenster und docke sie wieder an, ohne deine Änderungen zu verlieren.",
+      "Teste ein Plugin-Design für 15 Sekunden. Bestätige es, um es zu behalten, sonst kehrt das bisherige Design automatisch zurück.",
+      "Füge den Sitzungslink aus einem anderen lokalen Projekt in deine Nachricht ein, um einen Gesprächsausschnitt zu teilen.",
+      "Sieh dir einen Skill vor dem Import an und weise ihn einem einzelnen benutzerdefinierten Subagenten zu. Andere Rollen erben ihn nicht.",
+      "Verwalte Modelle und ändere die Einstellungen für Gespräche und Verhalten in einem gekoppelten Browser mit Vollzugriff.",
+      "Erledige mehr im gekoppelten Browser: Pläne prüfen, Projekte, geplante Aufgaben und Plugins verwalten und den integrierten Browser des Computers nutzen.",
+      "Verbindungen zum Browser und zu Remote-Hosts werden nach dem Ruhezustand oder einem Netzwerkwechsel automatisch wiederhergestellt.",
+      "Drücke bei leerem Eingabefeld Alt+Enter (Option+Enter auf dem Mac), um die erste normale Nachricht in der Warteschlange zu senden.",
+      "Remote-Hosts sind nicht mehr experimentell: Kopple ein weiteres PI-Desktop oder aiuo-host direkt über verschlüsseltes RACP in den neu gestalteten Remote-Host-Einstellungen.",
+      "Die WebUI nutzt mit der Maus die kompakte Desktop-Dichte, bewahrt Entwürfe auf dem Smartphone mit Touch-Gesten und rendert Sitzungsbilder, LaTeX-Formeln, Fußnoten und hervorgehobenen Code.",
+      "Alt+Space findet Windows-Apps über lokalisierte Namen, Pinyin und Dateinamen mit schärferen Symbolen, bis zu 64 angehefteten Einträgen und einem mattierten Hintergrund unter Windows und macOS.",
+      "Wähle bei unterstützten Modellen Bildgröße, Qualität, Hintergrund oder Format und sieh bei Fehlern bereinigte Fehlermeldungen des Anbieters.",
+      "Wähle 日本語 unter Einstellungen → Erscheinungsbild → Sprache für eine japanische Oberfläche samt Versionshinweisen, einschließlich automatischer Erkennung auf japanischen Systemen.",
+      "Menüs, Hover-Karten und aktive Sitzungen von Sitzungsexperten folgen jetzt der App-Sprache, sobald Übersetzungen vorhanden sind, und aktualisieren sich beim Sprachwechsel sofort.",
+      "Scrolle oder drücke Pfeil-nach-unten über die ersten 50 @-Dateitreffer hinaus, um weitere Ergebnisse in vollständigen lokalen Arbeitsbereichen nachzuladen; klarere Hinweise bei nur für offizielle Clients zugelassenen API-Schlüsseln und Bild-Download-Fehlern, und geteilte Dateimanager-Tabs bleiben bis zur Auswahl inaktiv.",
+      "Das Ersetzen eines vorhandenen Projektordners erzeugt keine Duplikate mehr, die @-Dateivervollständigung indiziert und durchsucht nun alle Ordner einer Projektgruppe, und Downloads generierter Bild-URLs folgen System-, benutzerdefinierten und PAC-Proxy-Routen.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

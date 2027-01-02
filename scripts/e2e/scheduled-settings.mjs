@@ -29,10 +29,13 @@ export async function verifyScheduledModule({ task, invoke, evaluate, click, fil
   await evaluate(`document.querySelector('${recent}').click()`);
   await waitFor(async () => (await recentExpanded()) === "false", 5000, "fold recent sessions");
   assert.equal(await evaluate(`!!document.querySelector('.sidebar-standalone-sessions .sidebar-session-group-body')`), false);
+  const previousDocument = await evaluate("performance.timeOrigin");
   await send("Page.reload");
-  await waitFor(() => evaluate(`!!document.querySelector('[data-nav="settings"]') && !document.querySelector('.startup-splash')`), 30_000, "renderer reload with saved settings");
+  await waitFor(() => evaluate(`performance.timeOrigin !== ${previousDocument} &&
+    !!document.querySelector('[data-nav="settings"]') && !!document.querySelector('${recent}') &&
+    !document.querySelector('.startup-splash')`), 30_000, "renderer reload with saved settings");
   await evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
-  assert.equal(await recentExpanded(), "true", "recent sessions reopen after a reload");
+  assert.equal(await recentExpanded(), "false", "recent sessions stay folded after a reload");
   assert.equal(await evaluate(`!!document.querySelector('[data-nav="scheduled"]')`), false);
   assert.deepEqual(await invoke("scheduledList"), tasks);
   assert.deepEqual(await invoke("scheduledListRuns"), history);

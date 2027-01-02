@@ -52,7 +52,7 @@ export function ProjectsPage() {
   const openProject = useAppStore((s) => s.openProject);
   const activateProject = useAppStore((s) => s.activateProject);
   const clearProject = useAppStore((s) => s.clearProject);
-  const renameProject = useAppStore((s) => s.renameProject);
+  const applyEditedProjectGroup = useAppStore((s) => s.applyEditedProjectGroup);
   const toggleProjectPinned = useAppStore((s) => s.toggleProjectPinned);
   const archiveProject = useAppStore((s) => s.archiveProject);
   const restoreProject = useAppStore((s) => s.restoreProject);
@@ -673,14 +673,15 @@ export function ProjectsPage() {
           project={editProjectFor}
           onClose={() => setEditProjectFor(null)}
           onSaved={(group) => {
-            renameProject(group.primaryPath, group.name);
-            // Promoting another folder to primary moves the group's identity,
-            // while the row that is still open keeps the same display name.
+            const previousPath = editProjectFor.path;
+            void applyEditedProjectGroup(previousPath, group);
+            setRecents(loadRecentProjects());
             if (
-              normalizeProjectPath(editProjectFor.path) !==
-              normalizeProjectPath(group.primaryPath)
+              openPath &&
+              normalizeProjectPath(openPath) === normalizeProjectPath(previousPath) &&
+              normalizeProjectPath(previousPath) !== normalizeProjectPath(group.primaryPath)
             ) {
-              renameProject(editProjectFor.path, group.name);
+              setOpenPath(group.primaryPath);
             }
             const savedRootKeys = new Set(
               group.roots.map((root) => normalizeProjectPath(root.path)),

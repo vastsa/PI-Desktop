@@ -8,8 +8,9 @@ use crate::agent_capabilities::CapabilityLevel;
 use crate::mcp_servers::McpServerInput;
 use crate::providers::{self, ProviderCreateInput, ProviderUpdateInput};
 use crate::state::AppState;
+use crate::timestamps::{parse_utc, utc_now, utc_string};
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -41,6 +42,8 @@ mod coordinator;
 mod handlers;
 #[path = "engine_history.rs"]
 mod history;
+#[path = "pending.rs"]
+mod pending;
 #[path = "progress.rs"]
 mod progress;
 #[path = "engine_remote.rs"]
@@ -56,6 +59,8 @@ pub(crate) use handlers::{
     approve, change_password, configure, disconnect, get_state, list_history, map_project, pause,
     reject, restore, test, unlock,
 };
+pub(crate) use pending::PendingCache;
+use pending::{clear_pending, load_pending, store_pending};
 use progress::{NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver};
 use remote::next_head;
 use remote::{
@@ -522,7 +527,7 @@ fn build_pending(
             version: 1,
             revision_id: remote_revision_id.to_string(),
             parents: vec![],
-            created_at: Utc::now().to_rfc3339(),
+            created_at: utc_now(),
             entities: merged.entities.clone(),
             resource_ids: resources.keys().cloned().collect(),
         },
@@ -549,7 +554,7 @@ fn public_pending(bundle: Option<&PendingBundle>) -> Vec<PublicPendingApproval> 
                     label: item.entity.label.clone(),
                     reason: item.reason.clone(),
                     digest: item.entity.digest.clone(),
-                    created_at: Utc::now().to_rfc3339(),
+                    created_at: utc_now(),
                     mapping_key: item.entity.root_mapping_key().or_else(|| {
                         item.entity
                             .payload
@@ -799,52 +804,12 @@ fn clear_error(config: &mut StoredConfig) {
     config.next_retry_at = None;
 }
 
-fn retry_deadline(config: &StoredConfig) -> Option<chrono::DateTime<Utc>> {
-    config
-        .next_retry_at
-        .as_deref()
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
+fn retry_deadline(config: &StoredConfig) -> Option<Timestamp> {
+    config.next_retry_at.as_deref().and_then(parse_utc)
 }
 
 fn load_base(st: &AppState, key: &VaultKey) -> Result<Option<RevisionManifest>> {
     Ok(baseline::load(st, key)?.map(|baseline| baseline.shared))
-}
-
-fn load_pending(st: &AppState, key: &VaultKey) -> Result<Option<PendingBundle>> {
-    let pending: Option<PendingBundle> =
-        load_encrypted(st, key, "local-pending", &local_path(st, "pending.bin")?)?;
-    Ok(pending.map(|mut bundle| {
-        domains::retain_supported_entities(&mut bundle.manifest);
-        if let Some(local) = &mut bundle.local_before {
-            domains::retain_supported_entities(local);
-        }
-        bundle
-            .approvals
-            .retain(|item| domains::adapter_for(&item.entity.domain).is_some());
-        bundle
-            .conflicts
-            .retain(|item| domains::adapter_for(&item.domain).is_some());
-        bundle
-    }))
-}
-
-fn store_pending(st: &AppState, key: &VaultKey, pending: &PendingBundle) -> Result<()> {
-    persist_encrypted(
-        st,
-        key,
-        "local-pending",
-        &local_path(st, "pending.bin")?,
-        pending,
-    )
-}
-
-fn clear_pending(st: &AppState) -> Result<()> {
-    let path = local_path(st, "pending.bin")?;
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    Ok(())
 }
 
 fn recovery_path(st: &AppState, filename: &str) -> Result<PathBuf> {
@@ -870,7 +835,7 @@ fn create_recovery_point(
     let point = RecoveryPoint {
         format: "pi-desktop-config-recovery".into(),
         version: 1,
-        created_at: Utc::now().to_rfc3339(),
+        created_at: utc_now(),
         base,
         snapshot,
     };

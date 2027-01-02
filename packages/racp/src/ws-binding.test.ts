@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { RACP_WS_SUBPROTOCOL } from "@pi-desktop/shared";
 
-import { RacpClient } from "./client.js";
+import { RacpClient } from "@pi-desktop/racp-client";
 import { OWNER_TOKEN, harness } from "./test-harness.js";
 import { bindRacpWebSocket, wsClientTransport } from "./ws-binding.js";
 
