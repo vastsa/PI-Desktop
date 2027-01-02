@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -242,6 +244,68 @@ test("a stdio server that cannot start fails the handshake, not the process", as
   const failure = audits.find((entry) => entry.api === "plugin.mcp.connect" && entry.ok === false);
   assert.equal(failure.serverId, "stub");
   assert.match(String(failure.message), /exited with code/);
+});
+
+test("a missing spawn working directory is reported as such, not as a missing command (#3351)", async () => {
+  const missingRoot = join(tmpdir(), "pi-mcp-missing-cwd-" + process.pid + "-" + Date.now());
+  const audits = [];
+  const client = new McpServerClient({
+    pluginId: "com.example.mcp",
+    rootPath: missingRoot,
+    server: { id: "stub", transport: "stdio", command: "node", args: ["--version"] },
+    values: {},
+    audit: (entry) => audits.push(entry),
+    connectTimeoutMs: 5_000,
+  });
+  await assert.rejects(client.connect(), (error) => {
+    assert.match(error.message, /working directory not found/);
+    assert.ok(error.message.includes(missingRoot));
+    assert.doesNotMatch(error.message, /command not found/);
+    return true;
+  });
+  assert.equal(client.isConnected(), false);
+  const failure = audits.find((entry) => entry.api === "plugin.mcp.connect" && entry.ok === false);
+  assert.match(String(failure.message), /working directory not found/);
+});
+
+test("a cwd stat failure other than a missing path keeps its original cause (#3351)", {
+  skip: process.platform === "win32"
+    ? "POSIX directory permissions are required"
+    : process.getuid?.() === 0 ? "root bypasses directory permissions" : false,
+}, async (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "pi-mcp-denied-"));
+  const locked = join(parent, "locked");
+  const rootPath = join(locked, "cwd");
+  mkdirSync(rootPath, { recursive: true });
+  chmodSync(locked, 0o000);
+  t.after(() => {
+    chmodSync(locked, 0o700);
+    rmSync(parent, { recursive: true, force: true });
+  });
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = { writable: true, write() {}, destroy() {} };
+    child.kill = () => {};
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn node ENOENT"), { code: "ENOENT" }));
+    });
+    return child;
+  };
+  const client = new McpServerClient({
+    pluginId: "com.example.mcp",
+    rootPath,
+    server: { id: "stub", transport: "stdio", command: "node", args: [] },
+    values: {},
+    spawnImpl: fakeSpawn,
+    connectTimeoutMs: 5_000,
+  });
+  await assert.rejects(client.connect(), (error) => {
+    assert.match(error.message, /EACCES|permission denied/i);
+    assert.doesNotMatch(error.message, /command not found|working directory not found/);
+    return true;
+  });
 });
 
 test("a slow server times out instead of hanging the load", async () => {

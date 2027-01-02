@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { PluginMcpServerContrib } from "@pi-desktop/plugin-sdk";
 import { minimalChildEnv } from "./child-process-env.ts";
@@ -247,11 +248,31 @@ function createStdioTransport(
   child.on("error", (error: Error) => {
     closed = true;
     const code = (error as NodeJS.ErrnoException).code;
-    handlers.onClose(
-      code === "ENOENT"
-        ? `command not found: ${options.command}. Install it or add it to PATH.`
-        : error.message,
-    );
+    if (code === "ENOENT") {
+      // #3351: Node reports ENOENT both for a missing executable and for a
+      // missing spawn cwd; name the working directory so the two are told apart.
+      let cwdError: NodeJS.ErrnoException | null = null;
+      try {
+        if (!statSync(options.rootPath).isDirectory()) {
+          handlers.onClose(`working directory not found: ${options.rootPath}`);
+          return;
+        }
+      } catch (statError) {
+        cwdError = statError as NodeJS.ErrnoException;
+        const statCode = cwdError.code;
+        if (statCode === "ENOENT" || statCode === "ENOTDIR") {
+          handlers.onClose(`working directory not found: ${options.rootPath}`);
+          return;
+        }
+      }
+      handlers.onClose(
+        cwdError
+          ? cwdError.message
+          : `command not found: ${options.command}. Install it or add it to PATH.`,
+      );
+      return;
+    }
+    handlers.onClose(error.message);
   });
   child.on("exit", (code) => {
     closed = true;
