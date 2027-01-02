@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/aiuo-host",
-  "version": "0.26.0-beta.7",
+  "version": "0.26.0-beta.8",
   "private": true,
   "type": "module",
   "description": "Headless AIUO Agent Host: RACP-WS server over the Agent Host module, the pi sidecar, and host-core",
