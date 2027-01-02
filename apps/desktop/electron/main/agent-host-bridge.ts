@@ -69,7 +69,7 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
-  onRequestIdle?: (sessionId: string, turnId: string) => void;
+  onRequestIdle?: (sessionId: string, turnId: string, cancelledGoals: ReadonlySet<string>) => void;
   isQuitting?: () => boolean;
   hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
@@ -107,9 +107,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
   const manualCompactions = new Set<string>();
   const requests = createRequestLifecycle({
     busy: sessionId => !!options.isSessionBusy?.(sessionId),
-    released(sessionId, turnId) {
+    released(sessionId, turnId, cancelledGoals) {
       if (options.isQuitting?.()) return;
-      options.onRequestIdle?.(sessionId, turnId);
+      options.onRequestIdle?.(sessionId, turnId, cancelledGoals);
       agentHost.kick(sessionId);
     },
     log: error => options.log("warn", "Request reconciliation failed", { error: String(error) }),

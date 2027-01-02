@@ -14,6 +14,7 @@ const { createModeRunCoordinator, modeContinuationOrigin, modeContinuationReques
 const { createModeCatalogService } = await import("../electron/main/runtime/mode-catalog.ts");
 const { registerModesIpc } = await import("../electron/main/ipc/modes-ipc.ts");
 const { IPC } = await import("@pi-desktop/shared");
+const { createRequestLifecycle } = await import("../electron/main/runtime/request-lifecycle.ts");
 const { parseModeTurnNotice, parseModeLaunchParams } = await import("../../../packages/agent-runtime/src/modes/mode-params.ts");
 const { toSidecarModeDefinition } = await import("../electron/main/runtime/mode-sidecar-definition.ts");
 
@@ -52,7 +53,7 @@ function run(overrides = {}) {
   };
 }
 
-function fixture({ open = null, goal = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot } = {}) {
+function fixture({ open = null, goal = null, claim, settle = { run: null, continue: false }, pendingReturn = null, catalogModes = null, featureReturnTo = "agent", reviewDefinition, ptcSnapshot, requests, hasPendingBackgroundWork } = {}) {
   const calls = [];
   const continuations = [];
   const aborts = [];
@@ -93,6 +94,7 @@ function fixture({ open = null, goal = null, claim, settle = { run: null, contin
     },
   };
   const coordinator = createModeRunCoordinator({
+    getRequests: () => requests, hasPendingBackgroundWork,
     getHost: () => host,
     catalog,
     startContinuation: async (sessionId, origin, content) => {
@@ -251,6 +253,52 @@ test("settling a claimed turn reports tokens and starts the Host continuation", 
   // A second settlement of the same turn is a no-op.
   await coordinator.settleTurn("s1", "t1", { reason: "completed" });
   assert.equal(calls.filter((call) => call.method === "modes.settleTurn").length, 1);
+});
+
+test("late background reports cannot start, replace or wake a Goal", async context => {
+  const requests = createRequestLifecycle({ busy: () => false, released() {}, log() {} });
+  context.after(() => requests.dispose());
+  requests.bind("s1", "source");
+  requests.bindGoal("s1", "source", "run1");
+  requests.bind("s1", "report", { kind: "bash", sourceTurnId: "source" });
+  for (const open of [null, run({ id: "new", modeId: "goal" }), run({ modeId: "goal", state: "paused" }), run({ modeId: "goal", state: "budget_exhausted" })]) {
+    const { coordinator, calls } = fixture({ open, requests });
+    await assert.rejects(coordinator.prepareTurn({ sessionId: "s1", turnId: "report", sessionMode: "agent", origin: "background",
+      content: "output", activeGoalTask: true, startGoal: true }), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+    assert.deepEqual(calls.map(call => call.method), ["modes.get"]);
+  }
+  requests.forget("s1");
+  const { coordinator } = fixture({ open: run({ modeId: "goal" }), requests });
+  await assert.rejects(coordinator.prepareTurn({ sessionId: "s1", turnId: "late", sessionMode: "agent", origin: "background",
+    content: "output", activeGoalTask: true }), { errorCode: "MODE_CONTINUATION_SKIPPED" });
+});
+
+test("a Goal guards only its own automatic results and defers on an inconclusive probe", async context => {
+  const requests = createRequestLifecycle({ busy: () => false, released() {}, log() {} });
+  context.after(() => requests.dispose());
+  requests.bind("s1", "other");
+  requests.bind("s1", "source");
+  let uncertain = false;
+  const { coordinator, calls } = fixture({ requests, hasPendingBackgroundWork: async (_id, sources) => {
+    sources.add("other");
+    if (uncertain) throw new Error("sidecar unavailable");
+    return true;
+  } });
+  const identity = { sessionId: "s1", turnId: "source", runId: "run1" };
+  await coordinator.prepareTurn({ ...identity, sessionMode: "agent", origin: "user", startGoal: true, content: "Build" });
+  await coordinator.guardGoalSettlement(identity);
+  uncertain = true;
+  await assert.rejects(coordinator.guardGoalSettlement(identity), { errorCode: "GOAL_BACKGROUND_PENDING" });
+  await coordinator.settleTurn("s1", "source", { reason: "completed" });
+  assert.equal(calls.at(-1).params.outcome, "handoff");
+});
+
+test("Stop All pauses a waiting Goal instead of starting another autonomous round", async () => {
+  const { coordinator, calls, continuations } = fixture({ open: run({ modeId: "goal" }) });
+  await coordinator.resumeIfDeferred("s1", new Set(["run1"]));
+  assert.deepEqual(calls.at(-1), { method: "modes.control", params: { sessionId: "s1", runId: "run1", expectedRevision: 3, action: "pause" } });
+  await tick();
+  assert.deepEqual(continuations, []);
 });
 
 test("an unclaimed turn settles nothing", async () => {

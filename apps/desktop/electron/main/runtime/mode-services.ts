@@ -17,7 +17,7 @@ export function createModeServices(deps: {
   sendToRenderer: (channel: string, payload: unknown) => void;
   logger: { app: (...args: any[]) => void };
   isQuitting: () => boolean;
-  hasPendingBackgroundWork?: (sessionId: string) => Promise<boolean>;
+  hasPendingBackgroundWork?: (sessionId: string, sources?: Set<string>) => Promise<boolean>;
 }): ModeServices {
   const catalog = createModeCatalogService({
     logger: deps.logger,
@@ -25,6 +25,7 @@ export function createModeServices(deps: {
   });
   const runs = createModeRunCoordinator({
     getHost: deps.getHost,
+    getRequests: () => deps.getAgentHostBridge()?.requests,
     catalog,
     startContinuation: async (sessionId, origin, content) => {
       const bridge = deps.getAgentHostBridge();

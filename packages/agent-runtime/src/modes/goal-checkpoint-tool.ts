@@ -11,6 +11,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import type { ModeTurnContext } from "@pi-desktop/shared";
 import type { RuntimeHost } from "../host-client.js";
+import { GOAL_HANDOFF } from "../background-handoff.js";
 
 export const GOAL_CHECKPOINT_TOOL_NAME = "GoalCheckpoint";
 
@@ -102,7 +103,7 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
     name: GOAL_CHECKPOINT_TOOL_NAME,
     label: "Checkpoint goal",
     description:
-      "Park the current goal run until a condition you cannot observe yet is likely to be true: a build or test suite you already started, an external state change, or a decision only the user can make. Pass a short note of what this turn got done and, when waiting will help, resumeInMinutes so the Host comes back on its own. Ends this turn without completing the goal; the run stays open. Do not call it to report ordinary progress you can keep working on, or instead of CompleteStage once the acceptance criteria are met.",
+      "Park the goal for an external condition or a user decision with no automatic delivery. Do not checkpoint for pending Task reports or automatic Bash results; end this turn with a short progress update instead. Pass a progress note and optionally resumeInMinutes so the Host comes back on its own. Do not use for ordinary progress or instead of CompleteStage when the acceptance criteria are met.",
     parameters: Type.Object({
       note: Type.Optional(
         Type.String({ description: "Short summary of the progress this turn made." }),
@@ -143,6 +144,10 @@ export function createGoalCheckpointTool(deps: GoalCheckpointToolDeps): AgentToo
         });
       } catch (error) {
         const errorCode = hostErrorCode(error) ?? "GOAL_CHECKPOINT_FAILED";
+        if (errorCode === "GOAL_BACKGROUND_PENDING") {
+          if (deps.context()?.turnId === turnId) deps.endTurn();
+          return textResult(GOAL_HANDOFF, { errorCode }, { terminate: true });
+        }
         const terminal = TERMINAL_HOST_ERRORS.has(errorCode);
         // Only a missing goal or run ends the turn: any other failure keeps it
         // alive so the model can report the real state instead of vanishing.

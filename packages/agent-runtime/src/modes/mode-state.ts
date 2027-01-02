@@ -90,6 +90,10 @@ export class RuntimeModeState {
     return this.level() === "agent";
   }
 
+  supportsBackgroundHandoff(): boolean {
+    return this.currentModeId === "agent" || (this.currentModeId === "goal" && !!this.activeTurn && this.isAgentLevel());
+  }
+
   offersAgentModeOnlyTools(): boolean {
     return !this.currentDefinition?.legacyPtc && offersAgentModeOnlyTools(this.currentModeId);
   }

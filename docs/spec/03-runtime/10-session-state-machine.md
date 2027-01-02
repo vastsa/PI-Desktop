@@ -129,6 +129,10 @@ turn that has ended.
    keeps the session running and retains delegate permissions. `requestTurnIds`
    identifies active groups on start, terminal and session-list bootstrap.
    `request_idle` releases a drained wait without inferring a successful reply.
+   For a Goal, only a normal terminal with no automatic work left for its
+   request counts a round. Each physical turn still accounts for its tokens.
+   A trusted result retains its root's run identity; it cannot start, replace
+   or unpause a Goal. Stop All pauses a matching Goal waiting between turns.
    Stopping the foreground alone does not revoke workers. Stop All suppresses
    delivery; a late receipt must not create another completion.
    A circuit breaker warning remains visible in the focused session even when
@@ -277,7 +281,9 @@ transcript-file line first, index transaction second.
     A stored blocked completion report is replaced only by a new report; a
     report-less completion cannot finish that run.
     Scheduled Plan and Goal dispatch are rejected with
-    `PLAN_REQUIRES_INTERACTIVE_SESSION`. A checkpoint (`goals.checkpoint`)
+    `PLAN_REQUIRES_INTERACTIVE_SESSION`. While this request has automatic
+    results outstanding, a completion or checkpoint attempt hands off without
+    committing either transition. Otherwise a checkpoint (`goals.checkpoint`)
     can park a run:
     with `resumeInMinutes` the goal resumes on its own after that delay,
     without it the goal waits for the user, and a closed goal never resumes.

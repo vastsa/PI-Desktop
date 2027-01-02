@@ -46,6 +46,18 @@ it.each(["modes.completeStage", "modes.gateResult"])("forwards %s through real s
   expect(invoke).toHaveBeenCalledExactlyOnceWith(method, params);
 });
 
+it.each(["modes.completeStage", "goals.checkpoint"])("guards %s before the Host can commit it", async method => {
+  const invoke = vi.fn(async () => ({}));
+  const sidecar = proxy(invoke);
+  const params = { sessionId: "session", runId: "run", turnId: "turn" };
+  sidecar.guardModeSettlement = async identity => {
+    expect(identity).toEqual(params);
+    throw Object.assign(new Error("pending"), { errorCode: "GOAL_BACKGROUND_PENDING" });
+  };
+  await expect(sidecar.call("probe", { method, params })).rejects.toMatchObject({ errorCode: "GOAL_BACKGROUND_PENDING" });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 it.each(["modes.start", "modes.control", "modes.update", "modes.resolve", "modes.settleTurn", "provider.get"])(
   "does not expose %s to model-directed sidecar code",
   async (method) => {
