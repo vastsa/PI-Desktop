@@ -496,8 +496,7 @@ async function narrowBaseline() {
 async function dismissal() {
   const toggle = trigger()!;
   check(document.activeElement?.matches(".session-context-surface button:focus-visible") && getComputedStyle(document.activeElement).outlineStyle !== "none", "Native Tab enters the card with a visible ring");
-  check(!button(surface(), en.common.close), "The card folds away instead of offering Close");
-  press(button(surface(), copy.collapse)); check(!surface() && retainedSurface()?.hidden && document.activeElement === toggle, "Collapse hides while retaining ownership and returns focus");
+  press(button(surface(), en.common.close)); check(!surface() && retainedSurface()?.hidden && document.activeElement === toggle, "Close hides while retaining ownership and returns focus");
   await open(); escape(); await tick(); check(surface(), "Escape does not close the card");
   const outside = first('.ct-actions button[aria-label="Search"]')!;
   outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); outside.focus(); await tick();
@@ -566,7 +565,10 @@ async function autoReveal() {
   freshFile = true;
   const edited = recorded("fresh", "fresh.ts").message as UiMessage;
   flushSync(() => useAppStore.setState({ messages: [...talk, edited] }));
-  await until(() => surface() && changes()?.textContent?.includes("fresh.ts"), "A new file change opens the empty conversation's card");
+  await until(() => trigger()?.dataset.newContent === "true", "A new file in another session is flagged unread");
+  check(!surface(), "Switching sessions does not override a manual close");
+  press(trigger());
+  await until(() => surface() && changes()?.textContent?.includes("fresh.ts"), "The toolbar reopens the card in the new session");
   freshFile = false; flushSync(() => useAppStore.setState({ messages: talk }));
   await until(() => !trigger() && !surface(), "Removing all content clears the card and entry");
 }

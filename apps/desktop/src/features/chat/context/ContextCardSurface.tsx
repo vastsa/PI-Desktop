@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { IconBranch, IconChevronUp } from "../../../components/icons";
+import { IconBranch, IconClose } from "../../../components/icons";
 import { Panel, TooltipButton } from "../../../components/ui";
 import {
   CONTEXT_CARD_MAX_WIDTH,
@@ -209,14 +209,13 @@ export const ContextCardSurface = memo(function ContextCardSurface({
               </p>
             ) : null}
           </div>
-          {/* The header toggle reopens it, so the card folds away rather than closing. */}
           <TooltipButton
             type="button"
             className="session-context-open"
-            tooltip={t("chat.contextCard.collapse")}
+            tooltip={t("common.close")}
             onClick={() => onClose(true)}
           >
-            <IconChevronUp size={15} />
+            <IconClose size={15} />
           </TooltipButton>
         </header>
         <div className="session-context-body">{children}</div>

@@ -140,19 +140,16 @@ export function scheduleWorkPanelAutoCollapse({
   };
 }
 
-/** A user's manual close must outlive the toggle. The header remounts on every
- * session switch, which resets its in-component reveal bookkeeping, so keep the
- * per-session choice in module scope or the next content change auto-reopens
- * the card the user just hid. */
-const manuallyClosed = new Set<string>();
+// A manual close applies across session switches until the user reopens the card.
+let manuallyClosed = false;
 /** Preserves an explicitly open card across transient WorkPanel maximize toggles. */
 const maximizedOpen = new Set<string>();
 
-export const rememberManualClose = (sessionId: string) => { manuallyClosed.add(sessionId); };
+export const rememberManualClose = () => { manuallyClosed = true; };
 
-export const forgetManualClose = (sessionId: string) => { manuallyClosed.delete(sessionId); };
+export const forgetManualClose = () => { manuallyClosed = false; };
 
-export const hasManualClose = (sessionId: string) => manuallyClosed.has(sessionId);
+export const hasManualClose = () => manuallyClosed;
 
 export const rememberMaximizedOpen = (sessionId: string) => { maximizedOpen.add(sessionId); };
 
@@ -168,6 +165,5 @@ export const consumeMaximizedOpen = (sessionId: string): boolean => {
 export const forgetMaximizedOpens = () => { maximizedOpen.clear(); };
 
 export const forgetSessionContextVisibility = (sessionId: string) => {
-  manuallyClosed.delete(sessionId);
   maximizedOpen.delete(sessionId);
 };
