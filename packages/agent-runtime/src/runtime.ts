@@ -3913,6 +3913,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 this.workspaceRoot ?? this.projectPath ?? this.scratchDir,
               )
           : undefined;
+        const hostArgs = await this.hostArgs(toolCallId, toolName, params);
         const isBash = toolName === "Bash";
         const yieldAfterInitialWait = isBash && this.bashYieldCalls.delete(toolCallId)
           && !this.delegateToolCalls.has(toolCallId)
@@ -4072,7 +4073,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               ...(admissionId ? { admissionId } : {}),
               toolCallId,
               toolName,
-              args: params,
+              args: hostArgs,
               ...(plugin?.ptcBinding && (scripted || this.mode === "ptc" || plugin.expertPrivate || plugin.expertPrivateMcp) ? { ptcBinding: plugin.ptcBinding } : {}),
               ...(this.fileLineReadCalls.has(toolCallId) ? { workspaceOnly: true } : {}),
               ...(this.batchPlanner.ticket(toolCallId) ? { fileBatchTicket: this.batchPlanner.ticket(toolCallId) } : {}),
@@ -4347,7 +4348,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const { checkGenUiFragment, genUiFragmentCheckNote, isGenUiFragmentPath } = await import("./gen-ui-fragment-check.js");
           if (isGenUiFragmentPath(recordParams.path, this.visualizationsDir)) {
             const issues = checkGenUiFragment(recordParams.content);
-            if (issues.length > 0) text += `\n${genUiFragmentCheckNote(issues)}`;
+            const note = issues.length > 0 ? genUiFragmentCheckNote(issues) : undefined;
+            // A script parses this text, so the note becomes one of its fields.
+            if (note && scripted && isRecord(rawContent)) text = JSON.stringify({ ...rawContent, notice: note.trim() }, null, 2);
+            else if (note) text += `\n${note}`;
           }
         }
         if (scripted && !result.ok && result.errorCode === "TOOL_TURN_CANCELLED") {
@@ -6721,8 +6725,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       context.args,
       { toolName: name, toolCallId: context.toolCall.id,
         ordinal: context.assistantMessage.content.findIndex((block) => block.type === "toolCall" && block.id === context.toolCall.id),
-        args: normalizeToolParams(name, context.args), delegationId },
+        args: await this.hostArgs(context.toolCall.id, name, normalizeToolParams(name, context.args)), delegationId },
     );
+  }
+
+  /** Arguments as the Host gets them; a file batch ticket binds the same value. */
+  private async hostArgs(toolCallId: string, toolName: string, params: unknown): Promise<unknown> {
+    if (toolName !== "Write" || this.activeToolCalls.get(toolCallId)?.callerId === undefined) return params;
+    return (await import("./codemode/host-results.js")).hostWriteArgs(params);
   }
 
   private async preparePathToolCall(

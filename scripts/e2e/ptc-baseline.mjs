@@ -74,9 +74,9 @@ export async function measurePtc({ prompt, workspace, tool, search, script, mcpN
         const program = calls.length === 250
           ? `let bytes = 0; for (let index = 0; index < 25; index++) {
               const values = await Promise.all(Array.from({length: 10}, () => tools.Read({path: 'source.txt'})));
-              bytes += values.join('').length;
+              bytes += values.map(value => value.content).join('').length;
             } return bytes;`
-          : `const values = await Promise.all([${calls.map(call => `tools.${call.name}(${JSON.stringify(call.args)})`).join(",")}]); return values.map(value => value.length);`;
+          : `const values = await Promise.all([${calls.map(call => `tools.${call.name}(${JSON.stringify(call.args)})`).join(",")}]); return values.map(value => JSON.stringify(value).length);`;
         if (mode === "ptc") groups.push(script(program));
         else for (let offset = 0; offset < calls.length; offset += 10) groups.push(calls.slice(offset, offset + 10));
         const result = await prompt(pair, mode, groups, options);

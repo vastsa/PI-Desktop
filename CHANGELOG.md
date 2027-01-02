@@ -70,6 +70,10 @@
   queued follow-ups, or reporting a settled answer as cancelled during save.
   Runs now report sanitized failures and bound retries for safe model requests.
 
+- PTC scripts now get fields from Read, Grep, Bash and the other workspace
+  tools instead of one JSON string, and Read returns the file text without
+  line numbers. Copies keep the file's final newline.
+
 - Each session can now run up to 64 subagents at once, up from 10.
 - Configure skills, MCP servers and plugins separately for a custom
   subagent. Search and select sources across pages without changing builtins.

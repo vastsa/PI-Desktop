@@ -217,7 +217,9 @@ so an immediately following `Edit` needs no `Read`.
 
 `Write` continues to strip pasted `[path#TAG]` headers and `N:` line prefixes
 from incoming `content`; with line-numbered `Read` output this stops being a
-convenience and becomes required.
+convenience and becomes required. Scripts read and write plain file text, so
+their `content` is kept as given
+([tools and permissions](03-tools-and-permissions.md) §2.2).
 
 ### 5.4 Post-write drift
 

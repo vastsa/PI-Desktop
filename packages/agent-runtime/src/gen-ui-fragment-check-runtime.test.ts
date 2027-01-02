@@ -20,7 +20,7 @@ function provider(): RuntimeProviderConfig {
 
 type Payload = { messages: { role: string; content?: unknown }[] };
 
-async function wire(args: Record<string, unknown>) {
+async function wire(name: string, args: Record<string, unknown>) {
   const requests: Payload[] = [];
   const realFetch = globalThis.fetch;
   let first = true;
@@ -30,7 +30,7 @@ async function wire(args: Record<string, unknown>) {
     requests.push(JSON.parse(Buffer.concat(chunks).toString()));
     const delta = first
       ? { role: "assistant", tool_calls: [{ index: 0, id: randomUUID(), type: "function",
-          function: { name: "Write", arguments: JSON.stringify(args) } }] }
+          function: { name, arguments: JSON.stringify(args) } }] }
       : { role: "assistant", content: "Done." };
     const finish = first ? "tool_calls" : "stop";
     first = false;
@@ -44,18 +44,18 @@ async function wire(args: Record<string, unknown>) {
   return { requests, close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))) };
 }
 
-async function writeThrough(args: Record<string, unknown>, hostOk = true) {
-  const w = await wire(args);
+async function writeThrough(args: Record<string, unknown>, hostOk = true, script?: string) {
+  const w = await (script ? wire("codemode", { code: script }) : wire("Write", args));
   const rows: UiMessage[] = [];
   const runtime = new DesktopAgentRuntime({
-    sessionId: "sess_check", mode: "agent", provider: provider(), thinkingLevel: "off", history: rows,
+    sessionId: "sess_check", mode: "agent", codemodeEnabled: script !== undefined, provider: provider(), thinkingLevel: "off", history: rows,
     visualizationsDir: DIR,
     commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     host: { call: async <T>(method: string, params?: unknown): Promise<T> => {
       if (method === "tools.fileBatchCapabilities") return { version: 1, supported: false } as T;
       if (method === "session.appendMessage") rows.push((params as { message: UiMessage }).message);
       else if (method === "tools.execute") {
-        return (hostOk ? { ok: true, content: "Wrote file" } : { ok: false, content: "EACCES" }) as T;
+        return (hostOk ? { ok: true, content: script ? { path: "sorts.html", tag: "1F2E" } : "Wrote file" } : { ok: false, content: "EACCES" }) as T;
       } else if (method !== "instructions.forPath") throw new Error(`Unexpected host method: ${method}`);
       return undefined as T;
     } },
@@ -83,6 +83,14 @@ describe("visualization fragment check in the Write result", () => {
     });
     expect(result).toContain("Wrote file");
     expect(result).toContain("Fix them with one Edit, then reply:");
+    expect(result).toContain('element id "sb-bar"');
+  });
+
+  it("keeps a scripted Write an object and reports the problems in its notice", async () => {
+    const args = { path: `${DIR}/sorts.html`, content: `<script>viz.render("sb-bar", {});</script>` };
+    const result = await writeThrough(args, true,
+      `const { tag, notice } = await tools.Write(${JSON.stringify(args)}); return tag + " " + notice;`);
+    expect(result).toContain("1F2E Visualization check found problems");
     expect(result).toContain('element id "sb-bar"');
   });
 
