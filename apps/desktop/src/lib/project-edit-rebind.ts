@@ -59,10 +59,16 @@ function dedupeWorkspaces(workspaces: readonly ProjectWorkspace[]): ProjectWorks
  *   previous folder in-place across sidebar open list, metadata, and active
  *   workspace so no duplicate project appears and the edited project stays
  *   visible in the left sidebar.
- * - Primary folder changed while previous folder still owns sessions: keeps
- *   the previous folder open so its existing chats stay reachable (#2469), and
- *   opens the promoted primary right beside it so the edited project is never
- *   hidden from the sidebar.
+ * - Primary folder changed while previous folder still owns sessions, is still
+ *   a root of the edited group, and has an open sidebar row: the project shows
+ *   a single sidebar row (#3381). The promoted primary keeps its own row when
+ *   it is the active workspace (the old-folder row closes) or owns chats on an
+ *   open row (both rows stay, renamed); otherwise the old-folder row stays as
+ *   the single row, renamed.
+ * - Primary folder changed while previous folder still owns sessions but was
+ *   detached from the group: keeps the previous folder open so its existing
+ *   chats stay reachable (#2469), and opens the promoted primary right beside
+ *   it so the edited project is never hidden from the sidebar.
  */
 export function rebindEditedProjectState(input: ProjectRebindInput): ProjectRebindResult {
   const prevKey = normalizeProjectPath(input.previousPath);
@@ -174,8 +180,121 @@ export function rebindEditedProjectState(input: ProjectRebindInput): ProjectRebi
     };
   }
 
-  // Previous folder still owns chats: keep it open and surface the promoted
-  // primary right beside it so the edited project stays visible in the sidebar.
+  // Previous folder still owns chats and remains one of the edited group's
+  // roots: the old folder and the promoted primary are one logical project,
+  // so the sidebar shows a single row for it (#3381). Which row survives
+  // follows what each folder carries: the promoted primary keeps its own row
+  // when it is the active workspace or owns chats its open row was showing,
+  // and the old-folder row collapses otherwise.
+  const previousStaysInGroup = input.group.roots.some(
+    (root) => normalizeProjectPath(root.path) === prevKey,
+  );
+  if (previousStaysInGroup && previousWasOpen) {
+    // The Projects index reads local metadata by the group's primaryPath
+    // while a sidebar row reads it by its own path, so the merged metadata
+    // must live under both keys (PR #3384 review).
+    const projectMeta: Record<string, ProjectMeta> = { ...input.projectMeta };
+    const mergedMeta: ProjectMeta = {
+      ...(projectMeta[prevKey] || {}),
+      ...(projectMeta[nextKey] || {}),
+      name: normalizedName,
+    };
+    projectMeta[prevKey] = mergedMeta;
+    projectMeta[nextKey] = mergedMeta;
+
+    if (normalizeProjectPath(input.workspace?.path) === nextKey) {
+      // The active workspace already sits on the promoted primary, so that
+      // row is the group's single row — the same row opening the group from
+      // Projects shows — and the old-folder row closes beside it.
+      const mappedProjects = input.openProjects
+        .filter((project) => normalizeProjectPath(project.path) !== prevKey)
+        .map((project) =>
+          normalizeProjectPath(project.path) === nextKey
+            ? { ...project, name: normalizedName }
+            : project,
+        );
+      if (!mappedProjects.some((project) => normalizeProjectPath(project.path) === nextKey)) {
+        mappedProjects.push(nextWorkspace);
+      }
+      return {
+        openProjectPaths: dedupePaths(
+          input.openProjectPaths.filter((path) => normalizeProjectPath(path) !== prevKey),
+        ),
+        openProjects: dedupeWorkspaces(mappedProjects),
+        projectMeta,
+        activeProjectPath: input.activeProjectPath,
+        workspace: input.workspace
+          ? { ...input.workspace, name: normalizedName }
+          : input.workspace,
+        replacedPrevious: false,
+        reboundActiveWorkspace: false,
+        normalizedName,
+      };
+    }
+
+    const nextWasOpen = input.openProjectPaths.some(
+      (path) => normalizeProjectPath(path) === nextKey,
+    );
+    const nextOwnsSessions = input.sessions.some(
+      (session) => normalizeProjectPath(session.projectPath) === nextKey,
+    );
+    if (nextWasOpen && nextOwnsSessions) {
+      // Both folders carry their own chats on open rows: the sidebar attaches
+      // sessions by exact project path, so collapsing either row would hide
+      // that folder's chats. Both rows stay open as the group's roots, each
+      // renamed to the group name.
+      return {
+        openProjectPaths: dedupePaths(input.openProjectPaths),
+        openProjects: dedupeWorkspaces(
+          input.openProjects.map((project) =>
+            normalizeProjectPath(project.path) === prevKey ||
+            normalizeProjectPath(project.path) === nextKey
+              ? { ...project, name: normalizedName }
+              : project,
+          ),
+        ),
+        projectMeta,
+        activeProjectPath: input.activeProjectPath,
+        workspace:
+          input.workspace && normalizeProjectPath(input.workspace.path) === prevKey
+            ? { ...input.workspace, name: normalizedName }
+            : input.workspace,
+        replacedPrevious: false,
+        reboundActiveWorkspace: false,
+        normalizedName,
+      };
+    }
+
+    // The promoted primary adds no sidebar content of its own: the
+    // old-folder row stays the single row for the project, renamed (#3381).
+    return {
+      openProjectPaths: dedupePaths(
+        input.openProjectPaths.filter((path) => normalizeProjectPath(path) !== nextKey),
+      ),
+      openProjects: dedupeWorkspaces(
+        input.openProjects
+          .filter((project) => normalizeProjectPath(project.path) !== nextKey)
+          .map((project) =>
+            normalizeProjectPath(project.path) === prevKey
+              ? { ...project, name: normalizedName }
+              : project,
+          ),
+      ),
+      projectMeta,
+      activeProjectPath: input.activeProjectPath,
+      workspace:
+        input.workspace && normalizeProjectPath(input.workspace.path) === prevKey
+          ? { ...input.workspace, name: normalizedName }
+          : input.workspace,
+      replacedPrevious: false,
+      reboundActiveWorkspace: false,
+      normalizedName,
+    };
+  }
+
+  // Previous folder still owns chats but was detached from the group: keep it
+  // open and surface the promoted primary right beside it so the edited project
+  // stays visible in the sidebar.
   const openProjectPaths = dedupePaths(
     previousWasOpen
       ? input.openProjectPaths.flatMap((path) =>

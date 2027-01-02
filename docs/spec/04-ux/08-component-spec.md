@@ -687,8 +687,16 @@ visually distinct from list content.
   is an ordinary swap and the old project keeps its chats; when the old folder
   owns no chats, the edited project follows the promoted primary in the sidebar,
   recent list, and active workspace instead of leaving a duplicate project
-  behind (#3257). A non-empty
-  independent project at the replacement path rejects the one-save repair
+  behind (#3257). When the old folder still owns chats and remains a root of
+  the edited group, the project shows a single sidebar row instead of opening
+  the promoted primary beside the old row (#3381): the promoted primary keeps
+  its own row when it is the active workspace (the old-folder row closes) or
+  owns chats on an open row (both rows stay, renamed to the group name), and
+  otherwise the open previous-folder row stays as the single row, renamed. The
+  merged sidebar metadata (pinned, archived, manual order, name) stays
+  reachable under both the kept row's path and the group's primary path, which
+  the Projects index reads. A non-empty independent project at the replacement
+  path rejects the one-save repair
   unchanged and leaves the two-step repair on the ordinary detach. A remote
   project keeps its host-owned binding and shows no promotion action.
   Background session or run-status updates
