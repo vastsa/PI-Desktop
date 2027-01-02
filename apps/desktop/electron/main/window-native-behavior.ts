@@ -75,3 +75,32 @@ export function installTransparentWindowsMaximize(window: BrowserWindow): () => 
   window.once("closed", dispose);
   return dispose;
 }
+
+/**
+ * Tracks whether the native size/move loop is running. Windows drag-to-restore
+ * keeps that loop active across Electron's `unmaximize` event, and geometry
+ * changes inside it fight the window server and land as a jump on pointer
+ * release (issues #18 and #3382), so callers must defer or skip them.
+ */
+export function installNativeMoveLoopTracker(
+  window: BrowserWindow,
+): { inNativeMoveLoop(): boolean; dispose(): void } {
+  const WM_ENTERSIZEMOVE = 0x0231;
+  const WM_EXITSIZEMOVE = 0x0232;
+  let inNativeMoveLoop = false;
+  window.hookWindowMessage(WM_ENTERSIZEMOVE, () => {
+    inNativeMoveLoop = true;
+  });
+  window.hookWindowMessage(WM_EXITSIZEMOVE, () => {
+    inNativeMoveLoop = false;
+  });
+  const dispose = () => {
+    window.removeListener("closed", dispose);
+    if (!window.isDestroyed()) {
+      window.unhookWindowMessage(WM_ENTERSIZEMOVE);
+      window.unhookWindowMessage(WM_EXITSIZEMOVE);
+    }
+  };
+  window.once("closed", dispose);
+  return { inNativeMoveLoop: () => inNativeMoveLoop, dispose };
+}

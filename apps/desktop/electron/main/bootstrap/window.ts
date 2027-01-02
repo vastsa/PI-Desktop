@@ -44,6 +44,7 @@ import { isWindowFullScreen } from "../window-fullscreen";
 import { installWindowsNativeSnap } from "../window-native-snap";
 import {
   installMaximizedWindowGuard,
+  installNativeMoveLoopTracker,
   installTransparentWindowsMaximize,
   nativeWindowMinimumSize,
 } from "../window-native-behavior";
@@ -286,6 +287,11 @@ export async function createWindow({
   const window = windowState.mainWindow;
   installEditableContextMenu(window);
   installMaximizedWindowGuard(window, process.platform);
+  // Windows drag-to-restore keeps the native move loop running across the
+  // `unmaximize` event (issue #3382); the unmaximize refit must stay out of
+  // that loop. Other platforms expose no hookable move loop.
+  const nativeMoveLoop =
+    process.platform === "win32" ? installNativeMoveLoopTracker(window) : null;
   const setNativeMinimumSize = (width: number, height: number) => {
     if (window.isMaximized() || isWindowFullScreen(window)) return;
     const minimum = nativeWindowMinimumSize(
@@ -732,7 +738,12 @@ export async function createWindow({
   }
   window.on("unmaximize", () => {
     sendMaximized();
-    refitWindowToWorkArea();
+    // A Windows drag-to-restore fires `unmaximize` while the native move loop
+    // is still running. Refitting inside that loop fights the window server
+    // and the correction lands as a jump on pointer release (issue #3382), so
+    // the drop position the user chose wins. Button/taskbar restores run no
+    // move loop and keep the immediate refit (issue #544).
+    if (!nativeMoveLoop?.inNativeMoveLoop()) refitWindowToWorkArea();
     scheduleWorkPanelReservation();
   });
 

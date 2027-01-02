@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { installMaximizedWindowGuard, installTransparentWindowsMaximize, nativeWindowMinimumSize } from "../electron/main/window-native-behavior.ts";
+import { installMaximizedWindowGuard, installNativeMoveLoopTracker, installTransparentWindowsMaximize, nativeWindowMinimumSize } from "../electron/main/window-native-behavior.ts";
 
 for (const platform of ["darwin", "win32", "linux"]) {
   test(`${platform}: a normal window fits a small display's native half tile`, () => {
@@ -112,4 +112,62 @@ test("transparent Windows leaves unrelated commands/fullscreen alone and cancels
   f.close();
   await new Promise(setImmediate);
   assert.equal(f.count, 0);
+});
+
+function moveLoopFixture() {
+  const window = new EventEmitter();
+  let destroyed = false;
+  const hooks = new Map();
+  window.isDestroyed = () => destroyed;
+  window.hookWindowMessage = (message, callback) => hooks.set(message, callback);
+  window.unhookWindowMessage = (message) => hooks.delete(message);
+  const tracker = installNativeMoveLoopTracker(window);
+  const message = (id) => hooks.get(id)?.(Buffer.alloc(8));
+  return {
+    window,
+    tracker,
+    hooks,
+    message,
+    close() { destroyed = true; window.emit("closed"); },
+  };
+}
+
+test("the native move loop tracker brackets a Windows drag-to-restore", () => {
+  const f = moveLoopFixture();
+  assert.equal(f.tracker.inNativeMoveLoop(), false);
+  f.message(0x0231); // WM_ENTERSIZEMOVE
+  assert.equal(f.tracker.inNativeMoveLoop(), true);
+  f.message(0x0232); // WM_EXITSIZEMOVE
+  assert.equal(f.tracker.inNativeMoveLoop(), false);
+  f.message(0x0231);
+  f.message(0x0232);
+  assert.equal(f.tracker.inNativeMoveLoop(), false);
+  // Closing destroys the window first; unhooking a destroyed window is
+  // unsafe, so dispose only drops the subscription and the hooks die with it.
+  f.close();
+  assert.equal(f.window.listenerCount("closed"), 0);
+});
+
+test("the move loop tracker unhooks both messages when disposed mid-drag", () => {
+  const f = moveLoopFixture();
+  f.message(0x0231);
+  f.tracker.dispose();
+  assert.equal(f.hooks.size, 0);
+  assert.equal(f.window.listenerCount("closed"), 0);
+});
+
+test("the unmaximize refit stays out of a running native move loop (issue #3382)", async () => {
+  const { readMainSource } = await import("./helpers/source-contracts.mjs");
+  const source = await readMainSource();
+  const block = source.slice(
+    source.indexOf('window.on("unmaximize", () => {'),
+    source.indexOf("const reconcileWorkPanelDisplay"),
+  );
+  assert.match(block, /if \(!nativeMoveLoop\?\.inNativeMoveLoop\(\)\) refitWindowToWorkArea\(\)/);
+  assert.match(block, /scheduleWorkPanelReservation\(\)/);
+  // The tracker is only installed where hookWindowMessage exists.
+  assert.match(
+    source,
+    /process\.platform === "win32" \? installNativeMoveLoopTracker\(window\) : null/,
+  );
 });

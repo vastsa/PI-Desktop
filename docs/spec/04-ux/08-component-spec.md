@@ -273,6 +273,13 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   reserved titlebar surface. The band uses the same 1px `border-subtle` rule
   on its leading and bottom edges as the adjacent titlebar, completing one
   continuous chrome separator rather than introducing a stronger box seam.
+- A Windows drag-to-restore (dragging the titlebar of a maximized window) fires
+  the app's `unmaximize` handling while the native move loop is still running.
+  The work-area refit that normally follows a restore stays out of that loop,
+  so the window stays where the user releases the pointer; restores triggered
+  without a drag (button, taskbar, keyboard) keep the immediate refit that
+  pulls off-screen restore bounds back into the work area (issues #544,
+  #3382).
 - Minimize uses the platform's normal window model: Windows/Linux renderer and
   native-menu actions call native minimize and keep the taskbar entry, while
   the macOS traffic light/Window menu role remains tray-resident. Clicking a
