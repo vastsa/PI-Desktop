@@ -348,6 +348,7 @@ const pluginServices = createPluginServices({
   },
   getWorkspacePath: currentWorkspacePath,
   resolveSessionModel: (...args) => createdSessionLaunchRuntime.resolveSessionModel(...args),
+  revealMainWindow: () => applicationLifecycle?.revealMainWindowForUserAction() ?? false,
   resolveAgentRuntimeLaunch: (...args) => {
     if (!sessionLaunchRuntime) {
       throw new Error("session launch runtime is not initialized");

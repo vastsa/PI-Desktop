@@ -473,7 +473,7 @@ git history.
 | windows-native-snap-without-frame-insets | [Restore Windows snapping without Electron frame insets](windows-native-snap-without-frame-insets.md) | Accepted (issue #2330; amends ADR 0317) |
 | plan-approval-session-permission | [Plan approval defaults to the owning Session's permission](plan-approval-session-permission.md) | Accepted; amends ADR 0053 and ADR 0158 |
 | plugin-transcript-selection-views | [Docked views can accept transcript selections](plugin-transcript-selection-views.md) | Accepted (issue #2395) |
-| plugin-view-placement-and-scope | [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) | Accepted (issue #2472; extends 0104) |
+| plugin-view-placement-and-scope | [Plugin views declare placement and scope](plugin-view-placement-and-scope.md) | Accepted (issue #2472; extends 0104; amended by [plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md)) |
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Superseded by [async-background-task-and-subagent-scheduling](async-background-task-and-subagent-scheduling.md) (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
 | plugin-retained-composer-suggestions | [Retain opt-in Composer suggestions in the renderer](plugin-retained-composer-suggestions.md) | Accepted (#2939) |
@@ -494,3 +494,4 @@ git history.
 | plugin-submitted-references | [Reference receipts and tool attribution](plugin-submitted-references.md) | Proposed |
 | plugin-view-placement | [Move live views between windows](plugin-view-placement.md) | Proposed |
 | plugin-wide-split | [Transient wide split for editors](plugin-wide-split.md) | Proposed |
+| plugin-reveal-sidebar-view-from-panel-gesture | [A plugin panel can open its own sidebar page](plugin-reveal-sidebar-view-from-panel-gesture.md) | Accepted (amends plugin-view-placement-and-scope and 0331) |

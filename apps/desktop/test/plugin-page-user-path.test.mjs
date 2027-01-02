@@ -104,6 +104,18 @@ window.pluginPageProbe = async () => {
     await settle();
     result.reattachedAfterSettings = visibility.at(-1) === true;
 
+    // A sidebar reveal with a subject location routes through the store's
+    // openPluginPage and reaches pluginViewOpen with requestId, without tabId.
+    useAppStore.getState().openPluginPage(REF, { location: "docs/spec.md" });
+    await settle();
+    result.revealLocationOpen = {
+      location: opens.at(-1)?.location ?? null,
+      hasRequestId: typeof opens.at(-1)?.requestId === "string" && opens.at(-1).requestId.length > 0,
+      hasTabId: Boolean(opens.at(-1)?.tabId),
+    };
+    useAppStore.getState().openPluginPage(REF);
+    await settle();
+    result.plainEntryLocation = opens.at(-1)?.location ?? null;
     // Use the real host header, collapsed controls and stylesheet. Check all
     // three platform selectors in the actual Electron renderer; this does not
     // claim native Windows/Linux app-region testing on a Mac.
@@ -254,7 +266,7 @@ app.whenReady().then(async () => {
 
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
+    const child = spawn(process.env.PI_TEST_ELECTRON || resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -288,6 +300,8 @@ app.whenReady().then(async () => {
       attachedAfterRetry: true,
       detachedForSettings: true,
       reattachedAfterSettings: true,
+      revealLocationOpen: { location: "docs/spec.md", hasRequestId: true, hasTabId: false },
+      plainEntryLocation: null,
       chrome: ["darwin", "win32", "linux"].map((platform) => ({
         platform, clearsActions: true, controlsHitTest: true, clearsWindowControls: true, closeOffered: true,
       })),

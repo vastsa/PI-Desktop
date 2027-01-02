@@ -1,6 +1,6 @@
 # ADR: Plugin views declare placement and scope
 
-- Status: Accepted
+- Status: Accepted (amended by [plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md))
 - Date: 2026-11-28
 - Related: extends ADR 0104; ADR 0263, ADR 0331, GitHub #2472
 
@@ -31,8 +31,13 @@ entry carries the view ref, so back / forward return to the same plugin page;
 activating the open entry again goes back. A page whose view disappears (plugin
 disabled or uninstalled, view grant revoked, plugin not active in the project)
 returns to the conversation and is dropped from history. Sidebar pages are not
-work panel views: `pi.ui.revealView` never shows one, a sidebar view cannot
-accept transcript selection, and opening one takes no location. Host overlays
+work panel views: a sidebar view cannot accept transcript selection, and a
+reveal accepts `location` with the same 8 KiB cap as a work panel view. A
+plugin opens its own sidebar page from any call that passes the `ui.view` and
+activation scope checks, with or without a gesture; only a trusted user gesture
+raises the main window, while background calls navigate focus-neutrally (see
+[plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md)).
+Host overlays
 (Settings, search, dialogs) detach the page while open, and a page that fails to
 load offers a retry.
 
@@ -63,4 +68,4 @@ within the existing LRU budget. The SDK runtime API (`session.getActive`,
   existing work panel tabs behave for every view, not only scoped ones.
 - Let a sidebar page take over the center area on its own (deep links, opening
   itself): out of scope for the first version; the user opens pages from the
-  sidebar.
+  sidebar. *(Superseded by [plugin-reveal-sidebar-view-from-panel-gesture](plugin-reveal-sidebar-view-from-panel-gesture.md): a plugin can now open its own sidebar page from its panel or view, with a gesture required only to raise the main window.)*
