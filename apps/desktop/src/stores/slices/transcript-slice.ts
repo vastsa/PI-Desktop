@@ -70,7 +70,7 @@ export function createTranscriptSlice({
     compactContext: async () => {
       const state = get();
       const sessionId = state.activeSessionId;
-      if (!sessionId || state.isRunning) return;
+      if (!sessionId || state.isRunning) return false;
       set((current) => ({
         isRunning: true,
         runningSessions: {
@@ -79,7 +79,9 @@ export function createTranscriptSlice({
         },
       }));
       try {
-        await api.compact({ sessionId });
+        const result = await api.compact({ sessionId });
+        if (result.accepted) return true;
+        throw new Error(i18n.t("contextCompaction.failed"));
       } catch (error) {
         set((current) => ({
           isRunning:
@@ -97,6 +99,7 @@ export function createTranscriptSlice({
             { variant: "error" },
           );
         }
+        return false;
       }
     },
 

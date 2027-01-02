@@ -333,8 +333,32 @@ test("sendPrompt returns the accepted session for Home history recording", async
 
 test("history is recorded across the accepted composer paths", async () => {
   const source = await readComposerModule("hooks/useComposerSubmit.ts");
-  const recordCalls = source.match(/remember\(\);/g) ?? [];
-  assert.equal(recordCalls.length, 4, "mode, extension, palette, and prompt paths record");
+  // Each dispatch branch has its own acceptance boundary. Inspect those
+  // boundaries separately so adding a command cannot hide an accidental
+  // early or duplicate history write in another branch.
+  const between = (start, end) => {
+    const a = source.indexOf(start);
+    const b = source.indexOf(end, a + start.length);
+    assert.ok(a >= 0 && b > a, `composer history path missing: ${start}`);
+    return source.slice(a, b);
+  };
+  const compaction = between("if (isCompaction && commandBody)", "const isTaskSlashCommand");
+  assert.match(compaction, /if \(!\(await useAppStore.getState\(\).compactContext\(\)\)\) return;/);
+  assert.match(compaction, /if \(useAppStore.getState\(\).activeSessionId !== activeSessionId\) return;/);
+  assert.match(compaction, /const accepted = await sendPrompt\([\s\S]*?if \(accepted\) remember\(\);/);
+  const task = between("if (isTaskSlashCommand && commandBody)", 'if (command.kind === "extension")');
+  assert.match(task, /const accepted = staged[\s\S]*?if \(accepted\) remember\(\);/);
+  const extension = between('if (command.kind === "extension")', "if (!commandBody)");
+  assert.match(extension, /await runExtensionCommand\(command.name, commandBody\);[\s\S]*?remember\(\);\s*} catch/);
+  const palette = between("if (!commandBody)", "if (!steering && !modelReady)");
+  assert.match(palette, /await runPaletteCommand\(command.id\);[\s\S]*?remember\(\);\s*} catch/);
+  const prompt = between("if (!steering && !modelReady)", "const guardedSubmit");
+  assert.match(prompt, /const accepted = await submitWithLatestDraftRestore\([\s\S]*?if \(accepted\) remember\(\);/);
+  for (const [name, branch] of Object.entries({ compaction, task, extension, palette, prompt })) {
+    assert.equal((branch.match(/remember\(\);/g) ?? []).length, 1, `${name} records once`);
+  }
+  const bareTask = between("if (isTaskSlashCommand && !commandBody", "if (isTaskSlashCommand && commandBody)");
+  assert.doesNotMatch(bareTask, /remember\(\);/, "activating a task chip is not a submission");
 });
 
 test("the composer wires recall, its exits, and the record point (AC3)", async () => {
