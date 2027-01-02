@@ -1,33 +1,17 @@
 //! The Windows computer-use backend: window enumeration over Win32, tree
 //! inspection over UI Automation, and actions dispatched through the element's
-//! own patterns.
+//! own patterns with recorded physical-input fallback (ADR 0347).
 //!
-//! The design follows what every maintained Windows desktop agent converges on,
-//! with two deliberate departures:
-//!
-//! * **Patterns first, physical input only where no pattern exists.** A left
-//!   click tries `InvokePattern`, then the legacy `DoDefaultAction`, and falls
-//!   back to a real click at the element's clickable point when the provider has
-//!   neither — custom-drawn controls and many modern toolkits expose no invoke
-//!   pattern at all. `RightClick`, `DoubleClick`, and key chords have no pattern
-//!   equivalent in Windows, so they are real input by definition. Every dispatch
-//!   says which of the two happened (`Dispatched`), so nothing is silently
-//!   physical.
-//! * **A target we cannot drive is a target we name.** Five out of five surveyed
-//!   implementations either ignore elevated windows or notice them only when
-//!   input silently stops working. Here the integrity comparison runs during
-//!   enumeration and again on every action, and a point is re-resolved to its
-//!   window before any real input, so the model is told a window is out of reach
-//!   instead of pressing a button that never moves.
-//!
-//! Windows has no accessibility permission to request, so
-//! `request_permission` keeps the trait's `Unsupported` answer and the settings
-//! row shows the platform as supported without a permission button.
+//! Platform-neutral rules, traversal resilience, and action orchestration live
+//! in `windows_core` so they are unit- and simulation-tested on every platform;
+//! this module binds those rules to real Win32 and UI Automation COM calls.
 
 mod actions;
 pub(crate) use dpi::declare_process_awareness;
 mod dpi;
 mod ffi;
+#[cfg(test)]
+mod fixture_tests;
 mod input;
 mod integrity;
 #[cfg(test)]
@@ -40,49 +24,108 @@ use windows::Win32::System::StationsAndDesktops::{
 };
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern,
-    IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTreeWalker,
-    IUIAutomationValuePattern, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
-    UIA_ScrollItemPatternId, UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_ValuePatternId,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationRangeValuePattern,
+    IUIAutomationScrollItemPattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
+    IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+    UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId,
+    UIA_ScrollItemPatternId, UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+    UIA_ValuePatternId,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, IsWindow,
-    IsWindowVisible, WindowFromPoint, GA_ROOT,
+    GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+    IsWindow, IsWindowVisible, WindowFromPoint, GA_ROOT,
 };
 
 use super::backend::{
     Desktop, DesktopError, Dispatch, Dispatched, Measured, RawInspection, RawTarget, TargetRef,
 };
-use super::uid::{identity_digest, make_uid, parse_uid};
-use super::{Action, ActionKind, Capabilities, Fidelity, Node, PermissionState, Rect, MAX_NODES};
+use super::windows_core::executor::{perform_action, PhysicalButton, WindowsActionHost};
+use super::windows_core::traversal::{resolve_uid_in_tree, walk_tree, ElementProps, TreeSource};
+use super::windows_core::{
+    action_set, control_type_name, is_session_locked, map_hresult_failure, target_identity,
+    KeyStep, WheelStep, MAX_DEPTH, MAX_NAME_CHARS,
+};
+use super::{Action, ActionKind, Capabilities, Fidelity, PermissionState, Rect};
 
-/// How deep one walk descends. A desktop application nests panes deeply, but a
-/// path longer than this is a document tree that the node budget stops anyway;
-/// the cap keeps a pathological provider from recursing without bound.
-const MAX_DEPTH: usize = 32;
-/// How many elements one action resolution re-walks before giving up.
-///
-/// This matches the inspection budget: a `uid` may name any node a walk emits,
-/// and the walk stops at `MAX_NODES`, so a tighter bound here would advertise
-/// nodes that the same backend then refuses to resolve.
-const MAX_RESOLVE_STEPS: usize = MAX_NODES;
-/// The window's own name is read separately from its tree; a name longer than
-/// this is a hostile window padding a model context.
-const MAX_NAME_CHARS: usize = 200;
+/// `E_NOTIMPL`: provider does not implement child/sibling navigation for this node.
+const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 
-/// Whether a caller-supplied `uid` path can have come from a walk within the
-/// node budget.
-///
-/// Indices are accumulated in `u128` so a path near `usize::MAX` cannot wrap
-/// into a passing sum; the strict comparison keeps this arithmetic check and
-/// the per-sibling budget in `resolve` in agreement (a path that costs the
-/// whole budget cannot have been walked).
-fn path_within_walk_budget(path: &[usize]) -> bool {
-    if path.len() > MAX_DEPTH {
-        return false;
+/// Adapter exposing UIA's control-view walker through `windows_core::traversal::TreeSource`.
+struct UiaControlTree<'a> {
+    walker: &'a IUIAutomationTreeWalker,
+}
+
+impl TreeSource<IUIAutomationElement> for UiaControlTree<'_> {
+    fn read_props(&self, element: &IUIAutomationElement) -> Result<ElementProps, DesktopError> {
+        let role = role_of_checked(element)?;
+        let label = element_label(element);
+        // A password field is described by its presence, never by its value.
+        let password = is_password(element).ok();
+        let enabled = element_bool(element, |node| unsafe { node.CurrentIsEnabled() });
+        let focused = element_bool(element, |node| unsafe { node.CurrentHasKeyboardFocus() });
+        let bounds = element_bounds(element);
+        let has_value = password == Some(false) && has_settable_value(element);
+        let actions = available_actions(
+            element,
+            has_value,
+            bounds.is_some(),
+            enabled && password == Some(false),
+        );
+        let runtime_id = element_runtime_id(element);
+        Ok(ElementProps {
+            role,
+            label,
+            has_value,
+            enabled,
+            focused,
+            bounds,
+            actions,
+            runtime_id,
+        })
     }
-    let total: u128 = path.iter().map(|index| *index as u128).sum();
-    total < MAX_RESOLVE_STEPS as u128
+
+    fn read_identity(
+        &self,
+        element: &IUIAutomationElement,
+    ) -> Result<(String, Option<String>), DesktopError> {
+        let role = role_of_checked(element)?;
+        let label = element_label(element);
+        Ok((role, label))
+    }
+
+    fn first_child(
+        &self,
+        element: &IUIAutomationElement,
+    ) -> Result<Option<IUIAutomationElement>, DesktopError> {
+        // SAFETY: walker and element are live for this call.
+        match ffi::with_retry(|| unsafe { self.walker.GetFirstChildElement(element) }) {
+            Ok(child) => Ok(Some(child)),
+            Err(error) => map_navigation_error(error),
+        }
+    }
+
+    fn next_sibling(
+        &self,
+        element: &IUIAutomationElement,
+    ) -> Result<Option<IUIAutomationElement>, DesktopError> {
+        // SAFETY: walker and element are live for this call.
+        match ffi::with_retry(|| unsafe { self.walker.GetNextSiblingElement(element) }) {
+            Ok(next) => Ok(Some(next)),
+            Err(error) => map_navigation_error(error),
+        }
+    }
+}
+
+/// UIA tree walkers return `Ok(element)` when a child/sibling exists and
+/// `Err(Error::empty())` (`S_OK`) when the end of the list is reached.
+fn map_navigation_error(
+    error: windows::core::Error,
+) -> Result<Option<IUIAutomationElement>, DesktopError> {
+    if error.code().is_ok() || error.code().0 == E_NOTIMPL {
+        return Ok(None);
+    }
+    Err(map_error(error))
 }
 
 pub struct WindowsDesktop;
@@ -98,149 +141,156 @@ impl WindowsDesktop {
         })
     }
 
-    /// The element for one bound window, or the reason it cannot be opened.
-    fn window_element(&self, target: &TargetRef) -> Result<IUIAutomationElement, DesktopError> {
+    fn window_element(&self, hwnd: HWND) -> Result<IUIAutomationElement, DesktopError> {
         let automation = self.automation()?;
-        let (hwnd, _) = verified_target_hwnd(target)?;
-        // SAFETY: `hwnd` names a live window and the automation object lives
-        // for the duration of this call.
+        // SAFETY: `hwnd` names a live window verified by `verified_target_hwnd`.
         unsafe { automation.ElementFromHandle(hwnd) }.map_err(map_error)
     }
+}
 
-    /// Walk one window's control view into the node list policy will serve.
-    ///
-    /// The traversal uses the control-view walker rather than the raw view: the
-    /// raw view includes every implementation detail a provider exposes
-    /// (paragraphs, runs, text spans), which is both enormous and useless to a
-    /// model that is choosing what to click.
-    fn walk(
-        &self,
-        walker: &IUIAutomationTreeWalker,
-        root: &IUIAutomationElement,
-        path: &mut Vec<usize>,
-        parent: Option<usize>,
-        nodes: &mut Vec<Node>,
-        max_nodes: usize,
-    ) -> bool {
-        if nodes.len() >= max_nodes {
-            return true;
-        }
-        let role = role_of(root);
-        let label = element_label(root);
-        // A password field is described by its presence, never by its value:
-        // the value is the thing the refusal exists to protect.
-        let password = is_password(root).ok();
-        let enabled = element_bool(root, |element| unsafe { element.CurrentIsEnabled() });
-        let focused = element_bool(root, |element| unsafe { element.CurrentHasKeyboardFocus() });
-        let bounds = element_bounds(root);
-        let has_value = password == Some(false) && has_settable_value(root);
-        let actions = available_actions(
-            root,
-            has_value,
-            bounds.is_some(),
-            enabled && password == Some(false),
-        );
-        let index = nodes.len();
-        nodes.push(Node {
-            uid: make_uid(path, &role, label.as_deref()),
-            role,
-            label,
-            has_value,
-            enabled,
-            focused,
-            bounds,
-            parent,
-            actions,
-        });
-        if path.len() >= MAX_DEPTH {
-            return false;
-        }
-        // SAFETY: the walker and element are live for this call; a provider
-        // that refuses to enumerate children simply ends this branch.
-        let children = unsafe { walker.GetFirstChildElement(root) };
-        let Ok(mut child) = children else {
-            return false;
-        };
-        let mut child_index = 0usize;
-        loop {
-            path.push(child_index);
-            let truncated = self.walk(walker, &child, path, Some(index), nodes, max_nodes);
-            path.pop();
-            if truncated {
-                return true;
-            }
-            child_index += 1;
-            // SAFETY: the previous sibling was produced by this walker.
-            match unsafe { walker.GetNextSiblingElement(&child) } {
-                Ok(next) => child = next,
-                Err(_) => break,
-            }
-        }
-        false
+impl WindowsActionHost for WindowsDesktop {
+    type Window = HWND;
+    type Element = IUIAutomationElement;
+
+    fn verify_target(&self, target: &TargetRef) -> Result<(HWND, u32), DesktopError> {
+        // Pure Win32 handle/PID check only — COM `ElementFromHandle` must NOT
+        // run before `ensure_integrity` and `is_window_hung`.
+        verified_target_hwnd(target)
     }
 
-    /// Re-walk `uid` from the window and confirm the element there is still the
-    /// one the caller saw.
-    fn resolve(
+    fn ensure_integrity(&self, pid: u32, subject: &str) -> Result<(), DesktopError> {
+        integrity::ensure_allowed(pid, subject)
+    }
+
+    fn is_window_hung(&self, window: &HWND) -> bool {
+        window_is_hung(*window)
+    }
+
+    fn is_window_interactable(&self, window: &HWND) -> bool {
+        // SAFETY: `window` is a verified window handle.
+        unsafe {
+            IsWindow(Some(*window)).as_bool()
+                && IsWindowVisible(*window).as_bool()
+                && !IsIconic(*window).as_bool()
+                && IsWindowEnabled(*window).as_bool()
+        }
+    }
+
+    fn visible_bounds(&self, window: &HWND) -> Result<Rect, DesktopError> {
+        let rect = ffi::visible_frame(*window).ok_or(DesktopError::TargetGone)?;
+        Ok(Rect {
+            x: f64::from(rect.left),
+            y: f64::from(rect.top),
+            width: f64::from(rect.right - rect.left),
+            height: f64::from(rect.bottom - rect.top),
+        })
+    }
+
+    fn focus_window(&self, window: &HWND) -> Result<(), DesktopError> {
+        let element = self.window_element(*window)?;
+        focus_window(&element)
+    }
+
+    fn verify_press_keys_ready(&self, window: &HWND) -> Result<(), DesktopError> {
+        let automation = self.automation()?;
+        verify_press_keys_ready(&automation, *window)
+    }
+
+    fn send_key_chord(&self, plan: &[KeyStep]) -> Result<(), DesktopError> {
+        input::send_key_chord(plan).map_err(DesktopError::Failed)
+    }
+
+    fn settle_between_chords(&self) {
+        std::thread::sleep(input::INTER_CHORD_SETTLE);
+    }
+
+    fn resolve_element(
         &self,
-        walker: &IUIAutomationTreeWalker,
-        window: &IUIAutomationElement,
+        window: &HWND,
         uid: &str,
     ) -> Result<IUIAutomationElement, DesktopError> {
-        let (path, digest) = parse_uid(uid).ok_or(DesktopError::ElementNotFound)?;
-        // The bound is on the *work*, not on the number of entries: a path of
-        // entries each naming a high sibling costs one COM call per preceding
-        // sibling, every one of them able to wait for a transaction timeout and
-        // to sleep under a retry. A legitimate tree never needs more than
-        // `MAX_DEPTH` descents, and the sum bound below is exactly the number of
-        // nodes one walk can visit, so every `uid` inspection emits resolves.
-        //
-        // The arithmetic must not overflow: a `uid` is caller-supplied and can
-        // hold indices near `usize::MAX`, whose plain sum wraps in a release
-        // build and would then pass the check it was meant to fail. Everything is
-        // accumulated in `u128`, which cannot wrap for any input.
-        if !path_within_walk_budget(&path) {
-            return Err(DesktopError::ElementNotFound);
-        }
-        let mut current = window.clone();
-        // The budget is also spent *during* the walk, so a path that passes the
-        // arithmetic check can never do more sibling steps than it promised even
-        // if the traversal logic later changes.
-        let mut remaining = MAX_RESOLVE_STEPS;
-        for index in path {
-            // A descendant that cannot be read is either absent or momentarily
-            // refused; retrying a busy provider is what keeps a healthy window
-            // from being reported as "element not found".
-            let mut child = ffi::with_retry(|| unsafe { walker.GetFirstChildElement(&current) })
-                .map_err(map_error)?;
-            for _ in 0..index {
-                remaining = remaining.saturating_sub(1);
-                if remaining == 0 {
-                    return Err(DesktopError::ElementNotFound);
-                }
-                child = ffi::with_retry(|| unsafe { walker.GetNextSiblingElement(&child) })
-                    .map_err(map_error)?;
-            }
-            current = child;
-        }
-        // The path still exists, but what sits there now may be something else:
-        // the digest is the only thing that distinguishes "the same button,
-        // still there" from "the list scrolled and a delete button took its
-        // place".
-        let role = role_of(&current);
-        if identity_digest(&role, element_label(&current).as_deref()) != digest {
-            return Err(DesktopError::ElementNotFound);
-        }
-        Ok(current)
+        let element = self.window_element(*window)?;
+        let automation = self.automation()?;
+        // SAFETY: automation and window element are live for this call.
+        let walker = unsafe { automation.ControlViewWalker() }.map_err(map_error)?;
+        let tree = UiaControlTree { walker: &walker };
+        resolve_uid_in_tree(&tree, &element, uid)
+    }
+
+    fn is_password(&self, element: &IUIAutomationElement) -> Result<bool, DesktopError> {
+        is_password_with_retry(element)
+    }
+
+    fn is_enabled(&self, element: &IUIAutomationElement) -> bool {
+        element_bool(element, |node| unsafe { node.CurrentIsEnabled() })
+    }
+
+    fn element_bounds(&self, element: &IUIAutomationElement) -> Option<Rect> {
+        element_bounds(element)
+    }
+
+    fn locate_element(&self, element: &IUIAutomationElement) -> Option<(f64, f64)> {
+        let mut point = windows::Win32::Foundation::POINT::default();
+        // SAFETY: the out pointer is sized and the element is live.
+        let reported = unsafe { element.GetClickablePoint(&mut point) }
+            .ok()
+            .filter(|ok| ok.as_bool())
+            .map(|_| point);
+        input::clickable_point(reported, element_bounds(element))
+    }
+
+    fn ensure_point_is_granted(&self, window: &HWND, x: f64, y: f64) -> Result<(), DesktopError> {
+        ensure_point_is_granted(*window, x, y)
+    }
+
+    fn pattern_invoke(&self, element: &IUIAutomationElement) -> Result<Dispatched, DesktopError> {
+        actions::invoke(element)
+    }
+
+    fn pattern_set_value(
+        &self,
+        element: &IUIAutomationElement,
+        text: &str,
+    ) -> Result<Dispatched, DesktopError> {
+        actions::set_value(element, text)
+    }
+
+    fn pattern_select(&self, element: &IUIAutomationElement) -> Result<Dispatched, DesktopError> {
+        actions::select(element)
+    }
+
+    fn pattern_scroll(
+        &self,
+        element: &IUIAutomationElement,
+        dx: f64,
+        dy: f64,
+    ) -> Result<Dispatched, DesktopError> {
+        actions::scroll(element, dx, dy)
+    }
+
+    fn physical_click(
+        &self,
+        x: f64,
+        y: f64,
+        button: PhysicalButton,
+        clicks: usize,
+    ) -> Result<(), DesktopError> {
+        input::move_pointer(x, y).map_err(DesktopError::Failed)?;
+        input::click(button, clicks).map_err(DesktopError::Failed)
+    }
+
+    fn physical_scroll(&self, x: f64, y: f64, steps: &[WheelStep]) -> Result<(), DesktopError> {
+        input::move_pointer(x, y).map_err(DesktopError::Failed)?;
+        input::scroll_wheel(steps).map_err(DesktopError::Failed)
+    }
+
+    fn begin_long_press(&self, window: &HWND, x: f64, y: f64) -> Result<Dispatch, DesktopError> {
+        input::long_press(*window, x, y).map(Dispatch::Holding)
     }
 }
 
 impl Desktop for WindowsDesktop {
     fn capabilities(&self) -> Capabilities {
-        // Windows has no per-application accessibility grant. UI Automation is
-        // available to any desktop process, so the answer is `granted` when the
-        // automation object came up and `unsupported` when it did not — the
-        // latter is the only case the settings page should call unsupported.
         let available = ffi::automation().is_some();
         Capabilities {
             platform: "win32".into(),
@@ -249,8 +299,6 @@ impl Desktop for WindowsDesktop {
             } else {
                 "unsupported".into()
             },
-            // Pattern-driven input cannot drive a custom-drawn canvas, and this
-            // backend never moves the pointer, so it declares what it is.
             fidelity: if available {
                 Fidelity::Partial
             } else {
@@ -261,7 +309,6 @@ impl Desktop for WindowsDesktop {
             } else {
                 PermissionState::Unsupported
             },
-            // Capture is Chromium's in main and works without any grant here.
             capture: PermissionState::NotRequested,
             session_type: None,
             input_unsupported_reason: if available {
@@ -281,13 +328,8 @@ impl Desktop for WindowsDesktop {
                 target_identity(window.exe_name.as_deref(), &window.class_name);
             targets.push(RawTarget {
                 target: TargetRef {
-                    // The handle is the identity Windows itself uses, and it is
-                    // re-validated against the process id on every use.
                     target_id: window.handle().to_string(),
                     pid: window.pid as i32,
-                    // Kept for the shared identity convention: the low word of
-                    // the handle plus the process id is as close to a stable
-                    // window number as Win32 offers.
                     window: u64::from(window.pid) << 16 | u64::from(window.hwnd.0 as u32 & 0xffff),
                     app_key,
                 },
@@ -301,15 +343,12 @@ impl Desktop for WindowsDesktop {
     }
 
     fn measure(&self, target: &TargetRef) -> Result<Measured, DesktopError> {
-        let hwnd = hwnd_for(target)?;
-        // SAFETY: the handle was validated just above; a destroyed window
-        // answers false rather than touching freed state.
+        let (hwnd, _) = verified_target_hwnd(target)?;
+        // SAFETY: the handle was verified above.
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() || !unsafe { IsWindowVisible(hwnd) }.as_bool()
         {
             return Err(DesktopError::TargetGone);
         }
-        // The same visible frame enumeration reported, so a re-measure of a
-        // window that did not move produces the same rectangle the grant holds.
         let rect = ffi::visible_frame(hwnd).ok_or(DesktopError::TargetGone)?;
         let title = ffi::read_window_title(hwnd);
         let (app_key, _) = target_identity(
@@ -329,35 +368,43 @@ impl Desktop for WindowsDesktop {
     }
 
     fn inspect(&self, target: &TargetRef, max_nodes: usize) -> Result<RawInspection, DesktopError> {
-        let window = self.window_element(target)?;
+        let (hwnd, _) = verified_target_hwnd(target)?;
+        if window_is_hung(hwnd) {
+            return Err(DesktopError::Timeout);
+        }
+        let before_rect =
+            rect_from_win32(ffi::visible_frame(hwnd).ok_or(DesktopError::TargetGone)?);
+        let window = self.window_element(hwnd)?;
         let automation = self.automation()?;
-        // SAFETY: both objects are live; a provider that offers no walker is
-        // reported as an unreadable tree rather than an empty one.
+        // SAFETY: both objects are live for this call.
         let walker = unsafe { automation.ControlViewWalker() }.map_err(map_error)?;
-        let mut nodes = Vec::new();
-        let mut path = Vec::new();
-        let truncated = self.walk(&walker, &window, &mut path, None, &mut nodes, max_nodes);
+        let tree = UiaControlTree { walker: &walker };
+        let walked = walk_tree(&tree, &window, max_nodes, MAX_DEPTH)?;
+        let after_rect = rect_from_win32(ffi::visible_frame(hwnd).ok_or(DesktopError::TargetGone)?);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+        {
+            return Err(DesktopError::TargetGone);
+        }
+        if !before_rect.matches(&after_rect) {
+            return Err(DesktopError::Failed(
+                "window geometry changed during inspection; inspect again".into(),
+            ));
+        }
+        if walked.had_unreadable_elements {
+            tracing::debug!(
+                target_id = %target.target_id,
+                nodes = walked.nodes.len(),
+                "computer use: skipped disappeared UIA descendants during inspection"
+            );
+        }
         Ok(RawInspection {
-            nodes,
-            truncated,
+            nodes: walked.nodes,
+            truncated: walked.truncated,
             fidelity: Fidelity::Partial,
         })
     }
 
     fn secure_input_active(&self) -> bool {
-        // The macOS backend answers this by asking whether a secure *input*
-        // state is up (a password field holding the keyboard). Windows has no
-        // equivalent flag, so the question is answered the way the platform does
-        // express it: the secure *desktop* — the screen UAC and the lock screen
-        // run on — takes the input desktop away from this process, and input
-        // sent while it is up cannot reach the target.
-        //
-        // Answering `true` unconditionally (the trait's default for "cannot
-        // tell") would be safe but would refuse every inspection and every action
-        // for the whole session, because policy checks this on both paths. The
-        // narrower protection against typing into a credential field is enforced
-        // where it can be seen: `is_password` withholds `SetValue` from such a
-        // node, and `PressKeys` refuses when the focused element is one.
         secure_desktop_active()
     }
 
@@ -367,131 +414,17 @@ impl Desktop for WindowsDesktop {
         uid: Option<&str>,
         action: &Action,
     ) -> Result<Dispatch, DesktopError> {
-        let kind = action.kind.ok_or(DesktopError::NotActionable)?;
-        // Verify that the bound handle still belongs to the granted process
-        // before querying its token, so a closed window reports `TargetGone`
-        // rather than an unreadable or recycled PID's integrity verdict.
-        let (target_hwnd, target_pid) = verified_target_hwnd(target)?;
-        // An action into a higher-integrity window is refused before anything
-        // else is attempted — including opening the element — because UIPI would
-        // drop the input silently and `SendInput` would still report it sent.
-        integrity::ensure_allowed(target_pid, "the target")?;
-        let window = self.window_element(target)?;
-        // A window whose UI thread has stopped pumping makes every later call pay
-        // the full connection timeout, and an action re-walks its path to resolve
-        // the element; refuse now instead of after a minute of waiting.
-        if window_is_hung(target_hwnd) {
-            return Err(DesktopError::Timeout);
-        }
-        // A key chord targets the granted window as a whole, so it needs no
-        // element; it is delivered as real input because Windows publishes no
-        // pattern that presses a key.
-        if kind == ActionKind::PressKeys {
-            let keys = action.keys.as_deref().ok_or(DesktopError::NotActionable)?;
-            focus_window(&window)?;
-            let automation = self.automation()?;
-            input::press_chords_checked(
-                keys,
-                || verify_press_keys_ready(&automation, target_hwnd),
-                DesktopError::Failed,
-            )?;
-            return Ok(Dispatch::Complete(Dispatched::PhysicalInput));
-        }
-        let uid = uid.ok_or(DesktopError::ElementNotFound)?;
-        let automation = self.automation()?;
-        // SAFETY: both objects are live for the duration of this call.
-        let walker = unsafe { automation.ControlViewWalker() }.map_err(map_error)?;
-        let element = self.resolve(&walker, &window, uid)?;
-        match kind {
-            // A left click prefers the control's own interface, and falls back to
-            // a real click when the provider has none: custom-drawn controls and
-            // many modern toolkits expose no invoke pattern at all, and a click
-            // that silently does nothing is worse than one that moves the pointer.
-            ActionKind::Click => match actions::invoke(&element) {
-                Ok(dispatched) => Ok(dispatched),
-                Err(DesktopError::NotActionable) => click_for_real(&element, &window, 1),
-                Err(other) => Err(other),
-            },
-            // No pattern expresses "secondary click" or "two clicks": both are
-            // pointer concepts, so they go straight to real input.
-            ActionKind::DoubleClick => click_for_real(&element, &window, 2),
-            ActionKind::LongPress => {
-                if is_password_with_retry(&element)? {
-                    return Err(DesktopError::SecureInput);
-                }
-                let enabled = element_bool(&element, |node| unsafe { node.CurrentIsEnabled() });
-                if !enabled {
-                    return Err(DesktopError::NotActionable);
-                }
-                let (left, top) = focus_and_locate(&element, &window)?;
-                let bounds = element_bounds(&element).ok_or(DesktopError::NotActionable)?;
-                if !bounds.contains(left - bounds.x, top - bounds.y) {
-                    return Err(DesktopError::NotActionable);
-                }
-                ensure_point_is_granted(&window, left, top)?;
-                return input::long_press(target_hwnd, left, top).map(Dispatch::Holding);
-            }
-            ActionKind::RightClick => {
-                let (x, y) = focus_and_locate(&element, &window)?;
-                ensure_point_is_granted(&window, x, y)?;
-                input::move_pointer(x, y).map_err(DesktopError::Failed)?;
-                input::click(input::Button::Right, 1).map_err(DesktopError::Failed)?;
-                Ok(Dispatched::PhysicalInput)
-            }
-            ActionKind::SetValue => {
-                let text = action.text.as_deref().ok_or(DesktopError::NotActionable)?;
-                // The advertised action set withholds SetValue from a password
-                // field: a uid alone must not turn the refused request into a
-                // delivered one.
-                if is_password_with_retry(&element)? {
-                    return Err(DesktopError::SecureInput);
-                }
-                actions::set_value(&element, text)
-            }
-            ActionKind::Select => actions::select(&element),
-            ActionKind::Scroll => {
-                let scroll = action.scroll.ok_or(DesktopError::NotActionable)?;
-                // The scroll pattern is the only way to scroll a control without
-                // moving the pointer, but browsers and custom-drawn surfaces
-                // publish none, so a wheel notch is the fallback — and the only
-                // path that honours the magnitude of the request.
-                match actions::scroll(&element, scroll.dy) {
-                    Ok(dispatched) => Ok(dispatched),
-                    Err(DesktopError::NotActionable) => {
-                        let (x, y) = focus_and_locate(&element, &window)?;
-                        ensure_point_is_granted(&window, x, y)?;
-                        input::move_pointer(x, y).map_err(DesktopError::Failed)?;
-                        input::scroll_wheel(scroll.dy).map_err(DesktopError::Failed)?;
-                        Ok(Dispatched::PhysicalInput)
-                    }
-                    Err(other) => Err(other),
-                }
-            }
-            ActionKind::PressKeys => unreachable!("handled above"),
-        }
-        .map(Dispatch::Complete)
+        perform_action(self, target, uid, action)
     }
 }
 
 /// The process that spawned this one, for the unconditional self-target refusal.
-///
-/// host-core draws no windows; the windows that must never be driven belong to
-/// the Electron process that launched this sidecar, so its pid has to be part of
-/// the answer `Desktop::self_pids` gives.
 pub(super) fn parent_process_id() -> Option<u32> {
     ffi::parent_process_id()
 }
 
-/// Bring a window forward, and fail when the interface refuses.
-///
-/// Real input is delivered to whatever is in front, so a click or a key chord
-/// must make its own window active first; otherwise the event lands in a
-/// different application. `SetFocus` can also fail silently — a window on another
-/// virtual desktop, a hung UI thread, or `WS_EX_NOACTIVATE` — which is why the
-/// caller verifies the foreground window afterwards rather than trusting this.
 fn focus_window(window: &IUIAutomationElement) -> Result<(), DesktopError> {
-    // SAFETY: the element is live for this call, and setting focus is the
-    // accessibility interface's own request, not a synthetic click.
+    // SAFETY: the element is live for this call.
     unsafe {
         window.SetFocus().map_err(map_error)?;
     }
@@ -501,12 +434,9 @@ fn focus_window(window: &IUIAutomationElement) -> Result<(), DesktopError> {
 /// Confirm a bound target's handle is still live and owned by the same process.
 fn verified_target_hwnd(target: &TargetRef) -> Result<(HWND, u32), DesktopError> {
     let hwnd = hwnd_for(target)?;
-    // Re-reading the process id is what turns a recycled handle into a refusal:
-    // Windows reuses handles, so the same number can belong to a different
-    // application by the time an action arrives.
     let mut pid: u32 = 0;
-    // SAFETY: the handle was validated by the caller's grant and the out
-    // pointer is sized; a destroyed window leaves pid at zero.
+    // SAFETY: `hwnd` was parsed from the host's target ref; destroyed handles
+    // leave `pid` at 0.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid == 0 || pid as i32 != target.pid {
         return Err(DesktopError::TargetGone);
@@ -522,9 +452,6 @@ fn verify_press_keys_ready(
 ) -> Result<(), DesktopError> {
     let pid = foreground_target_pid(target_hwnd).ok_or(DesktopError::NotActionable)?;
     integrity::ensure_allowed(pid, "the foreground window")?;
-    // A key chord is typing, and typing into a password field is the input this
-    // capability never synthesises. Windows has no secure-input flag to consult,
-    // so the focused element is asked before every chord.
     let focused =
         ffi::with_retry(|| unsafe { automation.GetFocusedElement() }).map_err(|error| {
             match map_error(error) {
@@ -535,34 +462,21 @@ fn verify_press_keys_ready(
     if is_password_with_retry(&focused)? {
         return Err(DesktopError::SecureInput);
     }
-    // Re-verify foreground ownership and integrity after the cross-process COM
-    // round-trip so a focus change during inspection cannot redirect input.
     let pid = foreground_target_pid(target_hwnd).ok_or(DesktopError::NotActionable)?;
     integrity::ensure_allowed(pid, "the foreground window")
 }
 
-/// Whether the foreground window is the granted target's window.
-///
-/// A key chord and a real click are delivered to the foreground window, not to
-/// the window the caller named. If focusing did not take, the input would land
-/// somewhere the grant does not cover — possibly a window that silently discards
-/// it — so the caller is refused instead.
 fn foreground_is(hwnd: HWND) -> bool {
     foreground_target_pid(hwnd).is_some()
 }
 
-/// The pid of the foreground window when it is the granted target's window.
-///
-/// Both the window check and the pid read inspect the same foreground handle so
-/// a focus change between them cannot slip past the integrity check.
 fn foreground_target_pid(expected: HWND) -> Option<u32> {
-    // SAFETY: both calls take handles and read no caller memory.
+    // SAFETY: Win32 window queries read no caller memory.
     unsafe {
         let foreground = GetForegroundWindow();
         if foreground.0.is_null() {
             return None;
         }
-        // A destroyed handle has no root; two null roots must not compare equal.
         let root = GetAncestor(foreground, GA_ROOT);
         if root.0.is_null() || root.0 != GetAncestor(expected, GA_ROOT).0 {
             return None;
@@ -573,34 +487,30 @@ fn foreground_target_pid(expected: HWND) -> Option<u32> {
     }
 }
 
-/// Whether a secure desktop currently holds the input.
-///
-/// `OpenInputDesktop` fails with `ERROR_ACCESS_DENIED` when another desktop holds
-/// the input, and a desktop whose name is not `default` is not the one this
-/// process draws on. Both mean the same thing here: input would not reach a
-/// granted window, so the capability refuses until the user dismisses the prompt
-/// or unlocks.
-fn secure_desktop_active() -> bool {
-    // SAFETY: the call returns an owned handle that is closed below.
+/// Read the active input desktop name, or `None` when inaccessible (e.g. UAC /
+/// lock screen / non-interactive service session).
+pub(super) fn active_input_desktop_name() -> Option<String> {
+    // SAFETY: handle returned by `OpenInputDesktop` is closed before returning.
     let desktop = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) };
     let Ok(desktop) = desktop else {
-        return true;
+        return None;
     };
-    let active = input_desktop_name(desktop)
-        .map(|name| !name.eq_ignore_ascii_case("default"))
-        .unwrap_or(true);
-    // SAFETY: the handle came from `OpenInputDesktop` and is not used again.
+    let name = input_desktop_name(desktop);
     unsafe {
         let _ = CloseDesktop(desktop);
     }
-    active
+    name
 }
 
-/// The name of an input desktop, or `None` when it cannot be read.
+/// Whether the session is locked/disconnected or a secure desktop holds input.
+fn secure_desktop_active() -> bool {
+    let connect_state = ffi::session_connect_state();
+    let desktop_name = active_input_desktop_name();
+    is_session_locked(connect_state, desktop_name.as_deref())
+}
+
 fn input_desktop_name(desktop: HDESK) -> Option<String> {
-    // The call reports the required byte length on a zero-length query.
     let mut needed: u32 = 0;
-    // SAFETY: a null buffer with zero length asks only for the size.
     unsafe {
         let _ = GetUserObjectInformationW(HANDLE(desktop.0), UOI_NAME, None, 0, Some(&mut needed));
     }
@@ -608,7 +518,6 @@ fn input_desktop_name(desktop: HDESK) -> Option<String> {
         return None;
     }
     let mut buffer = vec![0u16; (needed as usize).div_ceil(2)];
-    // SAFETY: the buffer is at least `needed` bytes and outlives the call.
     unsafe {
         GetUserObjectInformationW(
             HANDLE(desktop.0),
@@ -626,28 +535,17 @@ fn input_desktop_name(desktop: HDESK) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..end]))
 }
 
-/// Whether a window's UI thread has stopped pumping messages.
-///
-/// A hung window makes every UIA call pay its full connection timeout, and an
-/// action re-walks the element path first, so the cost compounds. Asking costs
-/// one cheap call and turns a minute of waiting into an immediate refusal.
 fn window_is_hung(hwnd: HWND) -> bool {
-    // SAFETY: the call takes a handle and reads no caller memory.
+    // SAFETY: takes a handle and reads no caller memory.
     unsafe { IsHungAppWindow(hwnd).as_bool() }
 }
 
-/// The top-level window under a screen point, or `None` when nothing is there.
-///
-/// Physical input is aimed at a point, but the grant is about a window. Between
-/// the inspection that produced the point and the click that uses it, the target
-/// can move, be covered by a modal, or be replaced — so the point is resolved at
-/// send time and compared with the window the grant is bound to.
 fn window_at(x: f64, y: f64) -> Option<HWND> {
     let point = windows::Win32::Foundation::POINT {
         x: x.round() as i32,
         y: y.round() as i32,
     };
-    // SAFETY: the call takes a point by value and reads no caller memory.
+    // SAFETY: takes a point by value and reads no caller memory.
     unsafe {
         let under = WindowFromPoint(point);
         if under.0.is_null() {
@@ -657,25 +555,23 @@ fn window_at(x: f64, y: f64) -> Option<HWND> {
     }
 }
 
-/// The window handle behind an accessibility element.
-///
-/// Only the window element itself carries one; a child control reports a null
-/// handle, which is why the caller falls back to the foreground comparison.
-fn element_window(element: &IUIAutomationElement) -> Option<HWND> {
-    // SAFETY: the element is live for this call and the handle is returned by value.
-    let hwnd = unsafe { element.CurrentNativeWindowHandle() }.ok()?;
-    (!hwnd.0.is_null()).then_some(hwnd)
+fn rect_from_win32(frame: windows::Win32::Foundation::RECT) -> Rect {
+    Rect {
+        x: f64::from(frame.left),
+        y: f64::from(frame.top),
+        width: f64::from(frame.right - frame.left),
+        height: f64::from(frame.bottom - frame.top),
+    }
 }
 
-/// Refuse a point that does not belong to the granted window, or that lands in a
-/// process whose integrity level would drop the input anyway.
-fn ensure_point_is_granted(
-    window: &IUIAutomationElement,
-    x: f64,
-    y: f64,
-) -> Result<(), DesktopError> {
+fn ensure_point_is_granted(target_hwnd: HWND, x: f64, y: f64) -> Result<(), DesktopError> {
     let actual = window_at(x, y).ok_or(DesktopError::TargetGone)?;
-    if !foreground_is_window(window, actual) {
+    // SAFETY: both handles are live window handles.
+    let same_root = unsafe {
+        let expected_root = GetAncestor(target_hwnd, GA_ROOT);
+        !expected_root.0.is_null() && GetAncestor(actual, GA_ROOT).0 == expected_root.0
+    };
+    if !same_root {
         return Err(DesktopError::NotActionable);
     }
     let mut pid: u32 = 0;
@@ -685,59 +581,6 @@ fn ensure_point_is_granted(
         return Err(DesktopError::TargetGone);
     }
     integrity::ensure_allowed(pid, "the window under the click point")
-}
-
-/// Whether a point's window is the same window the element belongs to.
-///
-/// An element that reports no native handle is compared through the top-level
-/// ancestor of the point instead: the granted window is the scope, so a point
-/// inside a child control of that window is still the same window.
-fn foreground_is_window(window: &IUIAutomationElement, actual: HWND) -> bool {
-    match element_window(window) {
-        Some(expected) => {
-            // SAFETY: both handles were produced by the calls above.
-            unsafe { GetAncestor(actual, GA_ROOT).0 == GetAncestor(expected, GA_ROOT).0 }
-        }
-        // No handle published: fall back to the foreground check, which is the
-        // same top-level comparison the key-chord path uses.
-        None => {
-            // SAFETY: the call takes a handle and reads no caller memory.
-            unsafe {
-                let foreground = GetForegroundWindow();
-                !foreground.0.is_null()
-                    && GetAncestor(foreground, GA_ROOT).0 == GetAncestor(actual, GA_ROOT).0
-            }
-        }
-    }
-}
-
-/// Make the granted window active and report where inside the element a click
-/// should land.
-fn focus_and_locate(
-    element: &IUIAutomationElement,
-    window: &IUIAutomationElement,
-) -> Result<(f64, f64), DesktopError> {
-    focus_window(window)?;
-    let mut point = windows::Win32::Foundation::POINT::default();
-    // SAFETY: the out pointer is sized and the element is live.
-    let reported = unsafe { element.GetClickablePoint(&mut point) }
-        .ok()
-        .filter(|ok| ok.as_bool())
-        .map(|_| point);
-    input::clickable_point(reported, element_bounds(element)).ok_or(DesktopError::NotActionable)
-}
-
-/// Click an element for real, after trying the control's own interface.
-fn click_for_real(
-    element: &IUIAutomationElement,
-    window: &IUIAutomationElement,
-    clicks: usize,
-) -> Result<Dispatched, DesktopError> {
-    let (x, y) = focus_and_locate(element, window)?;
-    ensure_point_is_granted(window, x, y)?;
-    input::move_pointer(x, y).map_err(DesktopError::Failed)?;
-    input::click(input::Button::Left, clicks).map_err(DesktopError::Failed)?;
-    Ok(Dispatched::PhysicalInput)
 }
 
 fn hwnd_for(target: &TargetRef) -> Result<HWND, DesktopError> {
@@ -751,67 +594,48 @@ fn hwnd_for(target: &TargetRef) -> Result<HWND, DesktopError> {
     Ok(HWND(raw as *mut std::ffi::c_void))
 }
 
-fn role_of(element: &IUIAutomationElement) -> String {
+fn role_of_checked(element: &IUIAutomationElement) -> Result<String, DesktopError> {
     // SAFETY: the element is live for the duration of the call.
-    match unsafe { element.CurrentControlType() } {
-        Ok(control_type) => control_type_name(control_type.0),
-        Err(_) => "unknown".into(),
+    match ffi::with_retry(|| unsafe { element.CurrentControlType() }) {
+        Ok(control_type) => Ok(control_type_name(control_type.0)),
+        Err(error) => Err(map_error(error)),
     }
 }
 
-/// The UIA control type as a stable, model-friendly word.
-///
-/// A fixed table rather than `CurrentLocalizedControlType`: the localized name
-/// changes with the system language, and a model that is told "Knopf" in German
-/// and "Button" in English cannot learn one consistent vocabulary.
-fn control_type_name(id: i32) -> String {
-    let name = match id {
-        50000 => "button",
-        50001 => "calendar",
-        50002 => "checkbox",
-        50003 => "combobox",
-        50004 => "edit",
-        50005 => "link",
-        50006 => "image",
-        50007 => "listitem",
-        50008 => "list",
-        50009 => "menu",
-        50010 => "menubar",
-        50011 => "menuitem",
-        50012 => "progressbar",
-        50013 => "radiobutton",
-        50014 => "scrollbar",
-        50015 => "slider",
-        50016 => "spinner",
-        50017 => "statusbar",
-        50018 => "tab",
-        50019 => "tabitem",
-        50020 => "text",
-        50021 => "toolbar",
-        50022 => "tooltip",
-        50023 => "tree",
-        50024 => "treeitem",
-        50025 => "custom",
-        50026 => "group",
-        50027 => "thumb",
-        50028 => "datagrid",
-        50029 => "dataitem",
-        50030 => "document",
-        50031 => "splitbutton",
-        50032 => "window",
-        50033 => "pane",
-        50034 => "header",
-        50035 => "headeritem",
-        50036 => "table",
-        50037 => "titlebar",
-        50038 => "separator",
-        _ => return format!("control-{id}"),
-    };
-    name.into()
+fn element_runtime_id(element: &IUIAutomationElement) -> Option<String> {
+    // SAFETY: `GetRuntimeId` returns an owned `SAFEARRAY*` of `i32`s or error.
+    let psa = unsafe { element.GetRuntimeId() }.ok()?;
+    if psa.is_null() {
+        return None;
+    }
+    // SAFETY: reading bounds and elements of a 1D `VT_I4` SAFEARRAY, then destroying it.
+    unsafe {
+        let mut parts = Vec::new();
+        if let (Ok(lbound), Ok(ubound)) = (
+            windows::Win32::System::Ole::SafeArrayGetLBound(psa, 1),
+            windows::Win32::System::Ole::SafeArrayGetUBound(psa, 1),
+        ) {
+            if ubound >= lbound {
+                for idx in lbound..=ubound {
+                    let mut val = 0i32;
+                    if windows::Win32::System::Ole::SafeArrayGetElement(
+                        psa,
+                        &idx,
+                        std::ptr::from_mut(&mut val).cast(),
+                    )
+                    .is_ok()
+                    {
+                        parts.push(val.to_string());
+                    }
+                }
+            }
+        }
+        let _ = windows::Win32::System::Ole::SafeArrayDestroy(psa);
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
 }
 
 fn element_label(element: &IUIAutomationElement) -> Option<String> {
-    // SAFETY: the element is live for the duration of the call.
     let name = unsafe { element.CurrentName() }.ok()?;
     let text = name.to_string();
     let trimmed = text.trim();
@@ -841,7 +665,6 @@ fn element_bool(
 }
 
 fn element_bounds(element: &IUIAutomationElement) -> Option<Rect> {
-    // SAFETY: the element is live for the duration of the call.
     let rect = unsafe { element.CurrentBoundingRectangle() }.ok()?;
     let width = f64::from(rect.right - rect.left);
     let height = f64::from(rect.bottom - rect.top);
@@ -856,35 +679,44 @@ fn element_bounds(element: &IUIAutomationElement) -> Option<Rect> {
     })
 }
 
-/// Whether this element offers a writable value.
 fn has_settable_value(element: &IUIAutomationElement) -> bool {
-    // SAFETY: the element is live for the duration of the call.
     if let Ok(pattern) =
         unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
     {
-        // SAFETY: the pattern belongs to the live element.
         let read_only = unsafe { pattern.CurrentIsReadOnly() }
             .map(|value| value.as_bool())
             .unwrap_or(true);
-        return !read_only;
+        if !read_only {
+            return true;
+        }
+    }
+    if let Ok(range) = unsafe {
+        element.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId)
+    } {
+        let read_only = unsafe { range.CurrentIsReadOnly() }
+            .map(|value| value.as_bool())
+            .unwrap_or(true);
+        if !read_only {
+            return true;
+        }
     }
     false
 }
 
-/// The actions this element can actually perform.
-///
-/// Only patterns that are really present are advertised: a model that is told a
-/// pane is clickable, and then refused, spends a step learning nothing.
 fn available_actions(
     element: &IUIAutomationElement,
     has_value: bool,
     has_bounds: bool,
     allow_hold: bool,
 ) -> Vec<ActionKind> {
-    // SAFETY: the element is live for the duration of the call.
     let can_invoke = unsafe {
         element
             .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            .is_ok()
+    };
+    let can_toggle = unsafe {
+        element
+            .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
             .is_ok()
     };
     let can_legacy = unsafe {
@@ -894,7 +726,6 @@ fn available_actions(
             )
             .is_ok()
     };
-    // SAFETY: as above.
     let can_select = unsafe {
         element
             .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
@@ -909,67 +740,11 @@ fn available_actions(
                 .is_ok()
     };
     action_set(
-        can_invoke, can_legacy, has_value, can_select, can_scroll, has_bounds, allow_hold,
+        can_invoke, can_toggle, can_legacy, has_value, can_select, can_scroll, has_bounds,
+        allow_hold,
     )
 }
 
-/// The advertised action set, split from the element so the policy is testable.
-fn action_set(
-    can_invoke: bool,
-    can_legacy: bool,
-    has_value: bool,
-    can_select: bool,
-    can_scroll: bool,
-    has_bounds: bool,
-    allow_hold: bool,
-) -> Vec<ActionKind> {
-    let mut actions = Vec::new();
-    if can_invoke || can_legacy || has_bounds {
-        actions.push(ActionKind::Click);
-    }
-    if has_bounds {
-        actions.push(ActionKind::RightClick);
-        actions.push(ActionKind::DoubleClick);
-        if allow_hold {
-            actions.push(ActionKind::LongPress);
-        }
-    }
-    if has_value {
-        actions.push(ActionKind::SetValue);
-    }
-    if can_select {
-        actions.push(ActionKind::Select);
-    }
-    if can_scroll {
-        actions.push(ActionKind::Scroll);
-    }
-    actions
-}
-
-/// The application identity the denylist and the self-target check match.
-///
-/// Windows names an application by its executable (`Notepad.exe`,
-/// `1Password.exe`), which is also how the built-in denylist entries are
-/// spelled. The window class is kept only as a fallback for a process whose
-/// image name could not be read — an elevated or protected process, which the
-/// elevation refusal already covers.
-fn target_identity(exe_name: Option<&str>, class_name: &str) -> (String, String) {
-    let name = exe_name
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(class_name);
-    (name.to_ascii_lowercase(), name.to_string())
-}
-
-/// Map a UI Automation failure onto the contract's refusals.
-///
-/// The distinction that matters is what the caller should do next: a provider
-/// that did not answer is a timeout, an element that went away is "not found",
-/// and everything else is a failure worth reporting verbatim. Collapsing these
-/// makes a momentarily busy window indistinguishable from a deleted button.
 fn map_error(error: windows::core::Error) -> DesktopError {
-    match ffi::classify(&error) {
-        ffi::Failure::Timeout => DesktopError::Timeout,
-        ffi::Failure::Gone => DesktopError::ElementNotFound,
-        ffi::Failure::Busy | ffi::Failure::Other => DesktopError::Failed(ffi::describe(&error)),
-    }
+    map_hresult_failure(error.code().0, || ffi::describe(&error))
 }

@@ -12,20 +12,23 @@
 use windows::core::BSTR;
 use windows::Win32::UI::Accessibility::{
     IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationScrollItemPattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement,
-    ScrollAmount_NoAmount, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
-    UIA_ScrollItemPatternId, UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_ValuePatternId,
+    IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    ScrollAmount, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount,
+    UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId,
+    UIA_ScrollItemPatternId, UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+    UIA_ValuePatternId,
 };
 
 use super::super::backend::{DesktopError, Dispatched};
+use super::super::windows_core::{parse_range_value, plan_scroll_pattern, ScrollAxis};
 use super::map_error;
 
 /// Dispatch the element's own primary action.
 ///
-/// `InvokePattern` is the documented answer; the legacy accessibility default
-/// action is the fallback for providers that predate it, which is a large share
-/// of classic Win32 and WinForms controls.
+/// `InvokePattern` is tried first, then `TogglePattern` (checkboxes and
+/// switches that do not expose invoke), then the legacy `DoDefaultAction` for
+/// classic Win32 and WinForms controls.
 pub(super) fn invoke(element: &IUIAutomationElement) -> Result<Dispatched, DesktopError> {
     // SAFETY: the element came from a verified walk in the caller's own call.
     if let Ok(pattern) =
@@ -33,6 +36,13 @@ pub(super) fn invoke(element: &IUIAutomationElement) -> Result<Dispatched, Deskt
     {
         // SAFETY: the pattern belongs to the live element.
         unsafe { pattern.Invoke() }.map_err(map_error)?;
+        return Ok(Dispatched::AccessibilityAction);
+    }
+    if let Ok(toggle) =
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
+    {
+        // SAFETY: the pattern belongs to the live element.
+        unsafe { toggle.Toggle() }.map_err(map_error)?;
         return Ok(Dispatched::AccessibilityAction);
     }
     if let Ok(legacy) = unsafe {
@@ -48,6 +58,9 @@ pub(super) fn invoke(element: &IUIAutomationElement) -> Result<Dispatched, Deskt
 }
 
 /// Set a control's value through the property its provider exposes.
+///
+/// Tries `ValuePattern` (refusing read-only), then `RangeValuePattern` for
+/// sliders/spinners (validating finite range bounds), then legacy `SetValue`.
 pub(super) fn set_value(
     element: &IUIAutomationElement,
     text: &str,
@@ -56,14 +69,25 @@ pub(super) fn set_value(
     if let Ok(pattern) =
         unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
     {
-        // A read-only field would reject the write anyway; saying so is clearer
-        // than reporting a generic rejection.
         // SAFETY: the pattern belongs to the live element.
         if let Ok(true) = unsafe { pattern.CurrentIsReadOnly() }.map(|value| value.as_bool()) {
             return Err(DesktopError::NotActionable);
         }
         // SAFETY: as above; the value is copied by the provider.
         unsafe { pattern.SetValue(&BSTR::from(text)) }.map_err(map_error)?;
+        return Ok(Dispatched::AccessibilityAction);
+    }
+    if let Ok(range) = unsafe {
+        element.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId)
+    } {
+        // SAFETY: the pattern belongs to the live element.
+        let read_only = unsafe { range.CurrentIsReadOnly() }
+            .map(|value| value.as_bool())
+            .unwrap_or(true);
+        let min = unsafe { range.CurrentMinimum() }.map_err(map_error)?;
+        let max = unsafe { range.CurrentMaximum() }.map_err(map_error)?;
+        let numeric = parse_range_value(text, read_only, min, max)?;
+        unsafe { range.SetValue(numeric) }.map_err(map_error)?;
         return Ok(Dispatched::AccessibilityAction);
     }
     if let Ok(legacy) = unsafe {
@@ -93,33 +117,35 @@ pub(super) fn select(element: &IUIAutomationElement) -> Result<Dispatched, Deskt
     invoke(element)
 }
 
-/// Scroll the element, or the nearest ancestor that can scroll for it.
-///
-/// Scrolling a list item rarely exists on the item itself, so the item is first
-/// asked to bring itself into view and the scrollable ancestor is used when it
-/// cannot. Both are accessibility actions: the wheel is never turned.
-pub(super) fn scroll(element: &IUIAutomationElement, dy: f64) -> Result<Dispatched, DesktopError> {
+fn to_scroll_amount(axis: ScrollAxis) -> ScrollAmount {
+    match axis {
+        ScrollAxis::NoAmount => ScrollAmount_NoAmount,
+        ScrollAxis::LargeIncrement => ScrollAmount_LargeIncrement,
+        ScrollAxis::LargeDecrement => ScrollAmount_LargeDecrement,
+    }
+}
+
+/// Scroll the element horizontally and/or vertically via UI Automation patterns.
+pub(super) fn scroll(
+    element: &IUIAutomationElement,
+    dx: f64,
+    dy: f64,
+) -> Result<Dispatched, DesktopError> {
+    let (horizontal, vertical) = plan_scroll_pattern(dx, dy)?;
     // SAFETY: the element came from a verified walk in the caller's own call.
     if let Ok(item) = unsafe {
         element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
     } {
-        // SAFETY: the pattern belongs to the live element; bringing the item
-        // into view is the closest pattern equivalent of a wheel notch.
         if unsafe { item.ScrollIntoView() }.is_ok() {
             return Ok(Dispatched::AccessibilityAction);
         }
     }
-    let amount = if dy >= 0.0 {
-        ScrollAmount_LargeIncrement
-    } else {
-        ScrollAmount_LargeDecrement
-    };
     if let Ok(pattern) =
         unsafe { element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) }
     {
-        // SAFETY: as above; the no-amount constant means "do not scroll this
-        // axis", which is what a one-dimensional delta asks for.
-        unsafe { pattern.Scroll(ScrollAmount_NoAmount, amount) }.map_err(map_error)?;
+        // SAFETY: the pattern belongs to the live element.
+        unsafe { pattern.Scroll(to_scroll_amount(horizontal), to_scroll_amount(vertical)) }
+            .map_err(map_error)?;
         return Ok(Dispatched::AccessibilityAction);
     }
     Err(DesktopError::NotActionable)
