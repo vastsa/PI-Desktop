@@ -348,6 +348,8 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       agentHost,
       changed,
       browseRoot: config.browseRoot,
+      dataDir: config.dataDir,
+      currentVersion: APP_VERSION,
       log: (level, message, data) => log(level, message, data),
     }),
     devices: {

@@ -101,4 +101,5 @@ export * from "./event-usage.js";
 export * from "./storage.js";
 export * from "./browser-cookies.js";
 export * from "./session-experts.js";
+export * from "./semver.js";
 export { appendLocalFileReferenceContext } from "./local-file-references.js";

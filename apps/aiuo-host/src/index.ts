@@ -7,3 +7,4 @@ export * from "./host-operations.js";
 export * from "./logger.js";
 export * from "./organization.js";
 export * from "./terminal.js";
+export * from "./update-check.js";

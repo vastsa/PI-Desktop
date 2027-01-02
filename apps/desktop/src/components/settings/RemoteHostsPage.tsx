@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { RemoteHostSummary } from "@pi-desktop/shared";
+import { APP_VERSION, isNewerVersion, type RemoteHostSummary } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { isRemoteClient } from "../../lib/client-surface";
 import { remoteHostErrorKey } from "../../lib/remote-host-errors";
@@ -40,6 +40,15 @@ import {
 } from "./RemoteHostDialogs";
 
 const AIUO_HOST_COMMAND = "aiuo-host --host 0.0.0.0 --port 9443\naiuo-host pair";
+const AIUO_HOST_UPDATE_COMMAND = "curl -fsSL https://raw.githubusercontent.com/vastsa/PI-Desktop/main/scripts/install-aiuo-host.sh | bash";
+
+function isHeadlessHostOutdated(host: RemoteHostSummary): boolean {
+  return (
+    host.connected &&
+    (host.serverKind === "aiuo-host" || host.serverKind === "pi-host") &&
+    isNewerVersion(APP_VERSION, host.serverVersion)
+  );
+}
 
 function remoteHostStatusKey(host: RemoteHostSummary) {
   if (host.status === "connecting") return "settings.remoteHosts.statusConnecting";
@@ -247,6 +256,13 @@ export function RemoteHostsPage() {
     }
   };
 
+  const copyUpdateCommand = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(AIUO_HOST_UPDATE_COMMAND);
+      showToast(t("settings.remoteHosts.updateCommandCopied"), { variant: "info" });
+    } catch { /* ignore clipboard denial */ }
+  }, [showToast, t]);
+
   const hasHosts = Boolean(hosts && hosts.length > 0);
   const openLanSettings = () => setSettingsTab("system");
 
@@ -350,6 +366,7 @@ export function RemoteHostsPage() {
             const confirming = confirmRemove === host.hostKey;
             const isRemoving = removing === host.hostKey;
             const isReconnecting = reconnecting === host.hostKey;
+            const updateAvailable = isHeadlessHostOutdated(host);
             return (
               <article
                 key={host.hostKey}
@@ -380,6 +397,9 @@ export function RemoteHostsPage() {
                       <span className="settings-remote-host-version">
                         {[kind, host.serverVersion ? `v${host.serverVersion.replace(/^v/, "")}` : null].filter(Boolean).join(" · ")}
                       </span>
+                    ) : null}
+                    {updateAvailable ? (
+                      <Badge tone="warning">{t("settings.remoteHosts.updateAvailable")}</Badge>
                     ) : null}
                     {host.connected && !host.legacySsh ? (
                       <span className="settings-remote-host-encrypted" title={t("settings.remoteHosts.codeVerified")}>
@@ -429,6 +449,17 @@ export function RemoteHostsPage() {
                           <IconNewProject size={14} aria-hidden="true" />
                           <span>{remoteT("newProject")}</span>
                         </Button>
+                      ) : null}
+                      {updateAvailable ? (
+                        <TooltipButton
+                          type="button"
+                          className="settings-remote-host-icon-btn"
+                          tooltip={t("settings.remoteHosts.copyUpdateCommand")}
+                          ariaLabel={t("settings.remoteHosts.copyUpdateCommand")}
+                          onClick={() => void copyUpdateCommand()}
+                        >
+                          <IconCopy size={15} />
+                        </TooltipButton>
                       ) : null}
                       {!host.legacySsh ? (
                         <TooltipButton

@@ -14,6 +14,7 @@ import {
   scrubSecrets,
   type FetchLike,
 } from "./provider-operations.js";
+import { createAiuoHostUpdateOperations } from "./update-check.js";
 
 type ProviderResult = { provider: ProviderPublic | null };
 
@@ -39,13 +40,17 @@ export function createAiuoHostAdmin({
   agentHost,
   changed,
   browseRoot,
+  dataDir,
+  currentVersion,
   fetchFn,
   log,
 }: {
   getHost: () => HostRpc | null;
   agentHost: Pick<AgentHost, "reorderTurn">;
-  changed(topic: "provider" | "skill" | "session" | "project"): void;
+  changed(topic: "provider" | "skill" | "session" | "project" | "update"): void;
   browseRoot?: string;
+  dataDir?: string;
+  currentVersion?: string;
   fetchFn?: FetchLike;
   log?: (level: "warn", message: string, data?: Record<string, unknown>) => void;
 }): RacpAdminAccess {
@@ -93,7 +98,15 @@ export function createAiuoHostAdmin({
     fetchFn,
     log,
   });
+  const updateOps = createAiuoHostUpdateOperations({
+    currentVersion,
+    dataDir,
+    changed: () => changed("update"),
+    fetchFn,
+    log,
+  });
   return {
+    ...updateOps,
     "provider/list": async () => ({ providers: (await call<{ providers: ProviderPublic[] }>("providers.list", { includeDisabled: true })).providers }),
     "provider/create": (input) => savingProvider(input.secretValue, call<{ provider: ProviderPublic }>("providers.create", input)),
     "provider/update": (input) => savingProvider(input.secretValue, call<ProviderResult>("providers.update", input)),

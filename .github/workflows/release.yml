@@ -430,13 +430,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compare tag with apps/desktop/package.json
+      - name: Compare tag with desktop and aiuo-host package versions
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           APP_VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          HOST_VERSION="$(node -p "require('./apps/aiuo-host/package.json').version")"
           if [ "$TAG_VERSION" != "$APP_VERSION" ]; then
             echo "::error::Tag v$TAG_VERSION does not match apps/desktop/package.json version $APP_VERSION."
+            exit 1
+          fi
+          if [ "$TAG_VERSION" != "$HOST_VERSION" ]; then
+            echo "::error::Tag v$TAG_VERSION does not match apps/aiuo-host/package.json version $HOST_VERSION."
             exit 1
           fi
 

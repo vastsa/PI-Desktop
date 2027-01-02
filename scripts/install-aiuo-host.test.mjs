@@ -24,6 +24,7 @@ test("install-aiuo-host.sh passes bash syntax check and prints usage on --help",
   assert.match(help.stdout, /--systemd/);
   assert.match(help.stdout, /--no-service/);
   assert.match(help.stdout, /--public-url <url>/);
+  assert.match(help.stdout, /--force/);
 
   const badPort = spawnSync("bash", [installerScript, "--port", "70000"], { encoding: "utf8" });
   assert.notEqual(badPort.status, 0);

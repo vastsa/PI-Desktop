@@ -74,6 +74,17 @@ fi
 # Refuse a legacy real directory, then rename a new symlink atomically. Unlike
 # ln -sfn or portable mv, rename never follows an existing directory symlink.
 [ ! -e "$root/current" ] || [ -L "$root/current" ]
+previous=
+if [ -L "$root/current" ]; then
+  previous=$(readlink "$root/current" || true)
+fi
 ln -s "$version" "$lock/current"
 NODE_OPTIONS= NODE_PATH= "$version/bin/node" --input-type=module -e 'import { renameSync } from "node:fs"; renameSync(process.argv[1], process.argv[2]);' "$lock/current" "$root/current"
+# Prune older content-addressed installs while keeping the active version and one rollback target.
+for old in "$root"/sha256-*; do
+  [ -d "$old" ] && [ ! -L "$old" ] || continue
+  [ "$old" = "$version" ] && continue
+  [ -n "$previous" ] && [ "$old" = "$previous" ] && continue
+  rm -rf "$old"
+done
 echo "AIUO_HOST_INSTALLED $version"
