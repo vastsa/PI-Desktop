@@ -906,7 +906,12 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
   `{ settlement }` — agent-runtime only, for `Write`/`Edit` delegates of an
   isolated session (03-tools-and-permissions §10.2). Both use a 10-minute
   transport deadline (`WORKTREE_DELEGATE_RPC_TIMEOUT_MS`) because they may
-  wait for the session's tools before committing and merging.
+  wait for the session's tools before committing and merging. Both are listed
+  in the sidecar proxy allowlist (`HOST_PROXY_ALLOWED` in
+  `packages/host-runtime/src/agent-sidecar.ts`), as every host method
+  agent-runtime calls must be: Electron Main answers an unlisted method with
+  `-32601` before host-core runs, and `sidecar-proxy-allowlist.test.ts` fails
+  when a `host.call` literal in agent-runtime is missing from the list (#3301).
 
 ### Tools
 - `tools.list`

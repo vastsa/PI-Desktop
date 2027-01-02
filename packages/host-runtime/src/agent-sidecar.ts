@@ -75,6 +75,12 @@ const HOST_PROXY_ALLOWED = new Set([
   "provider.resolveAuth",
   "provider.resolveSubagentModel",
   "delegation.validateRole",
+  // ADR 0329: a Write/Edit subagent of an isolated session gets its own
+  // worktree. host-core names nothing but the caller's session and delegation
+  // ids (never a path): create checkpoints the session branch, settle merges
+  // the subagent's commits back or keeps them for a resume.
+  "worktree.delegate.create",
+  "worktree.delegate.settle",
   "app.health",
   "plugins.modelContext.read",
   // Session Expert pre-completion checks, business confirmations, and private tools.
