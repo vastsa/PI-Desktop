@@ -2,7 +2,7 @@ import { readPluginsSourceSync, readMainSourceSync } from "./helpers/source-cont
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fork } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -85,6 +85,24 @@ function writeServicePlugin({ permissions = ["background.service"], services, ma
   writeFileSync(join(dir, "main.js"), main, "utf8");
   return { dir, manifest, startsFile: join(dir, "starts") };
 }
+
+test("a failing service observer cannot interrupt load rollback or leave a child running", async (t) => {
+  const { dir, manifest } = writeServicePlugin({ main: "module.exports = {};" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { runtime } = createRuntime(t);
+  let stopped = false;
+  runtime.setServices({
+    onServiceChange() { throw new Error("observer failed"); },
+    spawnProcess(options) {
+      const child = forkPluginProcess(options);
+      return { ...child, kill() { stopped = true; child.kill(); } };
+    },
+  });
+  await assert.rejects(runtime.loadFromPath(dir), /observer failed/);
+  assert.equal(runtime.getLoaded(manifest.id), undefined);
+  assert.deepEqual(runtime.getServiceStates(), []);
+  assert.equal(stopped, true);
+});
 
 /** Counts starts in the plugin directory so restarts survive a fresh process. */
 const COUNTER_PRELUDE = `

@@ -89,7 +89,7 @@ Each plugin is a directory:
 my-plugin/
 ├── manifest.json # required
 ├── package.json # optional (if it carries build artifacts / dependency metadata)
-├── main.js # plugin entry; host injects the brokered pi API
+├── main.js # desktop entry, optional for skills and agent extensions only (spec 02 §2.1)
 ├── renderer/ # plugin UI (static assets)
 │ ├── index.html
 │ └── assets/
