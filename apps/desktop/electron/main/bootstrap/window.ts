@@ -59,6 +59,7 @@ import {
 } from "../window-background";
 import { noteRendererLoaded, recoverRendererAfterGone } from "../renderer-recovery";
 import { installWindowStateSync } from "../window-state-sync";
+import { installDeferredBoundsRefit } from "../window-bounds-defer";
 
 function windowsIconPath(): string | undefined {
   if (process.platform !== "win32") return undefined;
@@ -732,7 +733,9 @@ export async function createWindow({
   }
   window.on("unmaximize", () => {
     sendMaximized();
-    refitWindowToWorkArea();
+    // The work-area refit is deferred until the drag settles (see
+    // installDeferredBoundsRefit); refitting here would fight a drag-to-restore
+    // already in progress and jump the window on pointer release (#3382).
     scheduleWorkPanelReservation();
   });
 
@@ -786,6 +789,12 @@ export async function createWindow({
       }, WORK_PANEL_USER_MOVE_RETIRE_MS);
     }, WORK_PANEL_MOVE_SETTLE_MS);
   };
+
+  // Defer the #544 work-area refit off the `unmaximize` event so a drag-to-
+  // restore never has its bounds re-planned mid-gesture (issue #3382). Each
+  // native `move` re-arms the settle window until the window is at rest.
+  installDeferredBoundsRefit(window, () => refitWindowToWorkArea(), WORK_PANEL_MOVE_SETTLE_MS);
+
   const initialDisplay = screen.getDisplayMatching(window.getBounds());
   windowState.workPanelDisplayKey = displayWorkAreaKey(
     initialDisplay.id,
