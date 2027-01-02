@@ -1,4 +1,13 @@
-import { summarizeMessageUsage, summarizeUsageRows, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
+import {
+  AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX,
+  AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME,
+  AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX,
+  AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME,
+  summarizeMessageUsage,
+  summarizeUsageRows,
+  type MessageUsage,
+  type UiMessage,
+} from "@pi-desktop/shared";
 
 export type SessionTimingMessage = Pick<
   UiMessage,
@@ -10,6 +19,8 @@ export type SessionTimingMessage = Pick<
   | "toolDurationMs"
   | "toolCompletedAt"
   | "toolStatus"
+  | "toolCallId"
+  | "toolName"
   | "parentToolCallId"
   | "nestedParentToolCallId"
   | "status"
@@ -81,6 +92,28 @@ function finiteDuration(value: number | undefined): number | undefined {
     : undefined;
 }
 
+/** Host-synthesized automatic completion rows are delivery rows, not tool
+ * executions: they never pass through `tool_start`/`tool_end` and never carry a
+ * duration (#3237). Identity is the producer's tool name plus call-id prefix —
+ * deliberately more lenient than `continuation-source.ts`, which also requires
+ * the `toolResult.details` completion marker: rows persisted before those
+ * markers existed carry the prefix without the marker and must still be
+ * excluded here, or their sessions show tool time as unavailable again. The
+ * cost is display-only: a real tool call whose id collides with the prefix is
+ * excluded, understating tool time. */
+function isAutomaticCompletionRow(message: SessionTimingMessage): boolean {
+  const callId = message.toolCallId ?? "";
+  if (message.toolName === AUTOMATIC_BACKGROUND_COMPLETION_TOOL_NAME) {
+    return callId.startsWith(AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX) &&
+      callId.length > AUTOMATIC_BACKGROUND_COMPLETION_ID_PREFIX.length;
+  }
+  if (message.toolName === AUTOMATIC_SUBAGENT_COMPLETION_TOOL_NAME) {
+    return callId.startsWith(AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX) &&
+      callId.length > AUTOMATIC_SUBAGENT_COMPLETION_ID_PREFIX.length;
+  }
+  return false;
+}
+
 function emptySessionTimingTotals(): SessionTimingTotals {
   return {
     providerWaitMs: 0,
@@ -149,6 +182,7 @@ export function sumSessionTiming(
     }
 
     if (message.role !== "tool") continue;
+    if (isAutomaticCompletionRow(message)) continue;
     totals.toolMessageCount += 1;
     const storedDurationMs = finiteDuration(message.toolDurationMs);
     const startedAt = Date.parse(message.createdAt);

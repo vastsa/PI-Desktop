@@ -74,6 +74,8 @@
   tools instead of one JSON string, and Read returns the file text without
   line numbers. Copies keep the file's final newline.
 
+- The context inspector's tool time stays available in sessions that received
+  automatically delivered background Bash or subagent results (#3237).
 - Each session can now run up to 64 subagents at once, up from 10.
 - Configure skills, MCP servers and plugins separately for a custom
   subagent. Search and select sources across pages without changing builtins.

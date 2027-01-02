@@ -2748,7 +2748,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   thinking and answer), tool execution, and the remaining other session time,
   each with its share of session duration; the shares add up to 100%. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and switch between request, turn and session. Check the
+  are excluded, Host-synthesized automatic completion deliveries (`BashOutput`
+  and `TaskReport` rows with no duration) leave the tool row available, and
+  switch between request, turn and session. Check the
   aggregate tool summary. There is no doubled heading rule or inner section
   hairline. With multiple history pages, check the localized loading state and
   confirm the other-time row is absent and the session total shows no `100%`
@@ -2805,7 +2807,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   duration runs from session creation to the latest activity (or to now while
   running). Network request wait ends at the first model response event; model
   response includes streamed thinking and answer, and tool time excludes nested
-  delegates and unions overlapping top-level calls. Each cumulative timing
+  delegates, unions overlapping top-level calls, and ignores Host-synthesized
+  automatic completion delivery rows. Each cumulative timing
   percentage is relative to that wall-time span; the shares are apportioned by
   largest remainder so they add up to 100%, and the session total carries
   `100%` only once earlier history has loaded and the rows close the split.
