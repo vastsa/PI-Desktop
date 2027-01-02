@@ -16,15 +16,37 @@ async function main(): Promise<void> {
     return;
   }
   if (process.argv[2] === "pair") {
-    const { requestPairing } = await import("./admin-socket.js");
-    const { uri, pairing } = await requestPairing(resolveDataDir(parseArgs(process.argv.slice(3))));
-    if (!uri) {
-      process.stderr.write("aiuo-host listens on this machine only. Restart it with --host <address> to pair without SSH.\n");
+    const pairArgs = parseArgs(process.argv.slice(3));
+    const rawUrl = typeof pairArgs.url === "string" && pairArgs.url.trim() !== ""
+      ? pairArgs.url
+      : typeof pairArgs["public-url"] === "string" && pairArgs["public-url"].trim() !== ""
+        ? pairArgs["public-url"]
+        : undefined;
+    const { normalizePublicUrl, publicRacpEndpoint } = await import("@pi-desktop/shared");
+    const publicUrl = rawUrl ? normalizePublicUrl(rawUrl) : undefined;
+    if (rawUrl && !publicUrl) {
+      process.stderr.write("Invalid --url value. Enter an HTTPS domain or URL (for example https://pi.example.com).\n");
       process.exitCode = 1;
       return;
     }
+    const { requestPairing } = await import("./admin-socket.js");
+    const { uri: issuedUri, pairing } = await requestPairing(resolveDataDir(pairArgs));
+    if (!issuedUri) {
+      process.stderr.write("aiuo-host listens on this machine only. Restart it with --public-url <https-url> or --host <address> to pair without SSH.\n");
+      process.exitCode = 1;
+      return;
+    }
+    let uri = issuedUri;
+    if (publicUrl) {
+      const { formatPairingUri, parsePairingUri } = await import("@pi-desktop/racp");
+      const parsed = parsePairingUri(issuedUri);
+      if (parsed) {
+        const primary = publicRacpEndpoint(publicUrl);
+        uri = formatPairingUri({ ...parsed, endpoints: [primary, ...parsed.endpoints.filter((endpoint) => endpoint !== primary)] });
+      }
+    }
     process.stdout.write(`${uri}\n`);
-    process.stderr.write(`Paste this code into Desktop: Settings > Remote hosts > Pair. It works once and expires at ${pairing.expiresAt}.\n`);
+    process.stderr.write(`Scan or paste this code in the AIUO app or Desktop (Settings > Remote hosts > Pair). It works once and expires at ${pairing.expiresAt}.\n`);
     return;
   }
   const args = parseArgs(process.argv.slice(2));
@@ -32,12 +54,13 @@ async function main(): Promise<void> {
     process.stdout.write(
       [
         "aiuo-host — headless AIUO Agent Host (RACP-WS)",
-        "  pair                     print a single-use code for a running host",
+        "  pair [--url <https-url>]  print a single-use code for a running host",
         "  provider-import          import selected providers from SSH stdin",
         "",
         "  --data-dir <dir>          host data directory (default ~/.aiuo-host)",
         "  --port <n>                loopback port (default 0 = pick free)",
         "  --host <addr>             bind address (default 127.0.0.1); others accept encrypted clients only",
+        "  --public-url <https-url>  public HTTPS domain/URL (for example behind Cloudflare Tunnel)",
         "  --pair                    print a single-use pairing token at start",
         "  --pairing-lifetime-ms <n> pairing token lifetime (default 600000)",
         "  --host-core <path>        pi-desktop-host-core binary",

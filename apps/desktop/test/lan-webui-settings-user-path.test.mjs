@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { repositoryRoot, resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 const root = repositoryRoot();
 const appDir = join(root, "apps/desktop");
@@ -69,8 +69,15 @@ window.piDesktop = {
         }
         if (password !== (action.action === "start" ? "first password for test" : "replacement test password")) throw new Error("Missing password");
         Object.assign(view.publicAccess, { enabled: true, running: true, port: action.port ?? view.publicAccess.port, error: null });
+      } else if (action.action === "issueAppPairing") {
+        view.publicAccess.publicUrl = action.publicUrl;
+        view.publicAccess.appPairing = { uri: "aiuo://pair#" + "p".repeat(420) + writes.length, expiresAt: Date.now() + 300_000 };
+        view.publicAccess.error = null;
+      } else if (action.action === "resetAppKey") {
+        view.publicAccess.appPairing = null;
+        view.publicAccess.devices = view.publicAccess.devices.filter((device) => device.kind !== "app");
       } else if (action.action === "stop") {
-        Object.assign(view.publicAccess, { enabled: false, running: false, error: null });
+        Object.assign(view.publicAccess, { enabled: false, running: false, publicUrl: null, appPairing: null, devices: [], error: null });
       }
       emit();
       return snapshot();
@@ -271,6 +278,25 @@ window.lanSettingsProbe = async () => {
   click(button(lanEn.publicStart, dialog()));
   await wait(() => !dialog() && document.body.textContent.includes("http://127.0.0.1:38281"), "proxy upstream without a domain field");
   check(toggle().getAttribute("aria-checked") === "false", "public access does not enable LAN pairing");
+  click(button(lanEn.publicAppPairAction, publicCard()));
+  await wait(() => title() === lanEn.publicAppPair, "public app pair dialog opens");
+  check(fitsDialog(), "public app pair dialog fits a small window");
+  fill(lanEn.publicUrlLabel, "http://pi.example.com");
+  await frame();
+  click(button(lanEn.publicGenerateQr, dialog()));
+  await wait(() => q('[role="alert"]', dialog())?.textContent === lanEn.errors.INVALID_PUBLIC_URL, "plaintext public url rejected before IPC");
+  fill(lanEn.publicUrlLabel, "pi.example.com");
+  await frame();
+  click(button(lanEn.publicGenerateQr, dialog()));
+  await wait(() => q('.lan-pair-qr[aria-label="' + lanEn.appQrLabel + '"]', dialog()), "public app pairing QR generated");
+  view.publicAccess.devices.push({ id: "pub-app", label: "Tunnel Phone", lastActiveAt: Date.now(), kind: "app", roles: ["owner"] });
+  view.publicAccess.appPairing = null;
+  emit();
+  await wait(() => !dialog() && publicCard().textContent.includes("Tunnel Phone"), "public paired app closes dialog and appears in devices");
+  click(button(lanEn.publicAppPairAction, publicCard()));
+  await wait(() => title() === lanEn.publicAppPair && q('.lan-pair-qr[aria-label="' + lanEn.appQrLabel + '"]', dialog()), "reopening with saved publicUrl auto-generates QR");
+  press("Escape");
+  await wait(() => !dialog(), "public app pair dialog closes on Escape");
   click(button(lanEn.publicChange));
   await wait(() => title() === lanEn.publicChange, "change password");
   check(!q('input[type="password"]', dialog()).value, "password is never read back");
@@ -334,7 +360,7 @@ const { app, BrowserWindow } = require("electron");
 const { join } = require("node:path");
 app.setPath("userData", join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, useContentSize: true, width: 420, height: 520,
+  const win = new BrowserWindow({ show: ${showFrameFixture}, useContentSize: true, width: 420, height: 520,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
   win.webContents.on("console-message", (event) => { if (event.level === "error") console.error(event.message); });
   try {
@@ -365,7 +391,10 @@ app.whenReady().then(async () => {
       { kind: "issueCode" }, { kind: "issueAppPairing" }, { kind: "resetAppKey" }, { kind: "issueAppPairing" },
       { kind: "revoke", id: "app" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
-      { kind: "public", action: "start", port: 38281 }, { kind: "public", action: "password" },
+      { kind: "public", action: "start", port: 38281 },
+      { kind: "public", action: "issueAppPairing", publicUrl: "https://pi.example.com" },
+      { kind: "public", action: "issueAppPairing", publicUrl: "https://pi.example.com" },
+      { kind: "public", action: "password" },
       { kind: "public", action: "password" }, { kind: "public", action: "password" }, { kind: "public", action: "stop" },
     ],
     copied: ["http://192.168.1.20:38180", "034209"],

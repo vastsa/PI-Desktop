@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizePublicUrl } from "@pi-desktop/shared";
 
 export type AiuoHostConfig = {
   dataDir: string;
@@ -9,6 +10,8 @@ export type AiuoHostConfig = {
   host: string;
   /** `0` picks a free port and prints it. */
   port: number;
+  /** Public HTTPS origin (for example behind Cloudflare Tunnel or Caddy) for Noise pairing codes. */
+  publicUrl?: string;
   hostCoreBinary: string;
   sidecarEntry: string;
   /** The Node executable used for the sidecar; defaults to this process's. */
@@ -97,11 +100,17 @@ export function resolveConfig(args: CliArgs, env: NodeJS.ProcessEnv = process.en
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw Object.assign(new Error(`invalid port ${String(rawPort)}`), { errorCode: "INVALID_ARGUMENT" });
   }
+  const rawPublicUrl = nonEmpty(args["public-url"]) ?? nonEmpty(env.AIUO_HOST_PUBLIC_URL);
+  const publicUrl = rawPublicUrl ? normalizePublicUrl(rawPublicUrl) : undefined;
+  if (rawPublicUrl && !publicUrl) {
+    throw Object.assign(new Error(`invalid public url ${rawPublicUrl}`), { errorCode: "INVALID_ARGUMENT" });
+  }
   const level = nonEmpty(args["log-level"]) ?? nonEmpty(env.AIUO_HOST_LOG_LEVEL) ?? nonEmpty(env.PI_HOST_LOG_LEVEL) ?? "info";
   return {
     dataDir,
     host: nonEmpty(args.host) ?? nonEmpty(env.AIUO_HOST_BIND) ?? nonEmpty(env.PI_HOST_BIND) ?? "127.0.0.1",
     port,
+    ...(publicUrl ? { publicUrl } : {}),
     hostCoreBinary: nonEmpty(args["host-core"]) ? resolve(String(args["host-core"])) : firstExisting(hostCoreCandidates(), "host-core binary"),
     sidecarEntry: nonEmpty(args.sidecar) ? resolve(String(args.sidecar)) : firstExisting(sidecarCandidates(), "agent sidecar entry"),
     nodeBinary: nonEmpty(args.node) ?? nonEmpty(env.AIUO_HOST_NODE) ?? nonEmpty(env.PI_HOST_NODE) ?? process.execPath,

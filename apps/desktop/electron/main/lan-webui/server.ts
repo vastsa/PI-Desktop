@@ -113,10 +113,10 @@ export function createLanServer(options: {
   onChange?: () => void;
   now?: () => number;
   racp?: RacpEdge;
-} & (
-  | { publicVerifier: PasswordVerifier; pairings?: never }
-  | { publicVerifier?: never; pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void } }
-)) {
+  publicVerifier?: PasswordVerifier;
+  /** Persisted devices; when `publicVerifier` is set, only Noise `app` devices are written. */
+  pairings?: { devices: readonly LanPairedDevice[]; save: (devices: LanPairedDevice[]) => void };
+}) {
   const now = options.now ?? Date.now;
   const deliverAsset = createAssetDelivery(options.assets);
   let login = options.publicVerifier ? createPublicLogin(options.publicVerifier, now) : null;
@@ -189,11 +189,14 @@ export function createLanServer(options: {
   }
 
   function saveDevices(next: Iterable<LanPairedDevice>) {
-    options.pairings?.save(Array.from(next, savedDevice));
+    const list = Array.from(next, savedDevice);
+    options.pairings?.save(login ? list.filter(({ kind }) => kind === "app") : list);
   }
 
   function removeDevice(device: Device) {
-    saveDevices([...devices.values()].filter(({ id }) => id !== device.id));
+    if (!login || device.kind === "app") {
+      saveDevices([...devices.values()].filter(({ id }) => id !== device.id));
+    }
     devices.delete(device.id);
     closeRacp(device, true);
     changed();
@@ -238,7 +241,7 @@ export function createLanServer(options: {
       kind: "browser", roles: ["owner"],
     };
     if (authenticate) device.authority = request.headers.host?.toLowerCase();
-    saveDevices([...devices.values(), device]);
+    else saveDevices([...devices.values(), device]);
     code = null;
     devices.set(device.id, device);
     changed();
@@ -365,9 +368,10 @@ export function createLanServer(options: {
       return code ? { value: code.value, expiresAt: code.expiresAt } : null;
     },
 
-    issueAppPairing(): void {
-      if (login) throw new LanError(403, "FORBIDDEN");
+    issueAppPairing(endpoints?: readonly string[]): void {
       if (!server || !options.racp) throw new LanError(409, "NOT_RUNNING");
+      const targets = endpoints?.length ? [...endpoints] : login ? [] : [`ws://${host}${RACP_WS_PATH}`];
+      if (!targets.length) throw new LanError(400, "INVALID_PUBLIC_URL");
       let identity: ReturnType<RacpEdge["appIdentity"]>;
       try {
         identity = options.racp.appIdentity();
@@ -377,10 +381,15 @@ export function createLanServer(options: {
       const pairingToken = newPairingToken();
       const expiresAt = now() + CODE_TTL_MS;
       const uri = formatPairingUri({
-        endpoints: [`ws://${host}${RACP_WS_PATH}`], ...identity, pairingToken, expiresAt: new Date(expiresAt).toISOString(),
+        endpoints: targets, ...identity, pairingToken, expiresAt: new Date(expiresAt).toISOString(),
       });
       appPairing = { uri, tokenHash: hashToken(pairingToken), expiresAt };
       changed();
+    },
+
+    hasAppPairing(tokenHash: string): boolean {
+      expireCode();
+      return Boolean(appPairing && sameSecret(appPairing.tokenHash, tokenHash));
     },
 
     appPairing(): { uri: string; expiresAt: number } | null {
@@ -427,7 +436,7 @@ export function createLanServer(options: {
     },
 
     /** The Host key changes: forget every app that trusted the old one. */
-    resetApps(): void {
+    resetApps(rotateKey = true): void {
       const removed = [...devices.values()].filter(({ kind }) => kind === "app");
       saveDevices([...devices.values()].filter(({ kind }) => kind !== "app"));
       appPairing = null;
@@ -435,7 +444,7 @@ export function createLanServer(options: {
         devices.delete(device.id);
         closeRacp(device, true);
       }
-      options.racp?.rotateAppKey();
+      if (rotateKey) options.racp?.rotateAppKey();
       changed();
     },
 
@@ -447,8 +456,12 @@ export function createLanServer(options: {
     changePassword(verifier: PasswordVerifier) {
       if (!login) throw new LanError(403, "FORBIDDEN");
       login = createPublicLogin(verifier, now);
-      for (const device of devices.values()) closeRacp(device, true);
-      devices.clear();
+      // Password rotation invalidates browser sessions; Noise-paired apps authenticate by Host key and device token.
+      for (const device of [...devices.values()]) {
+        if (device.kind === "app") continue;
+        devices.delete(device.id);
+        closeRacp(device, true);
+      }
       changed();
     },
 

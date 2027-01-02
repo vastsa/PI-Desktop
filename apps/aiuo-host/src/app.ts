@@ -15,12 +15,12 @@ import {
   listPendingToolRequests,
   readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
-import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
-import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, type AgentEventEnvelope } from "@pi-desktop/shared";
+import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpCatalogAccess, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
+import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, publicRacpEndpoint, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { AiuoHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./credentials.js";
-import { createHostOperations } from "./host-operations.js";
+import { createHostOperations, hostError } from "./host-operations.js";
 import { createLogger, type HostLogger } from "./logger.js";
 import { TerminalService, loadPty } from "./terminal.js";
 import { createAiuoHostAdmin } from "./admin-operations.js";
@@ -43,11 +43,26 @@ export type AiuoHostApp = {
 
 const APPROVAL_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** Addresses another machine can try. A wildcard bind lists this machine's own. */
-function endpoints({ host, port }: { host: string; port: number }): string[] {
-  const hosts = host !== "0.0.0.0" && host !== "::" ? [host]
-    : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address);
-  return hosts.map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+/** Addresses another machine can try. Public HTTPS comes first; a wildcard bind lists this machine's own. */
+export function pairingEndpoints({ host, port }: { host: string; port: number }, publicUrl?: string): string[] {
+  const local = isLoopbackAddress(host)
+    ? []
+    : (host !== "0.0.0.0" && host !== "::" ? [host]
+      : Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).filter((entry) => !entry.internal && entry.family === "IPv4").map(({ address }) => address))
+      .map((address) => `ws://${address.includes(":") ? `[${address}]` : address}:${port}${RACP_WS_PATH}`);
+  if (!publicUrl) return local;
+  const primary = publicRacpEndpoint(publicUrl);
+  return [primary, ...local.filter((endpoint) => endpoint !== primary)];
+}
+
+function wireCatalog(catalog: RacpCatalogAccess): RacpCatalogAccess {
+  return Object.fromEntries(
+    Object.entries(catalog).map(([name, run]) => [
+      name,
+      (...args: Parameters<typeof run>) =>
+        (run as (...input: typeof args) => Promise<unknown>)(...args).catch(hostError),
+    ]),
+  ) as RacpCatalogAccess;
 }
 
 /**
@@ -64,7 +79,9 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
   const hostId = await loadOrCreateHostId(config.dataDir);
   const store = new FileCredentialStore(config.dataDir);
   const authenticator = new DeviceTokenAuthenticator(store);
-  const direct = isLoopbackAddress(config.host) ? undefined : { hostId, key: await loadOrCreateHostKey(config.dataDir) };
+  const direct = !isLoopbackAddress(config.host) || config.publicUrl
+    ? { hostId, key: await loadOrCreateHostKey(config.dataDir) }
+    : undefined;
 
   const state: { host: HostProcess | null; sidecar: AgentSidecar | null; stopping: boolean } = { host: null, sidecar: null, stopping: false };
   const getHost = () => state.host;
@@ -251,7 +268,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
         ready: { hostId, host: liveAddress.host, port: liveAddress.port, version: APP_VERSION, pairingProtocol: 1 },
         pairing,
         ...(direct ? { uri: formatPairingUri({
-          endpoints: endpoints(liveAddress), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
+          endpoints: pairingEndpoints(liveAddress, config.publicUrl), hostId, hostPublicKey: base64urlnopad.encode(direct.key.publicKey),
           pairingToken: pairing.token, expiresAt: pairing.expiresAt,
         }) } : {}),
       };
@@ -305,6 +322,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       runtime,
       browseRoot: config.browseRoot,
       dataDir: config.dataDir,
+      projectPath: catalog.projectPath,
       disposeSession: async (sessionId) => {
         const sidecar = getSidecar();
         if (sidecar) {
@@ -315,9 +333,15 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
-    catalog: catalog.catalog,
-    admitTurn: catalog.admitTurn,
-    admin: createAiuoHostAdmin({ getHost, agentHost, changed }),
+    catalog: wireCatalog(catalog.catalog),
+    admitTurn: (sessionId) => catalog.admitTurn(sessionId).catch(hostError),
+    admin: createAiuoHostAdmin({
+      getHost,
+      agentHost,
+      changed,
+      browseRoot: config.browseRoot,
+      log: (level, message, data) => log(level, message, data),
+    }),
     devices: {
       list: async () => (await store.listDevices()).filter(({ revokedAt }) => !revokedAt).map(({ deviceId, label, roles, lastSeenAt, createdAt }) =>
         ({ id: deviceId, label, kind: "app" as const, roles, lastSeenAt: lastSeenAt ?? createdAt })),

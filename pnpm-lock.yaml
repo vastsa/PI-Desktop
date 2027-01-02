@@ -186,7 +186,7 @@ patchedDependencies:
   '@earendil-works/pi-ai@1.11.0': bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296
   '@earendil-works/pi-coding-agent@1.11.0': 871fb7434b14419194468431c6f72e93d52bad3df908abc85c94fc26951b2fa0
   builder-util-runtime@9.7.0: d00a74bd711fd034af78533a067cb05933dbabc821b20f0e9c15581ee4a80467
-  electron-updater@6.8.9: 35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b
+  electron-updater@6.8.9: 335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3
 
 importers:
 
@@ -250,7 +250,7 @@ importers:
         version: 1.2.9
       electron-updater:
         specifier: ^6.8.9
-        version: 6.8.9(patch_hash=35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b)(supports-color@7.2.0)
+        version: 6.8.9(patch_hash=335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3)(supports-color@7.2.0)
       transcribe-cpp:
         specifier: 0.2.2
         version: 0.2.2
@@ -7029,7 +7029,7 @@ snapshots:
 
   electron-to-chromium@1.5.395: {}
 
-  electron-updater@6.8.9(patch_hash=35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b)(supports-color@7.2.0):
+  electron-updater@6.8.9(patch_hash=335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3)(supports-color@7.2.0):
     dependencies:
       builder-util-runtime: 9.7.0(patch_hash=d00a74bd711fd034af78533a067cb05933dbabc821b20f0e9c15581ee4a80467)(supports-color@7.2.0)
       fs-extra: 10.1.0
