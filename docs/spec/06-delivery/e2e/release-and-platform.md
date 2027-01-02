@@ -1472,6 +1472,25 @@
   drives the real Pi adapter over local HTTP with two executions and three
   requests; `tool-call-identity.test.ts` covers retained identities after trim.
 
+## E2E-RUNTIME-oversized-responses-call-id
+
+- **Preconditions:** A deterministic local Responses fixture emits tool call
+  ids of 84 characters, with two different ids sharing the same long prefix.
+- **Steps:** Execute two consecutive Read calls and continue from their
+  results; stop the runtime, restore the persisted transcript, and prompt again.
+- **Expected:** Each outgoing Responses `call_id` is at most 64 characters;
+  the calls and outputs remain paired and distinct. The alias stays stable
+  across continuation and restore, the Host journal retains the actual ids,
+  and the restored run does not execute completed tools again. A valid 64
+  character call id keeps its identity, and other API families are unchanged.
+- **Specs:** `03-runtime/02-agent-runtime.md` §5.
+- **Automation:** `pnpm test:e2e:hosted-search --scenario oversized-call-id-live-restore`
+  (also included in the full suite), and `tool-call-identity.test.ts` using
+  the real Responses converters. `plugin-agent-run.test.ts` exercises the
+  stateless plugin agent over loopback SSE; summary coverage confirms tool
+  history is serialized as user text rather than call items. Offline local
+  HTTP, no live credentials.
+
 ## E2E-RUNTIME-system-update-during-tool-call-restore
 
 - **Preconditions:** A session transcript with a model system record saved

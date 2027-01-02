@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEventStream, Message } from "@earendil-works/pi-ai";
 import { rejectMalformedToolCalls } from "./tool-call-recovery.js";
 
 type RecordLike = Record<string, unknown>;
 
 const MAX_LOGGED_DUPLICATE_TOOL_CALLS = 8;
+const MAX_RESPONSES_CALL_ID_LENGTH = 64;
 
 export type DuplicateToolCallDrop = {
   messages: AgentMessage[];
@@ -41,6 +43,77 @@ function callIdsIn(messages: readonly unknown[]): Set<string> {
     }
   }
   return ids;
+}
+
+/**
+ * Responses validates the wire call_id, not the full pi-ai composite. The
+ * adapter normalizes foreign-model IDs but trusts same-model history, so an
+ * oversized call from a gateway can make every continuation fail with 400.
+ * Alias only the request projection: Host execution, persisted rows and the
+ * valid item-id half of unrelated calls keep their original identities.
+ */
+export function normalizeResponsesCallIds(messages: Message[]): Message[] {
+  const wireIds = new Set<string>();
+  const reserved = new Set<string>();
+  const reserve = (id: string) => {
+    const wire = wireCallId(id);
+    wireIds.add(wire);
+    reserved.add(wire);
+    // pi-ai can sanitize/truncate foreign-model IDs (either the wire half or
+    // the whole composite). Reserve those possible spellings too, so an alias
+    // cannot collide with a valid foreign id after adapter conversion.
+    for (const part of [wire, id]) {
+      reserved.add(part.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, MAX_RESPONSES_CALL_ID_LENGTH).replace(/_+$/, ""));
+    }
+  };
+  for (const message of messages) {
+    if (message == null || typeof message !== "object") continue;
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block != null && typeof block === "object" && block.type === "toolCall" && typeof block.id === "string") reserve(block.id);
+      }
+    } else if (message.role === "toolResult" && typeof message.toolCallId === "string") reserve(message.toolCallId);
+  }
+  const aliases = new Map<string, string>();
+  for (const wire of wireIds) {
+    if (wire.length <= MAX_RESPONSES_CALL_ID_LENGTH) continue;
+    const hash = createHash("sha256").update(wire).digest("hex").slice(0, 48);
+    let alias = `call_pi_long_${hash}`;
+    let suffix = 0;
+    while (reserved.has(alias)) alias = `call_pi_long_${hash.slice(0, 32)}_${++suffix}`;
+    reserved.add(alias);
+    aliases.set(wire, alias);
+  }
+  if (aliases.size === 0) return messages;
+  return messages.map((message) => {
+    // This is a length-only projection, not malformed-call recovery: leave
+    // unknown shapes untouched for the existing validation to handle.
+    if (message == null || typeof message !== "object") return message;
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      let changed = false;
+      const content = message.content.map((block) => {
+        if (block == null || typeof block !== "object" || block.type !== "toolCall" || typeof block.id !== "string") return block;
+        const alias = aliases.get(wireCallId(block.id));
+        if (!alias) return block;
+        changed = true;
+        // The original server item id belongs to the original call_id.
+        return { ...block, id: alias };
+      });
+      return changed ? { ...message, content } : message;
+    }
+    if (message.role === "toolResult" && typeof message.toolCallId === "string") {
+      const alias = aliases.get(wireCallId(message.toolCallId));
+      if (alias) return { ...message, toolCallId: alias };
+    }
+    return message;
+  });
+}
+
+/** Shared final projection for every request path with structured tool history. */
+export function projectResponsesCallIds(api: Api | undefined, messages: Message[]): Message[] {
+  return api === "openai-responses" || api === "openai-codex-responses" || api === "azure-openai-responses"
+    ? normalizeResponsesCallIds(messages)
+    : messages;
 }
 
 function idAllocator(ids: Iterable<string>): () => string {
