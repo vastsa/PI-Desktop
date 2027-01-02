@@ -1862,8 +1862,10 @@ For a local parent Agent, the runtime can send `yieldAfterInitialWait: true`
 on a `tools.execute` Bash request when no later tool in the same batch is
 waiting behind it. If the process is still running at the 10s wait boundary,
 Host can return a `running` background-job snapshot without an `exitCode`.
-The snapshot also contains `backgroundTaskId` and `commandShellId`. The
-existing `backgroundJobs.*` methods observe and stop the same process. The
+The snapshot also contains `backgroundTaskId` and `commandShellId`. Disabling
+automatic background job continuation does not disable this handoff: the
+job remains visible and stoppable, with `delivery: none`. The existing
+`backgroundJobs.*` methods observe and stop the same process. The
 original command timeout still applies, and a timeout after handoff appears
 as a failed job with the timeout diagnostic in its stderr tail.
 

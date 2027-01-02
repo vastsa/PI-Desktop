@@ -4552,12 +4552,15 @@ pub(crate) async fn handle_request(
                             background_tasks::continuations::enabled(&st).unwrap_or(false),
                         )
                     };
-                    let eligible_for_auto_delivery = auto_delivery_enabled
-                        && p.turn_id.is_some()
+                    // Yielding transfers an already-authorized process to the
+                    // session's job registry; registering a new automatic turn
+                    // is a separate, opt-out delivery decision.
+                    let eligible_for_background_yield = p.turn_id.is_some()
                         && p.delegation_id.is_none()
                         && p.permission_scope.is_none()
                         && p.mode_gate.is_none()
                         && remote_workspace.is_none();
+                    let eligible_for_auto_delivery = auto_delivery_enabled && eligible_for_background_yield;
                     bash_options = Some(tools::BashExecutionOptions {
                         session_id: p.session_id.clone(),
                         tool_call_id: p.tool_call_id.clone(),
@@ -4569,7 +4572,7 @@ pub(crate) async fn handle_request(
                         artifact_capture: capture.take(),
                         run_in_background: p.run_in_background,
                         yield_after_initial_wait: p.yield_after_initial_wait
-                            && eligible_for_auto_delivery,
+                            && eligible_for_background_yield,
                         continuation_turn_id: if notify_on_exit || eligible_for_auto_delivery {
                             p.turn_id.clone()
                         } else {

@@ -23,6 +23,17 @@ and only the queued answer can notify (40/5 tokens). A healthy daemon must
 allow the queue to drain before it exits, without billing for shutdown (10/5).
 Run `scripts/e2e-background-continuation.mjs` with and without `--finite` to
 distinguish finite delivery from a healthy resident process.
+Run `node scripts/e2e-background-yield-disabled.mjs` using the candidate Host
+and built Shared package. Disable automatic continuation before executing an
+ordinary long foreground Bash, then require a yielded running job after the
+initial wait, live Host background-task registry/output RPCs and no pending
+delivery. Finish one job naturally, stop another through the Host's
+`backgroundTasks.stop` RPC, and let a third reach its explicit timeout after
+ending each originating turn. All outcomes must retain `delivery: none`
+without registering a continuation; the timed-out job is failed and retains
+its timeout diagnostic. This lane uses only an isolated local workspace and
+the offline marketplace fixture; it does not exercise Desktop IPC or render
+TaskDock.
 
 ## E2E-SESSION-ARTIFACTS-host
 
