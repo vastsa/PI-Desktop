@@ -1,8 +1,8 @@
 diff --git a/main.js b/main.js
-index f18bbd795..2db24456c 100644
+index 2339dad..5701433 100644
 --- a/main.js
 +++ b/main.js
-@@ -260,12 +260,12 @@ async function currentRoot() {
+@@ -266,12 +266,12 @@ async function currentRoot() {
  }
  
  /**
@@ -19,7 +19,7 @@ index f18bbd795..2db24456c 100644
    if (isRemoteWorkspace(workspace) || !pi.session?.getActiveDirectory) return project;
    let directory;
    try {
-@@ -551,11 +551,16 @@ function primaryRootOf(roots) {
+@@ -557,11 +557,16 @@ function primaryRootOf(roots) {
    return roots.find((entry) => entry.primary === true) ?? roots[0];
  }
  
@@ -37,7 +37,7 @@ index f18bbd795..2db24456c 100644
  }
  
  /**
-@@ -1441,10 +1446,12 @@ const unsafeIndex = () => fail("GIT_INDEX_BLOCKED", "The index contains a protec
+@@ -1454,10 +1459,12 @@ const unsafeIndex = () => fail("GIT_INDEX_BLOCKED", "The index contains a protec
  async function gitContext(payload) {
    const ws = await pi.workspace.get();
    gitViewEpoch ||= gitEpoch();
@@ -53,7 +53,7 @@ index f18bbd795..2db24456c 100644
  }
  
  // Git uses '/' on every OS. Do not normalize an unsafe spelling into a different file.
-@@ -3981,7 +3988,7 @@ async function persistPrefs(payload) {
+@@ -4169,7 +4176,7 @@ async function persistPrefs(payload) {
    let previous;
    if (touchesRoots) {
      const workspace = await pi.workspace.get().catch(() => null);
@@ -62,7 +62,7 @@ index f18bbd795..2db24456c 100644
      if (payload.workspacePath !== undefined &&
          (typeof workspacePath !== "string" || typeof payload.workspacePath !== "string" || !samePath(payload.workspacePath, workspacePath))) {
        throw fail('WORKSPACE_CHANGED', 'The workspace changed before the folder selection was saved.');
-@@ -4005,9 +4012,7 @@ async function persistPrefs(payload) {
+@@ -4194,9 +4201,7 @@ async function persistPrefs(payload) {
  }
  
  async function handleHello(workspace) {
@@ -73,7 +73,7 @@ index f18bbd795..2db24456c 100644
    const root = await projectGroup(workspace);
    return {
      ok: true,
-@@ -4110,7 +4115,7 @@ async function onPanelInvoke(channel, payload) {
+@@ -4301,7 +4306,7 @@ async function onPanelInvoke(channel, payload) {
      }
      if (payload?.workspacePath !== undefined &&
          (typeof workspace?.path !== "string" || typeof payload.workspacePath !== "string" ||
@@ -82,7 +82,7 @@ index f18bbd795..2db24456c 100644
        throw fail("WORKSPACE_CHANGED", "The workspace changed while the file was loading");
      }
      if (isRemoteWorkspace(workspace) && channel !== "fm.link.open") {
-@@ -4203,7 +4208,7 @@ async function onContextCardItems(input, options) {
+@@ -4394,7 +4399,7 @@ async function onContextCardItems(input, options) {
    let history;
    try {
      history = await CHANNELS["fm.git.history"]({
@@ -91,3 +91,16 @@ index f18bbd795..2db24456c 100644
        projectId: ws.projectId,
        rootPath: root.path,
        limit: HISTORY_CARD_ROWS,
+diff --git a/views-src/verify-roots.mjs b/views-src/verify-roots.mjs
+index 7f6fcbc..1280d61 100644
+--- a/views-src/verify-roots.mjs
++++ b/views-src/verify-roots.mjs
+@@ -221,7 +221,7 @@ check(
+   "main.js 的记忆上限与视图一致",
+   mainSource.includes(`const MAX_PROJECT_ROOTS = ${roots.MAX_PROJECT_ROOTS};`),
+ );
+-check("main.js 的项目键同样用 p: / r: 两个前缀", mainSource.includes("p:${workspace.projectId}") && mainSource.includes("r:${workspace.path}"));
++check("main.js 的项目键同样用 p: / r: 两个前缀", mainSource.includes("p:${workspace.projectId}") && mainSource.includes("r:${projectPrimaryRoot(workspace).path}"));
+ 
+ console.log(`\n${failures === 0 ? "ROOTS VERIFY PASSED" : `${failures} FAILURE(S)`}`);
+ process.exit(failures === 0 ? 0 : 1);

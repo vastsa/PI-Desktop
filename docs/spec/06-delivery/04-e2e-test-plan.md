@@ -287,6 +287,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 
 | Acceptance | Scenarios |
 |---|---|
+| G / Quality — Bundled File Manager navigation and artifacts | [E2E-1179](e2e/plugins-and-extensions.md#e2e-1179-file-manager-workbench) |
 | C / Quality — Session context and task visibility during Goal runs | E2E-SESSION-CONTEXT, E2E-TASK-DOCK-tab-content-isolation |
 | C / D / F — Shared secondary project roots | [E2E-PROJECT-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-project-shared-secondary-roots) |
 | C / Quality — Malformed Markdown in delegated replies and checkpoints | [E2E-1177](e2e/conversation.md#e2e-1177-malformed-markdown-stays-local) |

@@ -1375,6 +1375,19 @@ entirely inside the plugin's isolated page:
   without walking the whole workspace up front. Search (`fs.glob`-equivalent
   filename matching) lists hits without expanding the tree, and refresh
   disables itself while it reloads the root and the expanded folders.
+  A complete local search may reuse watched filename metadata for up to
+  30 seconds; unavailable or invalidated indexes fall back to scanning.
+  File contents are not indexed. Directory rows can appear before Git badges.
+- Filtering keeps matching descendants and their ancestors in the expanded
+  tree. Local files support range selection, opening together and copying
+  paths. Create and F2 rename use inline fields; Escape cancels. Quick Open
+  (Ctrl/Cmd+P when delivered to the panel) is a short list, not a replacement
+  for paged project search. Tabs support reordering, back/forward navigation
+  and reopening a closed file from disk. Single-click preview is opt-in;
+  editing pins the draft. Folder and toolbar motion respects reduced motion.
+- Long session artifact views render only the visible window and nearby rows.
+  Switching layouts keeps the selected snapshot and returning to Files keeps
+  the document draft and selection.
 - A row context menu is grouped and ordered as Open With, Create, Rename / Move /
   Delete, Copy Paths, file actions, and Refresh. Open With includes **Open in
   built-in Browser** for `.html`, `.htm`, and `.xhtml` files plus **Open with

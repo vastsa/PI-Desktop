@@ -1,8 +1,8 @@
 diff --git a/main.js b/main.js
-index 897fe74..f18bbd7 100644
+index fff6d3b..2339dad 100644
 --- a/main.js
 +++ b/main.js
-@@ -2940,7 +2940,14 @@ async function handleRead(payload) {
+@@ -3002,7 +3002,14 @@ async function handleRead(payload) {
      mtimeMs: stat.mtimeMs,
      git: await gitInfoFor(abs, rel),
    };
@@ -19,26 +19,28 @@ index 897fe74..f18bbd7 100644
    // 数据库：只读 100 字节的头部就能认出它，所以这一支**不做体积限制**——
    // 几百 MB 的 .db 也会在这里秒开（真正的取数走 fm.sqlite.*，一次只拿一页）。
 diff --git a/views-src/package.json b/views-src/package.json
-index a962d48..27eeb0e 100644
+index 9559cd0..9350223 100644
 --- a/views-src/package.json
 +++ b/views-src/package.json
-@@ -25,8 +25,10 @@
+@@ -25,10 +25,12 @@
      "verify:file-lines": "node verify-file-lines.mjs",
      "verify:workbench": "node verify-workbench.mjs",
      "verify:context-card": "node verify-context-card.mjs",
 +    "verify:host-open": "node verify-host-open.mjs",
 +    "verify:position": "node verify-position-location.mjs",
      "verify:artifacts": "node verify-artifacts.mjs",
--    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-artifacts.mjs && node verify-context-card.mjs"
-+    "verify": "node verify-host-open.mjs && node verify-position-location.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-artifacts.mjs && node verify-context-card.mjs"
+     "verify:search": "node verify-search.mjs",
+     "verify:list-git": "node verify-list-git.mjs",
+-    "verify": "node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-list-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-search.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-artifacts.mjs && node verify-context-card.mjs"
++    "verify": "node verify-host-open.mjs && node verify-position-location.mjs && node verify-roots.mjs && node verify-jail.mjs && node verify-highlight.mjs && node verify-markdown.mjs && node verify-viewers.mjs && node verify-editors.mjs && node verify-git.mjs && node verify-list-git.mjs && node verify-git-history.mjs && node verify-git-sync.mjs && node verify-watch.mjs && node verify-search.mjs && node verify-pdf.mjs && node verify-context-menu.mjs && node verify-remote.mjs && node verify-tree.mjs && node verify-theme.mjs && node verify-type-scale.mjs && node verify-file-lines.mjs && node verify-workbench.mjs && node verify-artifacts.mjs && node verify-context-card.mjs"
    },
    "dependencies": {
      "@codemirror/autocomplete": "^6.18.4",
 diff --git a/views-src/src/App.tsx b/views-src/src/App.tsx
-index d889d90..ebe6d11 100644
+index b855177..7c3833f 100644
 --- a/views-src/src/App.tsx
 +++ b/views-src/src/App.tsx
-@@ -81,6 +81,7 @@ export default function App() {
+@@ -90,6 +90,7 @@ export default function App() {
    const lastDirectory = useRef<string | undefined>(undefined);
    const requestSequence = useRef(0);
    const pendingRoots = useRef(new Set<string>());
@@ -46,15 +48,7 @@ index d889d90..ebe6d11 100644
    const [draftParked, setDraftParked] = useState(false);
    const workspaceRef = useRef<Workspace | null>(null);
    const remoteReadOnly = root?.path.startsWith("remote-project:") === true;
-@@ -88,6 +89,7 @@ export default function App() {
-   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-   const expandToken = useRef(0);
-   const [expanding, setExpanding] = useState(false);
-+  const directoryPromises = useRef(new Map<string, Promise<FileEntry[] | undefined>>());
-   const directoryRequests = useRef(new Map<string, symbol>());
-   const [selected, setSelected] = useState<string | null>(null);
-   const documents = useDocumentTabs();
-@@ -96,6 +98,7 @@ export default function App() {
+@@ -118,6 +119,7 @@ export default function App() {
    const [saving, setSaving] = useState(false);
    const [error, setError] = useState<string | null>(null);
    const [openingPath, setOpeningPath] = useState<string | null>(null);
@@ -62,7 +56,7 @@ index d889d90..ebe6d11 100644
    const [prefs, setPrefs] = useState<Prefs>({
      splitRatio: 0.32,
      sidebarPosition: "left",
-@@ -158,6 +161,7 @@ export default function App() {
+@@ -181,6 +183,7 @@ export default function App() {
    const dirsRef = useRef(directories);
    const revisionRef = useRef(0);
    const openTokenRef = useRef(0);
@@ -70,7 +64,7 @@ index d889d90..ebe6d11 100644
    const watchReadToken = useRef(0);
    const searchTokenRef = useRef(0);
    // 每次「从磁盘装载」递增，写进 OpenFile.loadToken：编辑器据此区分
-@@ -178,6 +182,7 @@ export default function App() {
+@@ -201,6 +204,7 @@ export default function App() {
    const workspaceRefreshRef = useRef<(() => void) | null>(null);
    /** 宿主请求（入口查询串 / view:open 推送）统一走它。 */
    const hostOpenRef = useRef<(request: HostOpenRequest) => void>(() => {});
@@ -78,7 +72,7 @@ index d889d90..ebe6d11 100644
    /** 宿主请求在 ready 之前到达时先排队，见下面 ready 的 flush effect。 */
    const [pendingOpen, setPendingOpen] = useState<{ request: HostOpenRequest; key: string | null; sequence: number } | null>(null);
    /** 组已经到过，但偏好还没到手：那一份先压着，由 hello 放出去。 */
-@@ -203,11 +208,13 @@ export default function App() {
+@@ -226,11 +230,13 @@ export default function App() {
    // 让回调读到最新值而不必重订阅。
    const dirtyRef = useRef(dirty);
    const tRef = useRef(t);
@@ -92,7 +86,7 @@ index d889d90..ebe6d11 100644
    prefsRef.current = prefs;
    rootRef.current = root;
  
-@@ -256,15 +263,33 @@ export default function App() {
+@@ -279,15 +285,35 @@ export default function App() {
      if (tab?.file.kind === 'text' && handleRef.current) tab.editor = handleRef.current.capture();
    }, [documents]);
  
@@ -114,8 +108,10 @@ index d889d90..ebe6d11 100644
      }).catch(() => null);
 -    if (revision !== revisionRef.current || sequence !== requestSequence.current) return false;
 +    if (!current()) {
-+      const committedRoot = workspaceKey(workspaceRef.current) === requestedWorkspace
-+        ? activeRootRef.current : previousRoot ?? null;
++      // A session folder is a separate read scope, never a project preference.
++      const active = activeRootRef.current;
++      const committedRoot = workspaceKey(workspaceRef.current) === requestedWorkspace && active && !active.session
++        ? active : previousRoot ?? null;
 +      if (committedRoot) {
 +        const repair = await invoke<PrefsResponse>(channels.prefsSet, {
 +          partial: { projectRoots: { [key]: committedRoot.path } },
@@ -128,7 +124,7 @@ index d889d90..ebe6d11 100644
      if (!response?.ok) {
        setError(tRef.current('switchFailed'));
        return false;
-@@ -290,6 +315,7 @@ export default function App() {
+@@ -313,6 +339,7 @@ export default function App() {
      revisionRef.current += 1;
      openTokenRef.current += 1;
      openPathRef.current = null;
@@ -136,7 +132,7 @@ index d889d90..ebe6d11 100644
      setOpeningPath(null);
      setDirectories(new Map());
      setExpanded(new Set());
-@@ -403,12 +429,25 @@ export default function App() {
+@@ -433,12 +460,25 @@ export default function App() {
        apply();
      });
      workspaceRefreshRef.current = stop.refresh;
@@ -168,7 +164,7 @@ index d889d90..ebe6d11 100644
      return () => { workspaceRefreshRef.current = null; stopOpen(); stop(); bindDirectory(); };
    }, []);
  
-@@ -464,7 +503,12 @@ export default function App() {
+@@ -494,7 +534,12 @@ export default function App() {
    // ready 之后才放行排队的宿主请求：这个 effect 在应用完项目组的那次渲染之后
    // 才跑，所以 applyHostOpen 读到的组、基点与偏好都是最新的。
    useEffect(() => {
@@ -182,125 +178,41 @@ index d889d90..ebe6d11 100644
      setPendingOpen(null);
      if (pendingOpen.sequence === requestSequence.current && pendingOpen.key === workspaceKey(root)) {
        hostOpenRef.current(pendingOpen.request);
-@@ -477,6 +521,8 @@ export default function App() {
-     async (path: string, force = false, workspaceRetry = false) => {
-       const revision = revisionRef.current;
-       const existing = dirsRef.current.get(path);
-+      const inFlight = directoryPromises.current.get(path);
-+      if (!force && inFlight) return inFlight;
-       if (!force && existing?.entries && !existing.loading) return existing.entries;
-       const token = Symbol();
-       directoryRequests.current.set(path, token);
-@@ -489,47 +535,66 @@ export default function App() {
-           return next;
-         });
- 
--      if (!existing?.entries) setDir({ loading: true });
--      try {
--        const entries: FileEntry[] = [];
--        let cursor: string | null = null;
--        let response: ListResponse | Failure;
--        do {
--          response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
--          if (!current()) return;
--          if (!response.ok) {
--            if (response.code === "WORKSPACE_CHANGED") {
--              // A chat/workspace switch raced an in-flight listing. Refresh the
--              // bound workspace instead of leaving a stale error in the tree;
--              // one retry covers a refresh that settles on the same project.
--              workspaceRefreshRef.current?.();
--              if (!workspaceRetry) {
--                window.setTimeout(() => {
--                  if (current()) void loadDirectory(path, true, true);
--                }, 150);
--              } else {
--                setDir({ entries: existing?.entries ?? [] });
-+      let self: Promise<FileEntry[] | undefined> | undefined;
-+      const run = (async () => {
-+        if (!existing?.entries) setDir({ loading: true });
-+        try {
-+          const entries: FileEntry[] = [];
-+          let cursor: string | null = null;
-+          let response: ListResponse | Failure;
-+          do {
-+            response = await invoke<ListResponse | Failure>(channels.list, { path, workspacePath: workspaceRef.current?.path, paged: true, cursor });
-+            if (revision !== revisionRef.current) return;
-+            if (!current()) {
-+              const newer = directoryPromises.current.get(path);
-+              if (newer && newer !== self) return newer;
-+              return dirsRef.current.get(path)?.entries;
-+            }
-+            if (!response.ok) {
-+              if (response.code === "WORKSPACE_CHANGED") {
-+                // A chat/workspace switch raced an in-flight listing. Refresh the
-+                // bound workspace instead of leaving a stale error in the tree;
-+                // one retry covers a refresh that settles on the same project.
-+                workspaceRefreshRef.current?.();
-+                if (!workspaceRetry) {
-+                  window.setTimeout(() => {
-+                    if (current()) void loadDirectory(path, true, true);
-+                  }, 150);
-+                } else {
-+                  setDir({ entries: existing?.entries ?? [] });
-+                }
-+                return;
-               }
-+              setDir({ error: failureMessage(response, t) });
-               return;
-             }
--            setDir({ error: failureMessage(response, t) });
--            return;
-+            for (const entry of response.entries) entries.push(entry);
-+            cursor = response.nextCursor ?? null;
-+            if (cursor && !existing?.entries && entries.length === response.entries.length) setDir({ entries: entries.slice(), loading: true });
-+          } while (cursor);
-+          setDir({ entries });
-+          // 「项目里有没有忽略规则」只有根目录那次列表能回答，用来提示用户
-+          // 树里为什么少了一些条目（工具栏的眼睛按钮可以切回显示）。
-+          if (path === "") setIgnoreActive(response.ignoreActive);
-+          // 概览是整个工作区的（与列的是哪个目录无关），所以任何一次列表刷新都拿
-+          // 最新的一份回来；徽标已经随每条 entry 一起进来了。
-+          setGitSummary(response.git ?? null);
-+          return entries;
-+        } catch (cause) {
-+          if (revision !== revisionRef.current || !current()) {
-+            const newer = directoryPromises.current.get(path);
-+            if (newer && newer !== self) return newer;
-+            return dirsRef.current.get(path)?.entries;
-           }
--          for (const entry of response.entries) entries.push(entry);
--          cursor = response.nextCursor ?? null;
--          if (cursor && !existing?.entries && entries.length === response.entries.length) setDir({ entries: entries.slice(), loading: true });
--        } while (cursor);
--        setDir({ entries });
--        // 「项目里有没有忽略规则」只有根目录那次列表能回答，用来提示用户
--        // 树里为什么少了一些条目（工具栏的眼睛按钮可以切回显示）。
--        if (path === "") setIgnoreActive(response.ignoreActive);
--        // 概览是整个工作区的（与列的是哪个目录无关），所以任何一次列表刷新都拿
--        // 最新的一份回来；徽标已经随每条 entry 一起进来了。
--        setGitSummary(response.git ?? null);
--        return entries;
--      } catch (cause) {
--        if (!current()) return;
--        setDir({ error: String((cause as Error).message) });
-+          setDir({ error: String((cause as Error).message) });
-+        }
-+      })();
-+      self = run;
-+      directoryPromises.current.set(path, run);
-+      try {
-+        return await run;
-+      } finally {
-+        if (directoryPromises.current.get(path) === run) directoryPromises.current.delete(path);
-       }
-     },
-     [t],
-@@ -627,17 +692,21 @@ export default function App() {
+@@ -522,9 +567,16 @@ export default function App() {
+       return new Map(prev).set(path, state);
+     });
+     if (!existing?.entries) setDir({ loading: true });
+-    const request = readDirectory(path, workspaceRef.current?.path, existing?.entries, current,
++    // Host opens classify a directory using the listing returned by this call.
++    // A watch refresh can supersede the read before that classification finishes.
++    const latestListing = (): Promise<FileEntry[] | undefined> | FileEntry[] | undefined => {
++      if (revision !== revisionRef.current) return;
++      const newer = pendingLists.current.get(path);
++      return newer && newer !== request ? newer : dirsRef.current.get(path)?.entries;
++    };
++    const request: Promise<FileEntry[] | undefined> = readDirectory(path, workspaceRef.current?.path, existing?.entries, current,
+       (entries, loading) => setDir({ entries, loading })).then(result => {
+-      if (!current() || !result) return;
++      if (!current() || !result) return latestListing();
+       if (!result.ok) {
+         if (result.code === 'WORKSPACE_CHANGED') {
+           workspaceRefreshRef.current?.();
+@@ -543,7 +595,8 @@ export default function App() {
+       });
+       return result.entries;
+     }).catch(cause => {
+-      if (current()) setDir({ error: String((cause as Error).message) });
++      if (!current()) return latestListing();
++      setDir({ error: String((cause as Error).message) });
+       return undefined;
+     }).finally(() => {
+       if (pendingLists.current.get(path) === request) pendingLists.current.delete(path);
+@@ -657,17 +710,21 @@ export default function App() {
     * 临时目录 / 附件），它没有对应的树条目。
     */
    const openEntry = useCallback(
--    async (entry: { path: string }, fromWatch = false, reload = false) => {
-+    async (entry: { path: string; mimeType?: string }, fromWatch = false, reload = false) => {
+-    async (entry: { path: string }, fromWatch = false, reload = false, preview = false, destination?: number) => {
++    async (entry: { path: string; mimeType?: string }, fromWatch = false, reload = false, preview = false, destination?: number) => {
        if (!fromWatch) dispatchReview({ type: "document" });
        const token = fromWatch ? openTokenRef.current : ++openTokenRef.current;
        const readToken = ++watchReadToken.current;
@@ -317,10 +229,10 @@ index d889d90..ebe6d11 100644
 +      const reclassify = external && entry.mimeType && cached && !cached.dirty &&
 +        !baseNameOf(entry.path).includes(".") && cached.file.mime !== entry.mimeType.split(";", 1)[0].trim().toLowerCase();
 +      if (!fromWatch && !reload && cached && !reclassify) {
-         if (documents.active !== cached) { captureTab(); documents.activate(entry.path); }
-         const disk = dirsRef.current.get(parentOf(entry.path))?.entries?.find(e => e.path === entry.path);
-         if (disk && disk.mtimeMs > cached.file.mtimeMs + 0.5) documents.patch(entry.path, { changed: true });
-@@ -647,9 +716,9 @@ export default function App() {
+         if (documents.active !== cached) captureTab();
+         if (!preview && cached.preview) documents.patch(entry.path, { preview: false });
+         documents.activate(entry.path, destination);
+@@ -679,9 +736,9 @@ export default function App() {
          const request: ReadRequest = external
            ? { path: entry.path, external: true }
            : { path: entry.path };
@@ -332,7 +244,7 @@ index d889d90..ebe6d11 100644
          if (!response.ok) {
            if (response.code === "WORKSPACE_CHANGED") {
              workspaceRefreshRef.current?.();
-@@ -754,24 +823,34 @@ export default function App() {
+@@ -786,24 +843,37 @@ export default function App() {
     * 落盘失败就什么都不换——宁可让这次切换失败，也不能让树和包含基点各说各话。
     */
    const activateRoot = useCallback(
@@ -357,15 +269,14 @@ index d889d90..ebe6d11 100644
 -      await loadRef.current("", true);
 -      return activated === revisionRef.current && expected === requestSequence.current;
 +      const requestedWorkspace = workspaceKey(workspace);
-+      const previousRoot = activeRootRef.current;
 +      const stillCurrent = () => expected === requestSequence.current &&
 +        workspaceKey(workspaceRef.current) === requestedWorkspace;
-+      const transition = rootTransitionRef.current.then(async () => {
++      const activate = async () => {
 +        if (!stillCurrent()) return false;
 +        const key = projectKeyOf(workspace);
 +        const project = resolveSelectedRoot(roots.filter(entry => !entry.session), prefsRef.current.projectRoots[key]);
 +        if (!target.session && (project?.path !== target.path || pendingRoots.current.has(key))) {
-+          if (!await persistProjectRoot(workspace, target, stillCurrent, previousRoot)) return false;
++          if (!await persistProjectRoot(workspace, target, stillCurrent, project)) return false;
 +        }
 +        if (!stillCurrent()) return false;
 +        bindDirectory(target.session ? workspace.sessionDirectory : workspace.remote ? undefined : target.path);
@@ -377,13 +288,17 @@ index d889d90..ebe6d11 100644
 +        const activated = revisionRef.current;
 +        await loadRef.current("", true);
 +        return activated === revisionRef.current && stillCurrent();
-+      });
++      };
++      // Session requests carry their own validated directory. Only project
++      // switches must wait for an earlier preference write and its repair.
++      if (target.session) return activate();
++      const transition = rootTransitionRef.current.then(activate);
 +      rootTransitionRef.current = transition.then(() => {});
 +      return transition;
      },
      [documents, persistProjectRoot, resetExplorer, roots],
    );
-@@ -823,6 +902,14 @@ export default function App() {
+@@ -855,6 +925,14 @@ export default function App() {
      (request: HostOpenRequest) => {
        const sequence = ++requestSequence.current;
        const requestedWorkspace = workspaceKey(workspaceRef.current);
@@ -398,7 +313,7 @@ index d889d90..ebe6d11 100644
        setView("files");
        dispatchReview({ type: "document" });
        const rawPath = request.path;
-@@ -831,17 +918,34 @@ export default function App() {
+@@ -863,17 +941,34 @@ export default function App() {
        const contained = absolute ? findRootForPath(roots, rawPath) : null;
        const base = contained ? contained.root : absolute ? null : primaryRootOf(roots);
        const relPath = contained ? contained.rel : rawPath;
@@ -438,7 +353,7 @@ index d889d90..ebe6d11 100644
            return;
          }
          // 项目内路径：展开并加载祖先目录，与搜索命中的跳转是同一套做法。
-@@ -850,29 +954,38 @@ export default function App() {
+@@ -882,29 +977,39 @@ export default function App() {
          setExpanded((prev) => new Set([...prev, ...parents]));
          void (async () => {
            for (const parent of parents) {
@@ -467,9 +382,10 @@ index d889d90..ebe6d11 100644
 -      const pending = !base?.session && workspaceRef.current && pendingRoots.current.has(projectKeyOf(workspaceRef.current));
 -      if (!base || (!pending && samePath(activeRootRef.current?.path ?? "", base.path))) {
 -        show();
-+      // 基点没变（也包括「没有项目」与组外路径）：等旧基点写入落定后直接开。
++      // Project reads wait for outstanding preference repairs; session reads do not.
 +      if (!base || samePath(activeRootRef.current?.path ?? "", base.path)) {
-+        void rootTransitionRef.current.then(() => { if (currentRequest()) show(); });
++        if (base?.session) show();
++        else void rootTransitionRef.current.then(() => { if (currentRequest()) show(); });
          return;
        }
        // 要先换基点：换成功再打开；守卫被取消的话基点也不动。
@@ -487,7 +403,7 @@ index d889d90..ebe6d11 100644
    );
  
    const save = useCallback(
-@@ -1271,6 +1384,7 @@ export default function App() {
+@@ -1377,6 +1482,7 @@ export default function App() {
    // 默认落在哪一侧，全部由 lib/viewers.ts 一处判定，偏好决定默认值。
    const viewer = openFile && openFile.kind === "text" ? resolveViewer(openFile.path, prefs) : null;
    if (viewer && documents.active?.mode && viewer.modes.includes(documents.active.mode)) viewer.mode = documents.active.mode;
@@ -495,7 +411,7 @@ index d889d90..ebe6d11 100644
    /**
     * 当前打开文件的 git 状态。fm.read 打开那一刻就带回来了（左侧列表收起时也只有
     * 这一条路）；打开之后才发生的改动——用户自己刚存过一次——由树里的徽标补上，
-@@ -1281,6 +1395,7 @@ export default function App() {
+@@ -1387,6 +1493,7 @@ export default function App() {
  
    const changeViewerMode = (mode: ViewerMode) => {
      if (!viewer) return;
@@ -503,7 +419,7 @@ index d889d90..ebe6d11 100644
      if (openFile) documents.patch(openFile.path, { mode });
      if (viewer.modes.includes("markdown")) persistPrefs({ mdPreview: mode === "markdown" });
      else if (viewer.modes.includes("table")) persistPrefs({ csvTable: mode === "table" });
-@@ -1369,6 +1484,10 @@ export default function App() {
+@@ -1476,6 +1583,10 @@ export default function App() {
        return;
      }
      const sequence = ++requestSequence.current;
@@ -514,7 +430,7 @@ index d889d90..ebe6d11 100644
      const reveal = () => {
        if (sequence !== requestSequence.current) return;
        showView("git");
-@@ -1844,7 +1963,7 @@ export default function App() {
+@@ -2032,7 +2143,7 @@ export default function App() {
                  <Skeleton kind={/\.pdf$/i.test(openingPath) ? "page" : /\.(?:csv|tsv|xlsx|db|sqlite)$/i.test(openingPath) ? "table" : "lines"} label={`${t("loading")} ${baseNameOf(openingPath)}`} />
                </div>}
                <div className="fm-view" hidden={!documentVisible || !openFile}>
@@ -523,7 +439,7 @@ index d889d90..ebe6d11 100644
                    activeRoot={fileRoot} workspacePath={root?.path} viewer={viewer} tablePageSize={prefs.tablePageSize} t={t}
                    handleRef={handleRef} restore={documents.active?.editor} onPosition={caret.update} wrap={wrapLines}
                    onDirty={() => { if (openFile && !documents.get(openFile.path)?.dirty) documents.patch(openFile.path, { dirty: true }); }}
-@@ -1943,7 +2062,7 @@ export default function App() {
+@@ -2131,7 +2242,7 @@ export default function App() {
          />
        ) : null}
  
@@ -610,10 +526,10 @@ index 0e766a7..c9505ce 100644
      errNoBridge: "本页面需要在 PI-Desktop 中打开。",
      changes: "变更",
 diff --git a/views-src/src/lib/hostOpen.ts b/views-src/src/lib/hostOpen.ts
-index 0b6096a..2bdb1cc 100644
+index 0b6096a..d57ebfb 100644
 --- a/views-src/src/lib/hostOpen.ts
 +++ b/views-src/src/lib/hostOpen.ts
-@@ -1,62 +1,94 @@
+@@ -1,62 +1,98 @@
 -/**
 - * 宿主「打开这个文件」请求的投递路径。
 - *
@@ -742,13 +658,17 @@ index 0b6096a..2bdb1cc 100644
 +    onRequest(request);
 +  };
 +  const unsubscribe = on(HOST_OPEN_EVENT, accept);
++  // An unversioned path can identify a different document after a scope switch.
++  const resetPath = () => { lastPath = null; };
++  const stopSession = on("session:activated", resetPath);
++  const stopWorkspace = on("workspace:changed", resetPath);
 +  const params = new URLSearchParams(window.location.search);
 +  accept({ path: params.get(HOST_OPEN_QUERY_KEY), requestId: params.get(HOST_OPEN_REQUEST_ID_QUERY_KEY) });
-+  return () => { unsubscribe(); recentIds.clear(); };
++  return () => { unsubscribe(); stopSession(); stopWorkspace(); recentIds.clear(); };
  }
  
  /**
-@@ -83,26 +115,3 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
+@@ -83,26 +119,3 @@ export function readGitHistoryRequest(location: string): GitHistoryRequest | nul
    }
    return { commit: commit && COMMIT_OID.test(commit) ? commit : null };
  }
@@ -776,10 +696,10 @@ index 0b6096a..2bdb1cc 100644
 -  return () => unsubscribe();
 -}
 diff --git a/views-src/src/lib/rpc.ts b/views-src/src/lib/rpc.ts
-index 6081605..18565d7 100644
+index 75ae3f2..5a8b564 100644
 --- a/views-src/src/lib/rpc.ts
 +++ b/views-src/src/lib/rpc.ts
-@@ -416,6 +416,8 @@ export type OpenWithResponse = { ok: true; editor: EditorOption } | Failure;
+@@ -425,6 +425,8 @@ export type OpenWithResponse = { ok: true; editor: EditorOption } | Failure;
  
  export type ReadRequest = {
    path: string;
@@ -788,7 +708,7 @@ index 6081605..18565d7 100644
    /**
     * 宿主请求打开的项目之外绝对路径（会话临时目录 / 附件）：显式声明后主进程
     * 只查黑名单与 realpath，不再要求路径落在项目根内。
-@@ -493,6 +495,8 @@ export function failureMessage(failure: Failure, t: T): string {
+@@ -503,6 +505,8 @@ export function failureMessage(failure: Failure, t: T): string {
        return t("readOnly");
      case "CONFLICT":
        return t("conflictTitle");
@@ -799,10 +719,10 @@ index 6081605..18565d7 100644
      case "UNSUPPORTED":
 diff --git a/views-src/verify-host-open.mjs b/views-src/verify-host-open.mjs
 new file mode 100644
-index 0000000..b19d31b
+index 0000000..9269b4d
 --- /dev/null
 +++ b/views-src/verify-host-open.mjs
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,175 @@
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
 +import { build } from "esbuild";
@@ -960,6 +880,22 @@ index 0000000..b19d31b
 +    for (let i = 0; i < 300; i++) emit({ path: "plan.md", requestId: `click-${i}` });
 +    emit({ path: "plan.md", requestId: "original" });
 +    assert.equal(received.length, 301);
++  });
++});
++
++test("legacy paths reopen across session and workspace changes, but request IDs remain unique", () => {
++  bridge(query("example.txt", "original"), ({ received, emit, listeners, stop }) => {
++    for (const event of ["session:activated", "workspace:changed"]) {
++      listeners.get(event)?.();
++      emit({ path: "example.txt", requestId: "original" });
++      emit({ path: "example.txt" });
++      emit({ path: "example.txt" });
++    }
++    assert.deepEqual(received, [
++      { path: "example.txt", requestId: "original" }, { path: "example.txt" }, { path: "example.txt" },
++    ]);
++    stop();
++    assert.equal(listeners.size, 0);
 +  });
 +});
 diff --git a/views-src/verify-position-location.mjs b/views-src/verify-position-location.mjs

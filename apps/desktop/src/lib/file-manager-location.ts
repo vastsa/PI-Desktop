@@ -13,6 +13,7 @@ export type FileManagerOpenOptions = {
 const POSITION_CONTRACTS = [
   { core: "0.14.0", revision: 2 },
   { core: "0.16.0", revision: 1 },
+  { core: "0.17.0", revision: 1 },
 ] as const;
 
 export function supportsFileManagerPosition(version: string): boolean {
