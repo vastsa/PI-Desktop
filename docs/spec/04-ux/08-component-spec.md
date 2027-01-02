@@ -2298,6 +2298,11 @@ Single message render — either user (plaintext) or assistant (markdown streami
   decode to the same text. Ordinary prose escapes and image access rules are
   unchanged. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Each newly mounted message or generated-image gallery reads current bytes
+  for mutable file paths, so later replies do not reuse stale images after an
+  overwrite or deletion. Inline previews and their viewer share a bounded
+  cache within that mounted scope; content-addressed attachment blobs may
+  share across scopes. Already mounted images are not live file watchers.
   Inline images with local `file:///` or `file://localhost/` URLs use that
   channel too. The renderer converts the URL to a path before sanitization
   and never loads the file URL directly.

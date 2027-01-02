@@ -4474,6 +4474,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
+  - After overwriting a workspace image, a later assistant reply referencing
+    the same path displays the new bytes; after deletion a later reply uses
+    the file chip, not stale cached bytes. The already mounted original
+    remains unchanged. The isolated Electron transcript fixture verifies
+    this against the image-read IPC boundary.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
   - Clicking a loaded image chip or inline image opens the zoom viewer over
     that message's images instead of the side panel; Preview in the side
