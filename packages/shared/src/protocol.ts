@@ -11,7 +11,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.26.0-beta.3";
+export const APP_VERSION = "0.26.0-beta.7";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -310,7 +310,7 @@ export const IPC = {
      */
     remoteHostList: "pi-desktop/remoteHost/list",
     /**
-     * Pair with a RACP-WS Host (another PI-Desktop or `pi-host`) using an
+     * Pair with a RACP-WS Host (another PI-Desktop or `aiuo-host`) using an
      * `aiuo://pair#...` Noise pairing code or a loopback URL + `ppt1.` token.
      */
     remoteHostPair: "pi-desktop/remoteHost/pair",

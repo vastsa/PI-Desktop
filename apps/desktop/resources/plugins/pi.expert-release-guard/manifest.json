@@ -4,6 +4,16 @@
   "name": "Release Guard",
   "version": "1.2.0",
   "description": "Second independent multi-version Session Expert plugin demonstrating multi-plugin coexistence, Agent-only baseMode enforcement, isolated per-session ctx.state, and blocked pre-completion checks.",
+  "i18n": {
+    "en": {
+      "name": "Release Guard",
+      "description": "Release readiness checks for Agent-only sessions."
+    },
+    "zh-CN": {
+      "name": "发布守卫",
+      "description": "面向 Agent 会话的发布就绪检查。"
+    }
+  },
   "author": "PI-Desktop",
   "main": "main.js",
   "permissions": ["agent.expert"],
@@ -15,6 +25,16 @@
         "id": "release-checklist",
         "label": "Release Checklist",
         "description": "Agent-only release readiness verifier with coexisting v1.0.0 and v1.2.0.",
+        "i18n": {
+          "en": {
+            "label": "Release Checklist",
+            "description": "Checks whether a release is ready to ship."
+          },
+          "zh-CN": {
+            "label": "发布检查清单",
+            "description": "检查版本是否已满足发布条件。"
+          }
+        },
         "avatar": "assets/release-checklist.svg",
         "latest": "1.2.0",
         "versions": {

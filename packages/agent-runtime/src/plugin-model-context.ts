@@ -26,13 +26,13 @@ export async function readAuthorizedContext(read: ReadPluginModelContext | undef
     result = await read?.(request, signal);
   } catch (cause) {
     signal?.throwIfAborted();
-    if (required) throw new LocalRequestError("request-preparation", { cause });
+    if (required) throw new LocalRequestError("request-preparation", { cause, source: "plugin-authorization" });
     return undefined;
   }
   signal?.throwIfAborted();
   if (required && result?.valid !== true) {
     const reason = result?.valid === false ? "Plugin authorization expired" : "Plugin authorization unavailable";
-    throw new LocalRequestError("request-preparation", { cause: new Error(reason) });
+    throw new LocalRequestError("request-preparation", { cause: new Error(reason), source: "plugin-authorization" });
   }
   return result;
 }

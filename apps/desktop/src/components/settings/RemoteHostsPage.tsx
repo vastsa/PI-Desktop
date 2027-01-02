@@ -1,9 +1,9 @@
 /**
  * Settings destination for paired RACP-WS Hosts (another PI-Desktop or a
- * headless `pi-host`).
+ * headless `aiuo-host`).
  *
  * Leads with actionable onboarding when empty (Desktop pairing path + copyable
- * `pi-host` command) and rich, scannable host tiles with inline removal
+ * `aiuo-host` command) and rich, scannable host tiles with inline removal
  * confirmation, edit, reconnect, and project launch once paired.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,7 +39,7 @@ import {
   type PairDialogSubmit,
 } from "./RemoteHostDialogs";
 
-const PI_HOST_COMMAND = "pi-host --host 0.0.0.0 --port 9443\npi-host pair";
+const AIUO_HOST_COMMAND = "aiuo-host --host 0.0.0.0 --port 9443\naiuo-host pair";
 
 function remoteHostStatusKey(host: RemoteHostSummary) {
   if (host.status === "connecting") return "settings.remoteHosts.statusConnecting";
@@ -50,7 +50,7 @@ function remoteHostStatusKey(host: RemoteHostSummary) {
 
 function hostKindLabel(host: RemoteHostSummary): string | null {
   if (host.serverKind === "desktop") return "PI-Desktop";
-  if (host.serverKind === "pi-host") return "pi-host";
+  if (host.serverKind === "aiuo-host" || host.serverKind === "pi-host") return host.serverKind;
   return null;
 }
 
@@ -66,7 +66,7 @@ function PairingGuideCards({ onOpenLanSettings }: { onOpenLanSettings: () => voi
 
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText(PI_HOST_COMMAND);
+      await navigator.clipboard.writeText(AIUO_HOST_COMMAND);
       setCopied(true);
     } catch { /* ignore clipboard denial */ }
   };
@@ -97,7 +97,7 @@ function PairingGuideCards({ onOpenLanSettings }: { onOpenLanSettings: () => voi
           <h4 className="settings-remote-host-guide-title">{t("settings.remoteHosts.guideServerTitle")}</h4>
         </div>
         <div className="settings-remote-host-command">
-          <pre><code>{PI_HOST_COMMAND}</code></pre>
+          <pre><code>{AIUO_HOST_COMMAND}</code></pre>
           <TooltipButton
             type="button"
             className="settings-remote-host-command-copy"

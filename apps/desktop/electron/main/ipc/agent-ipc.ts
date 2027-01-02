@@ -218,14 +218,15 @@ export function registerAgentIpc({
       const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: RemoteWorkspace; supportsVision: boolean }>(
         "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
       );
-      const localProjectPath = context.remoteWorkspace || context.projectPath?.startsWith("remote-project:")
-        ? undefined : context.projectPath;
+      const remoteContext = Boolean(context.remoteWorkspace || context.projectPath?.startsWith("remote-project:"));
+      const localProjectPath = remoteContext ? undefined : context.projectPath;
       const mcpExpansion = /^\/mcp:\S/.test(req.content)
         ? expandMcpInvocation(
             req.content,
-            await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
-              remote: Boolean(context.remoteWorkspace),
-            }),
+            await composerCommandService.buildComposerCommands(
+              remoteContext ? context.projectPath ?? null : localProjectPath ?? null,
+              { remote: remoteContext, remoteWorkspace: context.remoteWorkspace },
+            ),
             Boolean(req.attachments?.length),
           )
         : null;

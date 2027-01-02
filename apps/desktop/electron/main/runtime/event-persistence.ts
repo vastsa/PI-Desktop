@@ -228,6 +228,7 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     // same way agent_end does; otherwise they stay 'running' in the DB.
     logger.app("session", "error", "agent turn failed", {
       sessionId: envelope.sessionId,
+      turnId: envelope.turnId,
       code: event.error.code,
       data: {
         message: event.error.message,

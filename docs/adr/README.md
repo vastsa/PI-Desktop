@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| japanese-shell-locale | [Japanese shell locale](japanese-shell-locale.md) | Proposed (#3344) |
 | racp-unified-control | [One RACP contract for browser, app and Desktop clients](racp-unified-control.md) | Accepted |
 | racp-embedded-browser | [Use the embedded browser from a paired device](racp-embedded-browser.md) | Accepted |
 | racp-live-voice | [Hold a Live Voice call on a paired device](racp-live-voice.md) | Accepted |
@@ -465,6 +466,7 @@ git history.
 | 0351 | [An unsent New Task follows a project switch](0351-unsent-new-task-follows-project-switch.md) | Accepted (amends ADR 0113) |
 | 0352 | [Active session directory discovery for plugins](0352-active-session-directory-for-plugins.md) | Accepted |
 | 0353 | [Independent extension loading for custom subagents](0353-custom-subagent-extension-loading.md) | Proposed |
+| 0354 | [Localize Session Expert display text without changing runtime identity](0354-session-expert-display-localization.md) | Proposed (issue #3347) |
 | config-sync-root-identity | [Bind portable root content to the registered project](config-sync-root-identity.md) | Proposed (amends ADR 0300; issue #2932) |
 | composer-local-file-references | [Pasted local files are live references](composer-local-file-references.md) | Accepted (issue #2314) |
 | chinese-docs-entry-points-only | [Chinese documentation keeps entry points only](chinese-docs-entry-points-only.md) | Accepted; amends ADR 0079 |

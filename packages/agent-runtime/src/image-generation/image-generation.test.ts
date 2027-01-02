@@ -253,6 +253,6 @@ describe("image generation", () => {
       (reason: unknown) => reason,
     );
     expect(error).toBeInstanceOf(Error);
-    expect((error as { errorCode?: string }).errorCode).toBeUndefined();
+    expect((error as { errorCode?: string }).errorCode).toBe("IMAGE_DOWNLOAD_FAILED");
   });
 });

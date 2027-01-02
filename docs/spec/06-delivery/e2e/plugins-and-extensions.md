@@ -1131,6 +1131,52 @@ window; opening a normal panel afterward must still work.
   `packages/shared/src/mcp-import.test.ts`, host-core `mcp_servers` tests); full
   UI journey Draft
 
+## E2E-MCP-remote-workspace-scope: Remote sessions run local stdio MCP from home within the project scope (issue #3351)
+
+- **Preconditions**: A local stdio MCP fixture that reports its working
+  directory and process id; a remote project over a paired Host, a second
+  remote project, a local project, and a projectless window. The remote
+  project's Host path does not exist on the desktop. A global user MCP server,
+  a server scoped to the first remote project, and per-project enablement
+  overrides.
+- **Steps**:
+  1. Open a session in the first remote project and call the stdio fixture.
+     While that remote project is the current workspace, open the MCP settings
+     page and run Test connection on the same server.
+  2. Open sessions in the second remote project, the local project and a
+     projectless window; compare the offered tools and each call's reported
+     working directory and process id.
+  3. Narrow a server's scope to the first remote project while its session is
+     still open, then call the remembered tool name from each session.
+  4. Open a legacy remote session whose stored project path is the remote
+     directory `/srv/legacy-work`, with a local folder of the same path holding
+     a project-level server.
+  5. Point a server at a missing working directory and at an unreadable
+     working directory, then save.
+- **Expected**:
+  - The remote-project session lists its enabled user MCP tools and every
+    stdio call runs on the desktop from the user's home directory. Settings
+    refresh and test under the same identity keep the same list and status.
+  - Remote projects, the local project and the projectless window each keep
+    their own connection; changing or removing a server in one never changes
+    another's, and a PTC binding from one identity is refused in another.
+  - A server scoped to the first remote project stays active and listed there
+    and is absent and refused (`TOOL_NOT_FOUND`) in the others, even when its
+    tool name was cached before the scope narrowed.
+  - The legacy remote session lists only enabled global servers, also runs
+    them from home, and never exposes the local same-path project's server.
+  - A missing working directory reports `working directory not found`, while
+    an unreadable working directory keeps its permission error instead of
+    claiming a missing command.
+- **Specs linked**: `07-plugins/01-plugin-system.md` §12.2, ADR 0056,
+  ADR `local-agent-remote-workspace-tools`
+- **Acceptance**: E (tools & permissions), Quality
+- **Automation**: `apps/desktop/test/user-mcp.test.mjs`,
+  `apps/desktop/test/isolated-session-launch.test.mjs`,
+  `apps/desktop/test/composer-mcp.test.mjs`,
+  `apps/desktop/test/plugin-mcp.test.mjs`
+- **Status**: Unit-covered; real SSH/Windows UI journey Draft
+
 ## E2E-100B: Remote HTTP MCP server OAuth 2.1 authorization and token lifecycle
 
 - **Preconditions**: An HTTP MCP server endpoint configured requiring OAuth 2.1 authentication (RFC 9728 discovery and PKCE S256).
@@ -4700,7 +4746,10 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
      selection — never Agent/PTC), Expert image avatar (`<img>` data URI) vs
      monogram fallback, bottom-left chip (avatar + ≤ 5-char name, hover `×`,
      small-window `<= 560px` avatar-only mode), and portaled Hover Expert Card
-     on both Draft and locked persisted sessions.
+     on both Draft and locked persisted sessions. Switch between English and
+     Simplified Chinese without restarting. Check the menu, monogram, Expert
+     name, description and source plugin name, preserving the bound version.
+     Experts without translations keep the author's text.
   4. Verify `/plan` and `/goal` fixed row-1 col-1 leading chip (inline space
      trigger and `/` autocomplete with zero caret shift, Backspace removal) and
      redesigned `/` menu (**Tasks** `/plan`, `/goal` first; **Commands** `/new`,

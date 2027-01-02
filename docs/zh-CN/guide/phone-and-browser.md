@@ -12,9 +12,9 @@ PI-Desktop 仍在你的电脑上运行，手机或浏览器只是另一种操作
 | 你在哪里 | 开启 | 登录方式 |
 |---|---|---|
 | 同一网络或私有 VPN | **设置 → 系统 → 局域网 WebUI** | 扫码或输入 6 位配对码 |
-| 任何地方，通过自己的 HTTPS 反向代理 | **设置 → 系统 → 公网 WebUI** | 你设置的密码 |
+| 任何地方，通过自己的 HTTPS 反向代理 | **设置 → 系统 → 公网 WebUI** | 密码（浏览器）或点**配对手机 App**扫码（AIUO App） |
 
-两者默认关闭。反向代理示例见 [README](https://github.com/vastsa/PI-Desktop/blob/main/README.zh-CN.md)。
+两者默认关闭。通过 Cloudflare Tunnel、Caddy 或 Nginx 使用 AIUO 手机 App 时，开启**公网 WebUI** 后点**配对手机 App**，填入你的 HTTPS 域名（如 `https://pi.example.com`）直接扫码即可，无需额外开启局域网 WebUI。反向代理示例见 [README](https://github.com/vastsa/PI-Desktop/blob/main/README.zh-CN.md)。
 
 ## 手机快捷操作
 
@@ -64,4 +64,4 @@ PI-Desktop 仍在你的电脑上运行，手机或浏览器只是另一种操作
 
 ## 远程机器
 
-运行 `pi-host` 的机器提供会话、搜索、模型、技能和改动查看。MCP 服务器、插件、厂商账号、目标、浏览器和语音通话依赖 PI-Desktop 本身，所以客户端不会在那里显示它们。
+运行 `aiuo-host` 的机器提供会话、搜索、模型、技能和改动查看。MCP 服务器、插件、厂商账号、目标、浏览器和语音通话依赖 PI-Desktop 本身，所以客户端不会在那里显示它们。

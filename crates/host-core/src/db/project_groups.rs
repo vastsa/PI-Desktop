@@ -578,7 +578,15 @@ impl Database {
             }
         }
 
-        if current.legacy && ordered.len() == 1 {
+        // Keep a legacy single-root project as legacy only when its root did
+        // not change or was explicitly relocated. Swapping to another existing
+        // folder promotes it to a stored group so the edited project follows
+        // the new primary and an empty previous root is suppressed via
+        // `detached_paths` instead of reverting to the old folder (#3257).
+        if current.legacy
+            && ordered.len() == 1
+            && (primary_key == current_primary_key || relocation_source.is_some())
+        {
             self.conn
                 .prepare_cached("UPDATE projects SET name = ?1 WHERE path = ?2")?
                 .execute(params![name, primary])?;

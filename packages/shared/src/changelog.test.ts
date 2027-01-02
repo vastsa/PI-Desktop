@@ -22,6 +22,7 @@ describe("changelog catalog", () => {
       CHANGELOG.es,
       CHANGELOG.fr,
       CHANGELOG.ko,
+      CHANGELOG.ja,
       CHANGELOG["pt-BR"],
     ]) {
       expect(catalog.map((e) => e.version)).toEqual(en.map((e) => e.version));
@@ -154,6 +155,10 @@ describe("changelog catalog", () => {
   expect(resolveChangelogLocale("fr-CA")).toBe("fr");
   expect(resolveChangelogLocale("ko-KR")).toBe("ko");
   expect(resolveChangelogLocale("ko_KR")).toBe("ko");
+  expect(resolveChangelogLocale("ja")).toBe("ja");
+  expect(resolveChangelogLocale("ja-JP")).toBe("ja");
+  expect(resolveChangelogLocale("ja_JP")).toBe("ja");
+  expect(resolveChangelogLocale("jam")).toBe("en");
   expect(resolveChangelogLocale("pt")).toBe("pt-BR");
   expect(resolveChangelogLocale("pt-BR")).toBe("pt-BR");
   expect(resolveChangelogLocale("pt_BR")).toBe("pt-BR");
@@ -169,6 +174,7 @@ describe("changelog catalog", () => {
     expect(notes?.split("\n").length).toBe(
       getChangelogEntry("0.2.7", "en")?.highlights.length,
     );
+    expect(formatChangelogNotes("0.1.1", "ja-JP")).toContain("初公開しました");
     expect(formatChangelogNotes("9.9.9", "en")).toBeUndefined();
     expect(formatChangelogNotes("0.2.0-rc.6", "en")).toBeUndefined();
   });
@@ -178,5 +184,6 @@ describe("changelog catalog", () => {
 
     expect(catalog).toBe(CHANGELOG.fr);
     expect(await loadChangelogCatalog("fr")).toBe(catalog);
+    expect(await loadChangelogCatalog("ja_JP")).toBe(CHANGELOG.ja);
   });
 });

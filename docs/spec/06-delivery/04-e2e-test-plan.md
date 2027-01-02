@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+For a new UI language, verify live selection and Auto detection in
+[E2E-091](e2e/conversation.md#e2e-091-appearance-card-selects-searchable-theme-and-language-pickers)
+and localized release notes in
+[E2E-067B](e2e/release-and-platform.md#e2e-067b-shipped-locale-update-notes-and-full-changelog-dialog-d164-d345-d349).
+
 Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
 and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
 actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
@@ -290,6 +295,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
+| B / Quality — Provider client restriction guidance | E2E-PROVIDER-client-restriction-guidance |
 | B / Security / Quality — Optional provider client certificate requests | E2E-PROVIDER-optional-client-certificate |
 | C / E / F / Quality / Security — Session Todo checklist | E2E-CHAT-session-todo-checklist |
 | C / E / Security / Quality — Live Voice four-stage interaction | E2E-LIVE-VOICE-four-stage-ui |
@@ -322,6 +328,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | B / C / Quality — Gemini Pro unsupported minimal thinking level | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | B / C / Quality — Deterministic client request errors fail without retry | E2E-PROVIDER-non-retriable-client-request-errors |
+| C / Quality — Local request preparation failure diagnostics | E2E-PROVIDER-local-preparation-diagnostics |
 | B / C / Quality — Gemini tool schema required-only `$ref` loops | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | B / C / Quality — Anthropic thinking synthetic completion user delivery | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
@@ -382,7 +389,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / Quality / Security (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | G — Plugins (Chat file references) | E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
 | Quality (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
-| C / Quality (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| C / Quality (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | G — Plugins (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Security (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Quality (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
@@ -419,6 +426,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | M6+ (Gemini Pro unsupported minimal thinking level) | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | M6+ (Non-retriable client request errors) | E2E-PROVIDER-non-retriable-client-request-errors |
+| M6+ (Local preparation diagnostics) | E2E-PROVIDER-local-preparation-diagnostics |
 | M6+ (Gemini tool schema required-only `$ref` loops) | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | M6+ (Anthropic thinking synthetic completion) | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
@@ -429,7 +437,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Windows updater cache) | E2E-260 |
 | M6+ (Independent session communication) | E2E-SESSION-independent-top-level-communication, E2E-SESSION-hover-card-model-and-links |
 | M5 (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it |
-| M5 (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| M5 (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | M5 (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | M6+ (Chat file references) | E2E-PLUGIN-file-view-collapse-persists |
 | M6+ (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |

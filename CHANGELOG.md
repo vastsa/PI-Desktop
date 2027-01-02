@@ -19,12 +19,18 @@
   to copy, quote or edit its text for resending, and preview images before
   sending. Supported browsers can add WebUI to the home screen.
 
+- Choose 日本語 in Settings → Appearance → Language for a Japanese interface
+  and release notes. Auto also picks Japanese on Japanese systems (#3344).
+
 - LAN and Public WebUI settings, device pairing warnings and remote host
-  controls now follow your chosen language in all nine supported languages.
+  controls now follow your chosen language.
   Traditional Chinese no longer shows Simplified Chinese on these screens.
 
 - In an empty WebUI chat, click the underlined project name or “temporarily”
   in the greeting to search and switch projects, just like on Desktop.
+
+- Summon Expert and the hover card now show translated names and descriptions
+  when available. Switching languages also updates the Expert in an open chat.
 
 - Alt+Space finds Windows apps by their localized names, original shortcut
   names, pinyin, initials and executable names. The launcher loads sharper

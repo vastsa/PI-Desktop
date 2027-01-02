@@ -106,7 +106,7 @@ describe("real dependency hosted-search estimation and requests", () => {
     it(`${api}: retains phase/causeName for preparation failures before fetch`, async () => {
       const { result, fetches } = await run(api, search(api), { onPayload: () => { throw new TypeError("private payload text"); } });
       expect(fetches).toBe(0);
-      expect(result.errorDetails).toEqual({ code: "LOCAL_REQUEST_ERROR", phase: "request-preparation", message: "Local request preparation failed", causeName: "TypeError" });
+      expect(result.errorDetails).toEqual({ code: "LOCAL_REQUEST_ERROR", phase: "request-preparation", message: "Local request preparation failed", causeName: "TypeError", source: "adapter-request-preparation" });
       expect(result.errorMessage).not.toContain("private");
     });
     it(`${api}: does not label HTTP or response parsing failures as local`, async () => {
@@ -225,6 +225,9 @@ describe("real dependency hosted-search estimation and requests", () => {
     expect(error.message).not.toContain("private");
     expect(localRequestErrorDetails(error)).toMatchObject({ code: "LOCAL_REQUEST_ERROR", phase: "context-estimation", causeName: "TypeError" });
     expect(localRequestErrorDetails({ code: "LOCAL_REQUEST_ERROR", phase: "request-preparation" })).toBeDefined();
+    expect(localRequestErrorDetails({ code: "LOCAL_REQUEST_ERROR", phase: "request-preparation", source: "synthetic private text" })).not.toHaveProperty("source");
+    expect(localRequestErrorDetails({ code: "LOCAL_REQUEST_ERROR", phase: "context-validation", source: "system-transcript-write" })).not.toHaveProperty("source");
+    expect(localRequestErrorDetails(new LocalRequestError("request-preparation", { cause, source: "system-transcript-write" }))).toMatchObject({ source: "system-transcript-write", causeName: "TypeError" });
     expect(localRequestErrorDetails(cause)).toBeUndefined();
     expect(localRequestErrorDetails({ code: "LOCAL_REQUEST_ERROR", phase: "network" })).toBeUndefined();
   });

@@ -183,10 +183,10 @@ overrides:
 
 patchedDependencies:
   '@earendil-works/pi-agent-core@1.11.0': 07c7d1424711385c0c5c9a8825cdaaec838e4a5ec57b9bcb28fb0abdc29601dd
-  '@earendil-works/pi-ai@1.11.0': 53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629
+  '@earendil-works/pi-ai@1.11.0': bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296
   '@earendil-works/pi-coding-agent@1.11.0': 871fb7434b14419194468431c6f72e93d52bad3df908abc85c94fc26951b2fa0
   builder-util-runtime@9.7.0: d00a74bd711fd034af78533a067cb05933dbabc821b20f0e9c15581ee4a80467
-  electron-updater@6.8.9: 35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b
+  electron-updater@6.8.9: 335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3
 
 importers:
 
@@ -199,6 +199,50 @@ importers:
         specifier: workspace:*
         version: link:packages/plugin-devkit
 
+  apps/aiuo-host:
+    dependencies:
+      '@pi-desktop/agent-host':
+        specifier: workspace:*
+        version: link:../../packages/agent-host
+      '@pi-desktop/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
+      '@pi-desktop/host-runtime':
+        specifier: workspace:*
+        version: link:../../packages/host-runtime
+      '@pi-desktop/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@pi-desktop/racp':
+        specifier: workspace:*
+        version: link:../../packages/racp
+      '@pi-desktop/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(vite@7.3.8(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
+    optionalDependencies:
+      node-pty:
+        specifier: 1.1.0
+        version: 1.1.0
+
   apps/desktop:
     dependencies:
       '@picovoice/pvrecorder-node':
@@ -206,14 +250,14 @@ importers:
         version: 1.2.9
       electron-updater:
         specifier: ^6.8.9
-        version: 6.8.9(patch_hash=35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b)(supports-color@7.2.0)
+        version: 6.8.9(patch_hash=335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3)(supports-color@7.2.0)
       transcribe-cpp:
         specifier: 0.2.2
         version: 0.2.2
     devDependencies:
       '@earendil-works/pi-ai':
         specifier: 1.11.0
-        version: 1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@6.29.2)(ws@8.23.4)
+        version: 1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@6.29.2)(ws@8.23.4)
       '@earendil-works/pi-mcp':
         specifier: 1.11.0
         version: 1.11.0
@@ -353,50 +397,6 @@ importers:
         specifier: ^5.0.15
         version: 5.0.15(@types/react@19.2.18)(react@19.2.8)
 
-  apps/pi-host:
-    dependencies:
-      '@pi-desktop/agent-host':
-        specifier: workspace:*
-        version: link:../../packages/agent-host
-      '@pi-desktop/agent-runtime':
-        specifier: workspace:*
-        version: link:../../packages/agent-runtime
-      '@pi-desktop/host-runtime':
-        specifier: workspace:*
-        version: link:../../packages/host-runtime
-      '@pi-desktop/plugin-sdk':
-        specifier: workspace:*
-        version: link:../../packages/plugin-sdk
-      '@pi-desktop/racp':
-        specifier: workspace:*
-        version: link:../../packages/racp
-      '@pi-desktop/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
-      ws:
-        specifier: 8.23.4
-        version: 8.23.4
-    devDependencies:
-      '@types/node':
-        specifier: ^24.13.3
-        version: 24.13.3
-      '@types/ws':
-        specifier: ^8.18.1
-        version: 8.18.1
-      esbuild:
-        specifier: ^0.25.12
-        version: 0.25.12
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.11
-        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(vite@7.3.8(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
-    optionalDependencies:
-      node-pty:
-        specifier: 1.1.0
-        version: 1.1.0
-
   docs:
     devDependencies:
       vitepress:
@@ -426,7 +426,7 @@ importers:
         version: 1.11.0(patch_hash=07c7d1424711385c0c5c9a8825cdaaec838e4a5ec57b9bcb28fb0abdc29601dd)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
       '@earendil-works/pi-ai':
         specifier: 1.11.0
-        version: 1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
+        version: 1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
       '@earendil-works/pi-codemode':
         specifier: 1.11.0
         version: 1.11.0
@@ -5161,7 +5161,7 @@ snapshots:
 
   '@earendil-works/pi-agent-core@1.11.0(patch_hash=07c7d1424711385c0c5c9a8825cdaaec838e4a5ec57b9bcb28fb0abdc29601dd)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)':
     dependencies:
-      '@earendil-works/pi-ai': 1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
+      '@earendil-works/pi-ai': 1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
       '@earendil-works/pi-schema': 1.11.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -5176,7 +5176,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@6.29.2)(ws@8.23.4)':
+  '@earendil-works/pi-ai@1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@6.29.2)(ws@8.23.4)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -5202,7 +5202,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)':
+  '@earendil-works/pi-ai@1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -5235,7 +5235,7 @@ snapshots:
   '@earendil-works/pi-coding-agent@1.11.0(patch_hash=871fb7434b14419194468431c6f72e93d52bad3df908abc85c94fc26951b2fa0)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.4)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.11.0(patch_hash=07c7d1424711385c0c5c9a8825cdaaec838e4a5ec57b9bcb28fb0abdc29601dd)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
-      '@earendil-works/pi-ai': 1.11.0(patch_hash=53993b9c2258ae4810c280bed65a83ce9076772bf345a80b23f1441080d96629)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
+      '@earendil-works/pi-ai': 1.11.0(patch_hash=bca571a31559a266c95830daba548bfcdfd766aaf9a291e446d6b52ef559b296)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.4)(ws@8.23.4)
       '@earendil-works/pi-codemode': 1.11.0
       '@earendil-works/pi-mcp': 1.11.0
       '@earendil-works/pi-schema': 1.11.0
@@ -7029,7 +7029,7 @@ snapshots:
 
   electron-to-chromium@1.5.395: {}
 
-  electron-updater@6.8.9(patch_hash=35646bb08842ad7cc29dcb6df1d001cc67843d7f6f363ab5b16fb85d0399d25b)(supports-color@7.2.0):
+  electron-updater@6.8.9(patch_hash=335d7137a40c2a8160125456ac9f4022f804141c64d74dacb54dbbdea1bc1fb3)(supports-color@7.2.0):
     dependencies:
       builder-util-runtime: 9.7.0(patch_hash=d00a74bd711fd034af78533a067cb05933dbabc821b20f0e9c15581ee4a80467)(supports-color@7.2.0)
       fs-extra: 10.1.0

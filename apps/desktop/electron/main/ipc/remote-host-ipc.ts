@@ -1,6 +1,6 @@
 /**
  * Renderer IPC for paired RACP-WS Hosts (another PI-Desktop or a headless
- * `pi-host`).
+ * `aiuo-host`).
  *
  * The renderer never sees a device token: pairing over the Noise channel (or
  * loopback), encrypted storage in `<dataDir>/remote-hosts.json`, and every live

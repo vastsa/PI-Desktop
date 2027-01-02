@@ -684,7 +684,10 @@ visually distinct from list content.
   project instead of creating a replacement with orphaned chats. Saving the
   replacement next to the stale row first and removing the stale row in a
   later save relocates the same way. If the old folder still exists, the save
-  is an ordinary swap and the old project keeps its chats. A non-empty
+  is an ordinary swap and the old project keeps its chats; when the old folder
+  owns no chats, the edited project follows the promoted primary in the sidebar,
+  recent list, and active workspace instead of leaving a duplicate project
+  behind (#3257). A non-empty
   independent project at the replacement path rejects the one-save repair
   unchanged and leaves the two-step repair on the ordinary detach. A remote
   project keeps its host-owned binding and shows no promotion action.
@@ -1301,6 +1304,10 @@ the viewport-fixed toggle's `aria-pressed` state changes ink and glyph only —
 never a background or a raised shadow.
 
 With no resource the body remains open and becomes a concise **New** launcher.
+A File Manager tab seeded from another session of the same project is available
+in the strip but does not select itself. Expanding a session with no prior
+selection still shows the launcher; its first inactive tab remains reachable
+by keyboard. Explicit selection is restored on later opens of that session.
 An explicit New tab uses the same data-driven tool list, so selecting a row
 replaces that launcher tab with the destination or activates the existing
 singleton without duplicating it:
@@ -4220,7 +4227,23 @@ Anatomy:
   does not send. Enter or clicking a local directory creates the same removable
   folder card as pasting it. Tab or the row's browse button continues into
   that directory. Remote directories only support continuation.
-  Entries come from `fs/index` (D124, D209, D362).
+  Entries come from `fs/index` (D124, D209, D362). In a multi-folder logical
+  project group (ADR 0249), `fs/index` and `fs/search` cover every folder of
+  the group: primary-folder entries remain workspace-relative, while
+  non-primary entries carry a unique folder-prefixed display/search `path` and
+  their native `absolutePath` so accepted file chips and directory cards
+  unambiguously address the sibling folder.
+  For a non-empty query over a complete local index, all matching paths are
+  reachable by scrolling near the end of the list or navigating past its
+  loaded tail with ArrowDown. New matches are appended in batches of at most
+  50 file rows in the existing score order, without moving previously loaded
+  files or changing the draft, focus, or file scope. The current-directory
+  selection row appears once after the loaded files. During a batched query,
+  it and any plugin completion rows occupy a separate bounded scroll region
+  below the file list, so file scrolling cannot displace these actions. Up
+  from the first row reaches the last action directly; Down past the last
+  option continues loading file matches while any remain. Changing
+  the query, token, workspace, or index resets the list to its first batch.
   When that index is capped, a typed query is also searched over the whole
   listing through `fs/search` once typing pauses, and the found rows merge
   with the local matches (D669). A truncation footnote appears while the list

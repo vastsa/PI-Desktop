@@ -9,6 +9,7 @@ export * from "./provider-retry-rules.js";
 export * from "./errors.js";
 export * from "./rpc-error.js";
 export * from "./certificate-errors.js";
+export * from "./provider-client-restriction.js";
 export * from "./types.js";
 export * from "./plugin-views.js";
 export * from "./transcript-truncation.js";

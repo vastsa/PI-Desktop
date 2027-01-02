@@ -1072,7 +1072,7 @@ handleWithEvent(
     if (remote) return readRemoteFiles(remote, "index");
     const root = await optionalWorkspaceRoot(input.sessionId);
     if (!root) return { entries: [], truncated: false };
-    return getWorkspaceFileIndex(root);
+    return getWorkspaceFileIndex(projectRootsFor(root));
   });
 
   handle(IPC.invoke.fsSearch, async (input: { sessionId?: string; query?: string } = {}) => {
@@ -1081,7 +1081,7 @@ handleWithEvent(
     if (await remoteFileWorkspace(input.sessionId)) return { entries: [], truncated: true };
     const root = await optionalWorkspaceRoot(input.sessionId);
     if (!root) return { entries: [], truncated: false };
-    return searchWorkspaceFiles(root, String(input.query ?? ""));
+    return searchWorkspaceFiles(projectRootsFor(root), String(input.query ?? ""));
   });
 
   /**

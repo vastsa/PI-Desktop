@@ -87,3 +87,46 @@ export function removeRecentProject(path: string): RecentProject[] {
   localStorage.setItem(KEY, JSON.stringify(next));
   return next;
 }
+
+/**
+ * Rebind a recent-project entry when a project's primary folder changes and
+ * the previous folder owns no standalone chats (#3257). Preserves pin state
+ * and order without leaving a duplicate entry for the removed folder.
+ */
+export function replaceRecentProjectPath(
+  previousPath: string,
+  nextPath: string,
+  name: string,
+): RecentProject[] {
+  const prevKey = normalizedProjectPath(previousPath);
+  const nextKey = normalizedProjectPath(nextPath);
+  if (prevKey === nextKey) return renameRecentProject(nextPath, name);
+  const current = loadRecentProjects();
+  const prev = current.find((project) => normalizedProjectPath(project.path) === prevKey);
+  const existingNext = current.find((project) => normalizedProjectPath(project.path) === nextKey);
+  const replacement: RecentProject = {
+    ...(existingNext?.remote ? { remote: existingNext.remote } : {}),
+    path: nextPath,
+    name,
+    openedAt: Math.max(prev?.openedAt ?? 0, existingNext?.openedAt ?? 0) || Date.now(),
+    pinned: Boolean(prev?.pinned || existingNext?.pinned) || undefined,
+    color: existingNext?.color || prev?.color || projectColor(nextPath),
+  };
+  let inserted = false;
+  const next: RecentProject[] = [];
+  for (const project of current) {
+    const key = normalizedProjectPath(project.path);
+    if (key === prevKey || key === nextKey) {
+      if (!inserted) {
+        next.push(replacement);
+        inserted = true;
+      }
+      continue;
+    }
+    next.push(project);
+  }
+  if (!inserted) next.unshift(replacement);
+  const bounded = next.slice(0, MAX);
+  localStorage.setItem(KEY, JSON.stringify(bounded));
+  return bounded;
+}

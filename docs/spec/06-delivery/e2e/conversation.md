@@ -2136,8 +2136,8 @@ tree left on disk and verify that the Host resumes its cleanup.
   15. Archive one project session, open it from Projects, and return to Projects.
   16. Return to the app shell and open Plugins.
 - **Expected**: The rail contains exactly Appearance, Conversation, Shortcuts, Voice, Behavior, Models, Instructions, Skills, MCP, Subagents, Projects, System, Cloud sync, Remote Hosts, and Info in that order, each with its semantic Lucide icon (Palette / MessageSquare / Keyboard / Mic / Sliders / Bot / FileText / BookOpen / Server / Sparkles / Archive / Monitor / CloudDownload / Globe / Info), and no two destinations share a glyph. The flat directory is visually grouped under four muted, non-interactive headings — Preferences / 偏好 for Appearance, Conversation, Shortcuts, and Voice; Agent / 智能体 for Behavior, Models, Instructions, Skills, MCP, and Subagents; Workspace / 工作区 for Projects; System / 系统 for System, Cloud sync, Remote Hosts, and Info — with whitespace and no divider lines between groups; searching keeps the destination results flat and hides empty groups together with their headings. The selected row carries an accent-tinted pill and an accent glyph, and the content pane opens with that same glyph at page scale beside the title. There is no General and no AI destination (D684): theme and type are Appearance, the transcript and composer rows are Conversation, network/storage/power are System, and the permission mode, default mode and Command shell row are Behavior → Session defaults; an available selected shell is represented by the selector without a duplicate Configured status, while default, fallback, and no-effective-shell states remain explicit; Conversation → Context management offers a single global Compression strategy selector; Keyboard shortcuts and global instructions have their own destinations; Developer lives under Info; Projects shows active, closed, and archived durable rows without a visibility toggle, grouping them under the always-visible Pinned / All projects / Archived strips (D168/D267/D455) with per-section counts in a one-column workbench. The destination renders no hero block and no page-level counter run: the intro is one quiet description line, and each group strip's count agrees with its rendered rows; a click selects a row without leaving Settings; sorting by Name reorders rows inside every section without hiding any; search matches project fields and session titles and reports a match count, a session-title result selects its owning project, lists sessions in the inspector by latest activity with relative update times, and reveals history in batches of eight; clearing the search restores the complete index. The inspector menu closes on Escape and on an outside press. Bootstrap completion and background refreshes do not return Settings or Extensions to the chat home; the destination changes only after an explicit navigation action. Restore keeps the archive open and activation returns to chat with the restored project retained in the sidebar. Opening an archived session succeeds before clearing its archived state, returns to chat with that session selected, and makes it visible in the project sidebar; returning to Project archive no longer shows that session as archived. The home sidebar and global page results have no standalone Projects destination; Settings search finds Projects; Plugins remains an independent app-shell destination.
-  Cloud sync and Remote Hosts appear in packaged Settings with Experimental
-  badges on their navigation rows and page titles; see `04-ux/06-settings-ia.md`.
+  Cloud sync and Remote Hosts both appear in packaged Settings. Only Cloud sync
+  shows an Experimental badge on its navigation row and page title; see `04-ux/06-settings-ia.md`.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/01-ui-ia.md`, `03-runtime/11-provider-model-system.md`
 - **Acceptance**: B (model configuration), F (project persistence)
 - **Milestone**: M4
@@ -2154,7 +2154,7 @@ this does not claim an installed full-app settings journey.
 
 - **Preconditions**: App running on macOS; the harness can exercise English,
   Simplified Chinese, Traditional Chinese, Turkish, German, Spanish, French,
-  Korean, and Brazilian Portuguese system locales.
+  Japanese, Korean, and Brazilian Portuguese system locales.
 - **Steps**:
   1) Open Settings → Appearance.
   2) In the Appearance card, open the Theme picker. Confirm System, Light, and
@@ -2167,16 +2167,17 @@ this does not claim an installed full-app settings journey.
      must not override the selected app palette.
   4) In the Language row, open the searchable picker. Confirm Auto is pinned
      at the top with the detected native name and that English, 简体中文,
-     繁體中文, Türkçe, Deutsch, Español, Français, 한국어, and Português (Brasil)
+     繁體中文, Türkçe, Deutsch, Español, Français, 日本語, 한국어, and Português (Brasil)
      are listed by native name. With Simplified Chinese selected as the OS
      locale, selecting Auto applies Simplified Chinese; with Traditional Chinese
      selected, Auto applies Traditional Chinese; with Brazilian Portuguese
-     selected, Auto applies pt-BR.
+     selected, Auto applies pt-BR. With Japanese selected, Auto applies `ja`.
   5) Select English, 简体中文, 繁體中文, Türkçe, Deutsch, Español, Français,
-     한국어, and Português (Brasil) in turn and confirm shell chrome switches
+     日本語, 한국어, and Português (Brasil) in turn and confirm shell chrome switches
      to each locale without a reload. Confirm `zh-Hant` and `zh-HK` resolve to
      繁體中文, `de-DE` to Deutsch, `es-MX` to Español, `fr-CA` to Français,
-     `ko-KR` to 한국어, and `pt`, `pt-BR`, `pt_BR`, and `pt-PT` to pt-BR.
+     `ja`, `ja-JP`, and `ja_JP` to 日本語, `ko-KR` to 한국어, and `pt`, `pt-BR`,
+     `pt_BR`, and `pt-PT` to pt-BR.
   6) Type a native name or English name into the language search and confirm
      unmatched locales disappear. Type a theme name into the theme search and
      confirm unmatched options disappear.
@@ -2186,13 +2187,12 @@ this does not claim an installed full-app settings journey.
   then any plugin themes after a divider. Auto resolves the OS locale through
   the main process (`app.getLocale()`), passes it safely through the sandboxed
   preload bridge, and reflects the detected native name inline in the menu;
-  zh-TW, Turkish, German, Spanish, French, Korean, and Brazilian Portuguese
-  are complete shell catalogs, including release-note copy; switching options
-  updates the live UI without a reload.
+  all shipped locales include release notes. Selecting 日本語 saves `ja`, sets
+  the document language to `ja` and shows 外観 and 言語 without a reload.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/02-i18n-english-first.md`
 - **Acceptance**: A (core shell), H (localization)
 - **Milestone**: M4
-- **Status**: Partially automated in `scripts/e2e-settings-scroll.mjs` for pt-BR picker selection and live copy; the full locale list and OS Auto-resolution matrix remain documented.
+- **Status**: Partially automated in `scripts/e2e-settings-scroll.mjs` for pt-BR and ja picker selection and live copy; the full locale list and OS Auto-resolution matrix remain documented.
 
 ## E2E-091a: Theme changes keep the Windows frameless background aligned
 
@@ -3727,6 +3727,51 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `apps/desktop/test/composer-deep-file-search-user-path.test.mjs` in a real
   Electron renderer. The full desktop journey against a large real tree is
   Draft (run only in a capable environment when this surface changes).
+
+## E2E-COMPOSER-complete-index-file-lazy-load: All file matches in a complete local index remain reachable
+
+- **Preconditions**: A complete local single-root index with more than 50
+  matches for a non-empty query, including a deeply nested file beyond the
+  first batch, a directory with more than 49 matching descendants, and an
+  active composer. Repeat with a truncated index and a remote workspace.
+- **Steps**: 1) Type `@composer`; wheel-scroll near the bottom until the deep
+  file appears and until the matches are exhausted. 2) Restart the query and
+  navigate with ArrowDown past the initial batch, then ArrowUp. Select the
+  deep file. 3) From a later batch, refine the query, remove and recreate the
+  trigger at the same position, refresh the same-workspace index and switch
+  workspaces. 4) Accept a directory while its resolve request is pending,
+  load another batch, and let it finish; repeat but edit the query instead.
+  5) With a current-directory row or a synthetic plugin group, check mouse
+  hit testing and keyboard selection before exhausting files; wheel-scroll
+  the file list and confirm the selected action stays visible.
+  6) Exercise duplicate tail events, IME freeze, a 320 px composer, and
+  remote and truncated index behavior.
+- **Expected**:
+  - Initially at most 50 file rows appear; each tail load adds at most 50
+    matches in existing rank order, without pagination controls, omissions,
+    duplicates, scroll jumps or keyboard wrapping at an unexhausted tail.
+    Previously loaded files remain reachable; the current-directory row
+    appears exactly once after the file group. In a batched query, the
+    current-directory action and plugin group are in a separate bounded
+    scroll region; both are reachable by mouse and keyboard before file
+    exhaustion and stay visible when file matches are appended.
+  - The draft, input focus and file scope are unchanged. Accepting the deep
+    file inserts the exact relative-path reference without sending. The
+    complete local index does not issue `fs/search`.
+  - Query, fresh token, workspace and index snapshot changes reset the list.
+    IME composition does not load more; repeated tail events cannot append
+    the same batch twice. Loading more does not cancel an already-accepted
+    directory; editing the query prevents a stale resolve from modifying it.
+  - Remote and truncated indexes retain their existing bounded behavior.
+- **Specs linked**: `04-ux/08-component-spec.md` §11.8,
+  `04-ux/09-interaction-patterns.md` §8a.1, D124 and D669.
+- **Acceptance**: C (conversation & stream), Quality.
+- **Milestone**: M5.
+- **Status**: Automated by `pnpm test:e2e:composer-autocomplete` and
+  `scripts/e2e-composer-file-lazy-load.mjs` (optional `--repo-index` uses
+  the public repository's tracked paths for #3282). The real isolated
+  Electron renderer uses synthetic index and directory-resolution replies,
+  no model calls or personal files. Full cross-platform desktop E2E is separate.
 
 ## E2E-102d: Non-vision and oversized images use the path fallback
 
@@ -5393,11 +5438,21 @@ clears the query. Cmd/Ctrl+K still opens global search.
   distinct images; confirm each result appears once in the conversation gallery
   while the assistant confirms completion in text. Edit a generated image,
   inspect partial failures, then restart the host/session. Return a
+  URL-backed image, then interrupt the separate HTTP download after a successful
+  generation response (including a body interrupted after headers), interrupt
+  the generation request itself, and inject an explicitly enabled fake-IP
+  transport to the local fixture with a connection failure, 503 and 401. Return a
   multi-megabyte `b64_json` image (well above 5.5M base64 characters, below
   the image size cap). Attempt the tool in a durable Plan session and verify no
   HTTP request occurs.
 - **Expected:** One image binding persists without changing the chat default;
   generated files, edit sources and transcript references survive restart.
+  The URL-backed image is saved byte-for-byte; a disconnected pinned download
+  returns `IMAGE_DOWNLOAD_FAILED`, while a disconnected generation request
+  returns `IMAGE_REQUEST_FAILED`. A failed fake-IP download reports
+  `IMAGE_DOWNLOAD_FAILED`, including HTTP errors from the image host. Two 401
+  download failures do not cancel a later successful generation; no extra
+  generation request or failed output file is created.
   The large image is saved byte-for-byte instead of failing with
   `IMAGE_REQUEST_FAILED` (#2128).
   Each successful image appears once in its result card instead of being

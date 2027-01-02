@@ -177,7 +177,7 @@ export class RacpConnection {
  * dispatch with role checks from the operation catalog, event fan-out from
  * the Agent Host hub, and connection teardown that releases every
  * subscription and terminal the connection held. Transport framing is
- * injected so the same core runs over `ws` in `pi-host` and over an
+ * injected so the same core runs over `ws` in `aiuo-host` and over an
  * in-memory pair in tests.
  */
 export class RacpServer {
@@ -501,7 +501,7 @@ export class RacpServer {
     return {
       protocolVersion: RACP_PROTOCOL_VERSION,
       server: {
-        name: this.options.serverName ?? "pi-host",
+        name: this.options.serverName ?? "aiuo-host",
         version: this.options.serverVersion,
         hostId: this.options.hostId,
         kind: this.options.kind,

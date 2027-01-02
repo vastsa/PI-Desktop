@@ -2199,6 +2199,10 @@
               },
               {
                 "type": "string",
+                "const": "aiuo-host"
+              },
+              {
+                "type": "string",
                 "const": "pi-host"
               }
             ]
@@ -2673,6 +2677,10 @@
                   {
                     "type": "string",
                     "const": "desktop"
+                  },
+                  {
+                    "type": "string",
+                    "const": "aiuo-host"
                   },
                   {
                     "type": "string",
