@@ -410,4 +410,44 @@ describe("aiuo-host provider and admin operations", () => {
     await admin["project/remove"]!({ path: inside, deleteGroup: true }, owner);
     expect(calls.at(-1)).toEqual({ method: "projects.remove", params: { path: inside, deleteGroup: true } });
   });
+
+  it("exposes setting/get with proxy password redaction, subagents, background tasks, session moves, and builtin catalog lookup", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const host: HostRpc = {
+      async call<T>(method: string, params: Record<string, unknown> = {}) {
+        calls.push({ method, params });
+        if (method === "settings.get") {
+          return {
+            defaultMode: "agent",
+            networkProxy: { mode: "custom", url: "http://u:proxy-secret-password@proxy.local:8080" },
+          } as T;
+        }
+        if (method === "commandShells.list") return { effective: { id: "bash", available: true }, options: [] } as T;
+        if (method === "agents.list") return { subagents: [] } as T;
+        if (method === "backgroundTasks.list") return { tasks: [], version: 1 } as T;
+        if (method === "session.deleteMessage") return { ok: true, deleted: true, deletedCount: 1 } as T;
+        if (method === "session.moveProject") return { ok: true } as T;
+        return {} as T;
+      },
+    };
+    const admin = createAiuoHostAdmin({
+      getHost: () => host,
+      agentHost: { reorderTurn: async () => ({ ok: true }) },
+      changed: () => undefined,
+      projectPath: async (id) => (id === "pg_1" ? "/srv/repo" : ""),
+    });
+    const owner = { subject: "owner", roles: ["owner"] as const };
+
+    const settingsResult = await admin["setting/get"]!({}, owner);
+    expect(JSON.stringify(settingsResult)).not.toContain("proxy-secret-password");
+    expect(await admin["commandShell/list"]!({}, owner)).toMatchObject({ effective: { id: "bash" } });
+    expect(await admin["subagent/list"]!({}, owner)).toEqual({ subagents: [] });
+    expect(await admin["backgroundTask/list"]!({}, owner)).toEqual({ tasks: [], version: 1 });
+    expect(await admin["session/deleteMessage"]!({ sessionId: "s1", messageId: "m1" }, owner)).toEqual({ ok: true, deleted: true, deletedCount: 1 });
+    expect(await admin["session/moveProject"]!({ sessionId: "s1", projectId: "pg_1" }, owner)).toEqual({ ok: true });
+    expect(calls.at(-1)).toEqual({ method: "session.moveProject", params: { sessionId: "s1", projectPath: "/srv/repo" } });
+
+    const lookedUp = await admin["provider/lookupModel"]!({ modelId: "gemini-2.5-flash", vendorKey: "google" }, owner);
+    expect(lookedUp.info).toMatchObject({ modelId: "gemini-2.5-flash", source: "bundled", reasoning: true });
+  });
 });

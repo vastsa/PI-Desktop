@@ -796,14 +796,20 @@ derive from it.
   `project/catalog` group IDs), model services (`provider/list`, `create`,
   `update`, `setSecret`, `delete`, `reorder`, `listModels`, `testConnection`,
   `lookupModel`, `setModelContextPercent`), project groups and project
-  memory/instructions (confined to `browseRoot`), skills, reviews, usage, queue
+  memory/instructions (confined to `browseRoot`), read-only settings and
+  command shell discovery (`setting/get`, `commandShell/list`), skills,
+  subagents (`subagent/list`, `read`, `create`, `update`, `remove`,
+  `setEnabled`, `setScope`, `setBuiltinEnabled`), background tasks
+  (`backgroundTask/list`, `output`, `stop`, `stopSession`), session mutations
+  (`session/deleteMessage`, `session/moveProject`), reviews, usage, queue
   order, notify-only update checks (`update/getState`, `update/check`,
   `update/dismiss`), and devices. When no runnable default model is configured, saving a
   runnable non-OAuth provider on `aiuo-host` promotes its first model as the
-  default, and headless launch resolves pasted operation suffixes and named
-  preset endpoints. It does not offer MCP, plugins, vendor accounts, goals,
-  settings, the embedded browser or live voice: a headless Host would store them
-  without effect. Names, pins and archives are its own, in
+  default, headless launch resolves pasted operation suffixes and named preset
+  endpoints, and bundled Pi model metadata enriches capabilities when not
+  overridden by user bindings. It does not offer MCP, plugins, vendor accounts,
+  goals, `setting/set`, the embedded browser or live voice: a headless Host
+  would store them without effect. Names, pins and archives are its own, in
   `aiuo-host/organization.json`.
 - `browser/*` requires `owner` and names a session and tab
   ([embedded browser](../../adr/racp-embedded-browser.md)). `browser/getFrame` returns

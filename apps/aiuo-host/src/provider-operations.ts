@@ -1,4 +1,5 @@
 import { RacpError } from "@pi-desktop/agent-host";
+import { lookupBuiltinModelConfig, type ModelConfig } from "@pi-desktop/agent-runtime";
 import { resolveProviderEndpoint, type HostRpc } from "@pi-desktop/host-runtime";
 import {
   CATALOG_DEFAULT_CONTEXT_WINDOW,
@@ -84,6 +85,34 @@ function modelInfoFromEntry(
     supportedThinkingLevels: entry.supportedThinkingLevels ?? [],
     source: entry.source ?? "discovered",
     ...(entry.discoveryState ? { discoveryState: entry.discoveryState } : {}),
+  };
+}
+
+function modelInfoFromCatalogConfig(
+  modelId: string,
+  config: ModelConfig,
+  providerId: string,
+  source: "bundled" | "discovered" = "bundled",
+  overrides?: { displayName?: string; contextWindow?: number; maxTokens?: number; discoveryState?: ModelInfo["discoveryState"] },
+): ModelInfo {
+  const inputModalities = config.modalities?.input?.length ? [...config.modalities.input] : [...config.input];
+  const outputModalities = config.modalities?.output?.length ? [...config.modalities.output] : (["text"] as const);
+  const capabilities: ModelInfo["capabilities"] = ["text"];
+  if (config.reasoning) capabilities.push("reasoning");
+  if (inputModalities.includes("image")) capabilities.push("vision");
+  if (inputModalities.includes("pdf")) capabilities.push("pdf");
+  return {
+    modelId,
+    displayName: overrides?.displayName?.trim() || config.name?.trim() || modelId,
+    providerId,
+    contextWindow: overrides?.contextWindow ?? config.contextWindow ?? CATALOG_DEFAULT_CONTEXT_WINDOW,
+    maxTokens: overrides?.maxTokens ?? config.maxTokens ?? CATALOG_DEFAULT_MAX_TOKENS,
+    modalities: { input: inputModalities, output: [...outputModalities] },
+    reasoning: Boolean(config.reasoning),
+    capabilities,
+    supportedThinkingLevels: [...(config.supportedThinkingLevels ?? [])],
+    source,
+    ...(overrides?.discoveryState ? { discoveryState: overrides.discoveryState } : {}),
   };
 }
 
@@ -379,9 +408,17 @@ export function createAiuoProviderOperations({
               headers: input.headers ?? provider?.headers,
             });
             if (sweep.outcome) {
-              const discovered = sweep.outcome.models.map((model) =>
-                modelInfoFromEntry({ ...model, source: "discovered", discoveryState: "published" }, providerId),
-              );
+              const discovered = sweep.outcome.models.map((model) => {
+                const catalog = lookupBuiltinModelConfig({ vendorKey: provider?.vendorKey, baseUrl }, model.modelId);
+                return catalog
+                  ? modelInfoFromCatalogConfig(model.modelId, catalog, providerId, "discovered", {
+                      displayName: model.displayName,
+                      contextWindow: model.contextWindow,
+                      maxTokens: model.maxTokens,
+                      discoveryState: "published",
+                    })
+                  : modelInfoFromEntry({ ...model, source: "discovered", discoveryState: "published" }, providerId);
+              });
               if (provider && usesSavedDiscoveryEndpoint) {
                 try {
                   await call("providers.cacheModels", {
@@ -446,15 +483,25 @@ export function createAiuoProviderOperations({
       input: RacpParams<"provider/lookupModel">,
     ): Promise<RacpResult<"provider/lookupModel">> {
       const modelId = input.modelId.trim();
-      if (!modelId || !input.providerId) return { info: null };
-      const [{ models = [] }, { provider }] = await Promise.all([
-        call<{ models?: ModelInfo[] }>("providers.listModels", { providerId: input.providerId }),
-        call<{ provider?: ProviderPublic | null }>("providers.get", { id: input.providerId }),
-      ]);
-      const cached = models.find((model) => modelWireIdsEqual(model.modelId, modelId));
-      if (cached) return { info: modelInfoFromEntry(cached, input.providerId) };
-      const binding = provider?.models?.find((item) => modelWireIdsEqual(item.id, modelId));
-      return { info: binding ? modelInfoFromBinding(binding, input.providerId) : null };
+      if (!modelId) return { info: null };
+      const providerId = input.providerId ?? "";
+      let provider: ProviderPublic | null | undefined;
+      if (providerId) {
+        const [{ models = [] }, detail] = await Promise.all([
+          call<{ models?: ModelInfo[] }>("providers.listModels", { providerId }),
+          call<{ provider?: ProviderPublic | null }>("providers.get", { id: providerId }),
+        ]);
+        provider = detail.provider;
+        const cached = models.find((model) => modelWireIdsEqual(model.modelId, modelId));
+        if (cached) return { info: modelInfoFromEntry(cached, providerId) };
+        const binding = provider?.models?.find((item) => modelWireIdsEqual(item.id, modelId));
+        if (binding) return { info: modelInfoFromBinding(binding, providerId) };
+      }
+      const catalog = lookupBuiltinModelConfig(
+        { vendorKey: input.vendorKey ?? provider?.vendorKey, baseUrl: input.baseUrl ?? provider?.baseUrl },
+        modelId,
+      );
+      return { info: catalog ? modelInfoFromCatalogConfig(modelId, catalog, providerId, "bundled") : null };
     },
   };
 }

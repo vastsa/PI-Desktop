@@ -482,3 +482,38 @@ test("shutdown cancels shared readiness and fences every concurrent waiter", asy
     assert.equal((await boot.list())[0].connected, false);
   } finally { await boot.closeAll(); await cleanup(); }
 });
+
+test("remote host persists last seen server version and kind for offline display", async () => {
+  const { dir, cleanup } = await tmpDir();
+  const encryption = reversibleEncryption();
+  const adapter = fakeAdapter();
+  adapter.initialized = () => ({
+    server: { name: "aiuo-host", version: "0.31.2", kind: "aiuo-host" },
+    principal: { roles: ["admin"] },
+  });
+  const boot1 = createRemoteHostsBoot({
+    dataDir: dir, encryption, router: createBackendRouter(), emit: () => {},
+    clientInfo: { name: "test", version: "1" }, buildAdapter: () => adapter,
+  });
+  try {
+    await boot1.addHost({ hostKey: "srv", label: "Srv", url: "wss://srv", deviceToken: "t" });
+    const online = (await boot1.list())[0];
+    assert.equal(online.serverVersion, "0.31.2");
+    assert.equal(online.serverKind, "aiuo-host");
+  } finally {
+    await boot1.closeAll();
+  }
+  const boot2 = createRemoteHostsBoot({
+    dataDir: dir, encryption, router: createBackendRouter(), emit: () => {},
+    clientInfo: { name: "test", version: "1" },
+  });
+  try {
+    const offline = (await boot2.list())[0];
+    assert.equal(offline.connected, false);
+    assert.equal(offline.serverVersion, "0.31.2");
+    assert.equal(offline.serverKind, "aiuo-host");
+  } finally {
+    await boot2.closeAll();
+    await cleanup();
+  }
+});

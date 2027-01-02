@@ -21,6 +21,12 @@ FORCE_INSTALL=0
 BIND_HOST="0.0.0.0"
 BIND_PORT="9443"
 BROWSE_ROOT="$HOME"
+HOST_SET=0
+PORT_SET=0
+PUBLIC_URL_SET=0
+BROWSE_ROOT_SET=0
+SERVICE_MODE_SET=0
+[ -n "${AIUO_HOST_PUBLIC_URL:-}" ] && PUBLIC_URL_SET=1
 
 usage() {
   cat <<'EOF'
@@ -56,12 +62,12 @@ while [ $# -gt 0 ]; do
     --install-dir) INSTALL_DIR="${2:?missing value for --install-dir}"; shift 2 ;;
     --data-dir)    DATA_DIR="${2:?missing value for --data-dir}"; shift 2 ;;
     --bin-dir)     BIN_DIR="${2:?missing value for --bin-dir}"; shift 2 ;;
-    --systemd)     SERVICE_MODE="systemd"; shift ;;
-    --no-service|--no-systemd) SERVICE_MODE="none"; shift ;;
-    --host)        BIND_HOST="${2:?missing value for --host}"; shift 2 ;;
-    --port)        BIND_PORT="${2:?missing value for --port}"; shift 2 ;;
-    --public-url)  PUBLIC_URL="${2:?missing value for --public-url}"; shift 2 ;;
-    --browse-root) BROWSE_ROOT="${2:?missing value for --browse-root}"; shift 2 ;;
+    --systemd)     SERVICE_MODE="systemd"; SERVICE_MODE_SET=1; shift ;;
+    --no-service|--no-systemd) SERVICE_MODE="none"; SERVICE_MODE_SET=1; shift ;;
+    --host)        BIND_HOST="${2:?missing value for --host}"; HOST_SET=1; shift 2 ;;
+    --port)        BIND_PORT="${2:?missing value for --port}"; PORT_SET=1; shift 2 ;;
+    --public-url)  PUBLIC_URL="${2:?missing value for --public-url}"; PUBLIC_URL_SET=1; shift 2 ;;
+    --browse-root) BROWSE_ROOT="${2:?missing value for --browse-root}"; BROWSE_ROOT_SET=1; shift 2 ;;
     --no-start)    START_SERVICE=0; shift ;;
     --force)       FORCE_INSTALL=1; shift ;;
     -h|--help)     usage; exit 0 ;;
@@ -76,6 +82,37 @@ die()  { printf '[aiuo-host] ERROR: %s\n' "$*" >&2; exit 1; }
 sh_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
+
+# Preserve previous install options on upgrade unless explicitly overridden.
+INSTALL_ENV_FILE="${DATA_DIR}/aiuo-host/install.env"
+load_saved_install_env() {
+  [ -f "$INSTALL_ENV_FILE" ] || return 0
+  local key val
+  while IFS='=' read -r key val; do
+    case "$key" in
+      BIND_HOST)    [ "$HOST_SET" -eq 0 ] && [ -n "$val" ] && BIND_HOST="$val" ;;
+      BIND_PORT)    [ "$PORT_SET" -eq 0 ] && [ -n "$val" ] && BIND_PORT="$val" ;;
+      PUBLIC_URL)   [ "$PUBLIC_URL_SET" -eq 0 ] && PUBLIC_URL="$val" ;;
+      BROWSE_ROOT)  [ "$BROWSE_ROOT_SET" -eq 0 ] && [ -n "$val" ] && BROWSE_ROOT="$val" ;;
+      SERVICE_MODE) [ "$SERVICE_MODE_SET" -eq 0 ] && [ -n "$val" ] && SERVICE_MODE="$val" ;;
+    esac
+  done <"$INSTALL_ENV_FILE"
+}
+save_install_env() {
+  local dir="${DATA_DIR}/aiuo-host"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  local file="${dir}/install.env"
+  {
+    printf 'BIND_HOST=%s\n' "$BIND_HOST"
+    printf 'BIND_PORT=%s\n' "$BIND_PORT"
+    printf 'PUBLIC_URL=%s\n' "$PUBLIC_URL"
+    printf 'BROWSE_ROOT=%s\n' "$BROWSE_ROOT"
+    printf 'SERVICE_MODE=%s\n' "$SERVICE_MODE"
+  } >"$file"
+  chmod 600 "$file"
+}
+load_saved_install_env
 
 case "$BIND_PORT" in
   ''|*[!0-9]*) die "Invalid --port: ${BIND_PORT}" ;;
@@ -311,6 +348,7 @@ exec ${TARGET_BIN_Q} "\$@"
 EOF
 chmod 755 "$WRAPPER"
 log "Installed command: ${WRAPPER}"
+save_install_env
 
 # 7. Configure and start background service (systemd by default, or detached daemon fallback)
 BACKGROUND_KIND="none"
@@ -376,6 +414,13 @@ start_detached_daemon() {
   fi
   if [ "$START_SERVICE" -eq 0 ]; then
     return 0
+  fi
+  if [ -f "$LOG_FILE" ]; then
+    local log_size
+    log_size="$(wc -c <"$LOG_FILE" 2>/dev/null | tr -d ' ' || echo 0)"
+    if [ "${log_size:-0}" -ge 10485760 ]; then
+      mv -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
+    fi
   fi
   log "systemd is unavailable; starting aiuo-host as a detached background process..."
   if [ -n "$PUBLIC_URL" ]; then

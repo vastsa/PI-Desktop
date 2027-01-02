@@ -151,4 +151,16 @@ test("install-aiuo-host.sh starts a detached background daemon by default when s
   assert.doesNotThrow(() => process.kill(daemonPid, 0));
   const logText = readFileSync(join(dataDir, "aiuo-host.log"), "utf8");
   assert.match(logText, /"publicUrl":"https:\/\/host\.example\.com"/);
+
+  // Re-running without --public-url must preserve the saved public URL from install.env.
+  const upgrade = spawnSync(
+    "bash",
+    [installerScript, "--archive", archive, "--install-dir", installDir, "--data-dir", dataDir, "--bin-dir", binDir, "--force"],
+    { encoding: "utf8", env: { ...process.env, HOME: scratch, PATH: `${noSystemdBin}:${process.env.PATH ?? ""}` } },
+  );
+  assert.equal(upgrade.status, 0, upgrade.stderr);
+  daemonPid = Number(readFileSync(join(dataDir, "aiuo-host.pid"), "utf8").trim());
+  assert.ok(Number.isInteger(daemonPid) && daemonPid > 0);
+  const envText = readFileSync(join(dataDir, "aiuo-host/install.env"), "utf8");
+  assert.match(envText, /^PUBLIC_URL=https:\/\/host\.example\.com$/m);
 });

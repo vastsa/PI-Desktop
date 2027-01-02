@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 
 import { AgentHost, RacpError, type ApprovalPort } from "@pi-desktop/agent-host";
+import { lookupBuiltinModelConfig } from "@pi-desktop/agent-runtime";
 import {
   AgentSidecar,
   AttachmentUploads,
@@ -94,7 +95,12 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
   const getHost = () => state.host;
   const getSidecar = () => state.sidecar;
 
-  const launch = createHeadlessLaunchResolver({ getHost, dataDir: config.dataDir, log: (level, message, data) => log(level, message, data) });
+  const launch = createHeadlessLaunchResolver({
+    getHost,
+    dataDir: config.dataDir,
+    catalog: { modelConfig: lookupBuiltinModelConfig },
+    log: (level, message, data) => log(level, message, data),
+  });
   const runtime = new RuntimeService({ getHost, getSidecar, launch, log, dataDir: config.dataDir });
 
   const approvals: ApprovalPort = {
@@ -350,6 +356,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       browseRoot: config.browseRoot,
       dataDir: config.dataDir,
       currentVersion: APP_VERSION,
+      projectPath: catalog.projectPath,
       log: (level, message, data) => log(level, message, data),
     }),
     devices: {
