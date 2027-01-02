@@ -2041,6 +2041,7 @@ sklm: {
     retryRuleAdd: "Kural ekle",
     retryEdit: "Düzenle",
     retrySaveFailed: "Kurallar kaydedilemedi.",
+    retryProviderMissing: "Sağlayıcı artık mevcut değil",
     sessionContextDefaultOpen: "Oturum bağlamı kartını varsayılan olarak aç",
     sessionContextDefaultOpenDesc: "Yerel bir konuşmaya girildiğinde kartı gösterir. Kartı istediğiniz zaman açıp kapatabilirsiniz.",
     subagentStyle: "Alt ajan görünümü",

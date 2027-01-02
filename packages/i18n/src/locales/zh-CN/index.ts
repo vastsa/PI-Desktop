@@ -2029,6 +2029,7 @@ sklm: {
     retryRuleAdd: "添加规则",
     retryEdit: "编辑",
     retrySaveFailed: "重试规则保存失败。",
+    retryProviderMissing: "服务商已不存在",
     sessionContextDefaultOpen: "默认展开会话上下文卡片",
     sessionContextDefaultOpenDesc: "进入本地会话时显示右上角卡片。仍可随时手动打开或关闭。",
     subagentStyle: "子代理样式",

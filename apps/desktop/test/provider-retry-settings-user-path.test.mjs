@@ -120,6 +120,19 @@ window.retrySettingsProbe = async () => {
   flushSync(() => rootNode.render(<Harness key="full" rules={full} />));
   await click("Advanced");
   check(button("Add rule").disabled && !button("Edit").disabled, "Rule limit");
+  const danglingId = "a2a6c265-f6d7-4e38-8e49-f4bb0bb461a4";
+  flushSync(() => rootNode.render(<Harness key="dangling" rules={[{ providerId: danglingId, statusCode: 402 }]} />));
+  await click("Advanced");
+  const warning = document.querySelector('[role="alert"]');
+  check(warning && warning.classList.contains("text-error") && warning.textContent.trim() === "Provider no longer exists", "Missing provider warning");
+  check(document.body.textContent.includes(danglingId), "Dangling rule keeps its provider id");
+  await click("Edit");
+  check(button("Provider no longer exists"), "Editor names the missing provider");
+  check(button("Save").disabled, "Missing provider must be reselected");
+  await click("Provider no longer exists");
+  await click("Alpha");
+  check(!button("Save").disabled, "Reassigned provider allows saving");
+  await click("Save");
   return writes;
 };
 `;
@@ -209,6 +222,7 @@ app.whenReady().then(async () => {
       { providerRetryRules: [{ providerId: "b", statusCode: 599, keyword: "timeout" }] },
       { providerRetryRules: [{ providerId: "a", keyword: "timeout" }] },
       { providerRetryRules: [] },
+      { providerRetryRules: [{ providerId: "a", statusCode: 402 }] },
     ]);
   } finally {
     await rm(temp, { recursive: true, force: true });

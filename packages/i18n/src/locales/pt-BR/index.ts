@@ -2011,6 +2011,7 @@ export const ptBR = {
     retryRuleAdd: "Adicionar regra",
     retryEdit: "Editar",
     retrySaveFailed: "Não foi possível salvar as regras.",
+    retryProviderMissing: "O provedor não existe mais",
     sessionContextDefaultOpen: "Abrir o cartão de contexto por padrão",
     sessionContextDefaultOpenDesc: "Mostra o cartão ao entrar em uma conversa local. Você pode abri-lo ou fechá-lo a qualquer momento.",
     subagentStyle: "Exibição dos subagentes",

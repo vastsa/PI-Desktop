@@ -2029,6 +2029,7 @@ sklm: {
     retryRuleAdd: "新增規則",
     retryEdit: "編輯",
     retrySaveFailed: "無法儲存重試規則。",
+    retryProviderMissing: "服務商已不存在",
     sessionContextDefaultOpen: "預設展開工作階段脈絡卡片",
     sessionContextDefaultOpenDesc: "進入本機對話時顯示右上角的卡片。仍可隨時手動開啟或關閉。",
     subagentStyle: "子代理樣式",

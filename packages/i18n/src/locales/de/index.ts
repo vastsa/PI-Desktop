@@ -2039,6 +2039,7 @@ sklm: {
     "retryRuleAdd": "Regel hinzufügen",
     "retryEdit": "Bearbeiten",
     "retrySaveFailed": "Regeln konnten nicht gespeichert werden.",
+    "retryProviderMissing": "Anbieter existiert nicht mehr",
     "sessionContextDefaultOpen": "Sitzungskontext standardmäßig öffnen",
     "sessionContextDefaultOpenDesc": "Die Karte beim Öffnen einer lokalen Unterhaltung anzeigen. Sie lässt sich jederzeit ein- oder ausblenden.",
     subagentStyle: "Subagentenanzeige",

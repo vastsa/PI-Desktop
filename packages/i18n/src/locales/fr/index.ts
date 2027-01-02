@@ -2039,6 +2039,7 @@ sklm: {
     "retryRuleAdd": "Ajouter une règle",
     "retryEdit": "Modifier",
     "retrySaveFailed": "Impossible d’enregistrer les règles.",
+    "retryProviderMissing": "Le fournisseur n’existe plus",
     "sessionContextDefaultOpen": "Ouvrir la carte de contexte par défaut",
     "sessionContextDefaultOpenDesc": "Affiche la carte à l’ouverture d’une conversation locale. Vous pouvez l’ouvrir ou la fermer à tout moment.",
     subagentStyle: "Affichage des sous-agents",

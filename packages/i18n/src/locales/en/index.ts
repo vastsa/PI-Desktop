@@ -2056,6 +2056,7 @@ sklm: {
     retryRuleAdd: "Add rule",
     retryEdit: "Edit",
     retrySaveFailed: "Could not save retry rules.",
+    retryProviderMissing: "Provider no longer exists",
     sessionContextDefaultOpen: "Open the session context card by default",
     sessionContextDefaultOpenDesc: "Show the card when entering a local conversation. You can still open or close it at any time.",
     subagentStyle: "Subagent style",
