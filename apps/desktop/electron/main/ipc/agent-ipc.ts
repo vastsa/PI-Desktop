@@ -411,7 +411,7 @@ export function registerAgentIpc({
       setNotificationViewingSessionId(viewing === req.sessionId ? viewing : null);
     }
     if (modeOrigin && !(await modeRuns.canContinue(req.sessionId))) {
-      // The run was paused, stopped or claimed meanwhile: open no durable turn.
+      // The run was paused, stopped or claimed meanwhile, or has no budget left: open no durable turn.
       throw Object.assign(new Error("mode run cannot continue"), { errorCode: "MODE_CONTINUATION_SKIPPED" });
     }
     const settings = await host.call<any>("settings.get");

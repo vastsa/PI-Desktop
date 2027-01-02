@@ -541,7 +541,9 @@ pub(crate) fn control_in(conn: &Connection, params: ControlParams) -> Result<Con
             (RunState::Paused | RunState::BudgetExhausted, _)
             | (RunState::Waiting, Some(WaitReason::Blocked)) => {
                 run.set_state(RunState::Running);
-                continue_run = run.active_turn_id.is_none();
+                // A spent budget admits no Host-started turn, so there is none
+                // for Main to start; the run stays open for the user's own turns.
+                continue_run = run.active_turn_id.is_none() && !run.budget_exhausted();
             }
             _ => return Ok(unchanged(run)),
         },
