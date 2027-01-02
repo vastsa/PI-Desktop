@@ -8,6 +8,16 @@ import {
 } from "./delegation-history.js";
 
 const PAGE_MESSAGES = 32;
+// A settled delegation snapshot rewrites a non-tail Task row, which replaces
+// the transcript's window revision while a reader is still paging. The read
+// then restarts from the tail instead of failing the whole restore; every
+// other window failure stays loud.
+const MAX_HISTORY_PAGING_RESTARTS = 2;
+
+function historyWindowChanged(error: unknown): boolean {
+  const failure = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+  return (failure?.data?.errorCode ?? failure?.errorCode) === ErrorCodes.SESSION_HISTORY_CHANGED;
+}
 
 function isJsonStructurallyEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -87,75 +97,84 @@ type PageReadOptions = {
   project?: (message: UiMessage) => UiMessage;
 };
 
+/** Read an uncapped transcript through restartable physical windows. When a
+ * concurrent rewrite invalidates the frozen window revision, the pages read so
+ * far are discarded and paging restarts from the tail, bounded. */
 async function readFilteredSessionHistoryPages(
   host: HistoryHost,
   sessionId: string,
   options: PageReadOptions = {},
 ): Promise<{ history: UiMessage[]; compaction?: ContextCompactionRecord } | null> {
-  let messageLimit = PAGE_MESSAGES;
-  let messageBefore: number | undefined;
-  let messageRevision: string | undefined;
-  let compaction: ContextCompactionRecord | undefined;
-  const newestById = new Map<string, UiMessage>();
+  for (let attempt = 0; ; attempt++) {
+    let messageLimit = PAGE_MESSAGES;
+    let messageBefore: number | undefined;
+    let messageRevision: string | undefined;
+    let compaction: ContextCompactionRecord | undefined;
+    const newestById = new Map<string, UiMessage>();
 
-  for (;;) {
-    let page: HistoryWindow | null | undefined;
     try {
-      const detail = await host.call<{ session?: HistoryWindow | null }>("session.get", {
-        id: sessionId,
-        messageLimit,
-        messageRevision: messageRevision ?? null,
-        ...(messageBefore !== undefined ? { messageBefore } : {}),
-      });
-      page = detail.session;
-    } catch (error) {
-      const failure = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
-      if ((failure?.data?.errorCode ?? failure?.errorCode) !== ErrorCodes.LIMIT_EXCEEDED) throw error;
-      if (messageLimit === 1) {
-        throw Object.assign(new Error("Session history exceeds the RPC response limit even with a single message", { cause: error }), {
-          errorCode: ErrorCodes.LIMIT_EXCEEDED,
-        });
+      for (;;) {
+        let page: HistoryWindow | null | undefined;
+        try {
+          const detail = await host.call<{ session?: HistoryWindow | null }>("session.get", {
+            id: sessionId,
+            messageLimit,
+            messageRevision: messageRevision ?? null,
+            ...(messageBefore !== undefined ? { messageBefore } : {}),
+          });
+          page = detail.session;
+        } catch (error) {
+          const failure = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
+          if ((failure?.data?.errorCode ?? failure?.errorCode) !== ErrorCodes.LIMIT_EXCEEDED) throw error;
+          if (messageLimit === 1) {
+            throw Object.assign(new Error("Session history exceeds the RPC response limit even with a single message", { cause: error }), {
+              errorCode: ErrorCodes.LIMIT_EXCEEDED,
+            });
+          }
+          messageLimit = Math.max(1, Math.floor(messageLimit / 2));
+          continue;
+        }
+        if (!page) {
+          if (messageBefore === undefined) return null;
+          throw Object.assign(new Error("session not found while restoring history"), { errorCode: ErrorCodes.SESSION_NOT_FOUND });
+        }
+        const { messages, messageStart, messageEnd, hasMoreBefore, messageRevision: revision } = page;
+        if (
+          typeof revision !== "string" || !revision || (messageRevision !== undefined && revision !== messageRevision) ||
+          !Number.isSafeInteger(messageStart) || !Number.isSafeInteger(messageEnd) ||
+          messageStart < 0 || messageEnd < messageStart || messageEnd - messageStart > messageLimit ||
+          hasMoreBefore !== (messageStart > 0) || !Array.isArray(messages) ||
+          messages.length > messageEnd - messageStart ||
+          (messageBefore !== undefined && (messageEnd !== messageBefore || messageStart >= messageBefore))
+        ) {
+          throw Object.assign(new Error("Invalid or changed transcript window while restoring session history"), {
+            errorCode: ErrorCodes.INTERNAL,
+          });
+        }
+        // The successful tail read freezes the original prefix and active checkpoint.
+        if (messageBefore === undefined) {
+          messageRevision = revision;
+          compaction = page.compaction ?? undefined;
+        }
+
+        // Match host-core's first-position, last-payload deduplication across physical pages.
+        // Moving duplicate keys avoids retaining an additional copy of their old payloads.
+        for (let index = messages.length - 1; index >= 0; index--) {
+          const message = messages[index];
+          if (options.accept && !options.accept(message)) continue;
+          const newest = newestById.get(message.id);
+          newestById.delete(message.id);
+          newestById.set(message.id, newest ?? (options.project ? options.project(message) : message));
+        }
+        if (!hasMoreBefore) break;
+        messageBefore = messageStart;
       }
-      messageLimit = Math.max(1, Math.floor(messageLimit / 2));
-      continue;
-    }
-    if (!page) {
-      if (messageBefore === undefined) return null;
-      throw Object.assign(new Error("session not found while restoring history"), { errorCode: ErrorCodes.SESSION_NOT_FOUND });
-    }
-    const { messages, messageStart, messageEnd, hasMoreBefore, messageRevision: revision } = page;
-    if (
-      typeof revision !== "string" || !revision || (messageRevision !== undefined && revision !== messageRevision) ||
-      !Number.isSafeInteger(messageStart) || !Number.isSafeInteger(messageEnd) ||
-      messageStart < 0 || messageEnd < messageStart || messageEnd - messageStart > messageLimit ||
-      hasMoreBefore !== (messageStart > 0) || !Array.isArray(messages) ||
-      messages.length > messageEnd - messageStart ||
-      (messageBefore !== undefined && (messageEnd !== messageBefore || messageStart >= messageBefore))
-    ) {
-      throw Object.assign(new Error("Invalid or changed transcript window while restoring session history"), {
-        errorCode: ErrorCodes.INTERNAL,
-      });
-    }
-    // The successful tail read freezes the original prefix and active checkpoint.
-    if (messageBefore === undefined) {
-      messageRevision = revision;
-      compaction = page.compaction ?? undefined;
-    }
 
-    // Match host-core's first-position, last-payload deduplication across physical pages.
-    // Moving duplicate keys avoids retaining an additional copy of their old payloads.
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index];
-      if (options.accept && !options.accept(message)) continue;
-      const newest = newestById.get(message.id);
-      newestById.delete(message.id);
-      newestById.set(message.id, newest ?? (options.project ? options.project(message) : message));
+      return { history: Array.from(newestById.values()).reverse(), ...(compaction ? { compaction } : {}) };
+    } catch (error) {
+      if (attempt >= MAX_HISTORY_PAGING_RESTARTS || !historyWindowChanged(error)) throw error;
     }
-    if (!hasMoreBefore) break;
-    messageBefore = messageStart;
   }
-
-  return { history: Array.from(newestById.values()).reverse(), ...(compaction ? { compaction } : {}) };
 }
 
 /** Read an uncapped transcript through restartable physical windows. */

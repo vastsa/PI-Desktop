@@ -31,6 +31,10 @@ describe("result helpers", () => {
     expect(ErrorCodes.COMMAND_SHELL_INVALID).toBe("COMMAND_SHELL_INVALID");
   });
 
+  it("exposes host-core session history paging codes", () => {
+    expect(ErrorCodes.SESSION_HISTORY_CHANGED).toBe("SESSION_HISTORY_CHANGED");
+  });
+
   it("registers newly emitted runtime and Edit error codes", () => {
     const newlyLiveCodes = [
       "CONTEXT_COMPACTION_FAILED",

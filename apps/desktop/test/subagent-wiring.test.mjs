@@ -80,6 +80,14 @@ test("the sidecar forwards subagent bindings and the independent override opt-in
   assert.equal(sidecarSource.match(/^\s+subagentProviders,$/gm)?.length, 2);
   assert.equal(sidecarSource.match(/^\s+subagentModelKeys,$/gm)?.length, 2);
 });
+
+test("the runtime trusts its restored transcript unless a compaction checkpoint trimmed it (#3111)", () => {
+  // Only a checkpoint makes the restored in-memory history incomplete; an
+  // unconditional `archivedHistory: true` made every first resume and
+  // TaskList page the whole transcript from the tail.
+  assert.match(sidecarSource, /archivedHistory: compaction !== undefined,/);
+  assert.doesNotMatch(sidecarSource, /archivedHistory: true,/);
+});
 test("on-demand Task.model lookup uses unique provider matching (#286)", () => {
   assert.match(desktopSidecarSource, /findSubagentProviderSource\(/);
   assert.match(desktopSidecarSource, /subagentProviderLookupError\(/);

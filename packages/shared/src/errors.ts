@@ -299,6 +299,9 @@ export const ErrorCodes = {
   // them unchanged through `AppError.code`.
   INVALID_PARAMS: "INVALID_PARAMS",
   SESSION_NOT_FOUND: "SESSION_NOT_FOUND",
+  /** The pinned `messageRevision` no longer matches the transcript; restart
+   * paging from the tail instead of continuing the window. */
+  SESSION_HISTORY_CHANGED: "SESSION_HISTORY_CHANGED",
   HOST_SHUTTING_DOWN: "HOST_SHUTTING_DOWN",
   LIMIT_EXCEEDED: "LIMIT_EXCEEDED",
   PLUGIN_NOT_FOUND: "PLUGIN_NOT_FOUND",

@@ -2250,6 +2250,38 @@ mod tests {
     }
 
     #[test]
+    fn a_non_tail_rewrite_reports_the_typed_window_change() {
+        // A settled delegation snapshot rewrites a non-tail Task row through
+        // the whole-file branch, dropping the layout lineage. A reader still
+        // paging on the frozen revision must see the typed error it can
+        // restart paging on (#3111), not a generic internal failure.
+        let dir = tempdir().unwrap();
+        append_message(
+            dir.path(),
+            "s1",
+            "2026-07-26T00:00:00Z",
+            &record("m1", "running"),
+        )
+        .unwrap();
+        append_message(
+            dir.path(),
+            "s1",
+            "2026-07-26T00:00:00Z",
+            &record("m2", "after"),
+        )
+        .unwrap();
+        let layout = layout::session_layout(dir.path(), "s1").unwrap();
+        let (revision, _) = layout.window_revision(None).unwrap();
+
+        let settled = record("m1", "settled");
+        assert!(update_message(dir.path(), "s1", &settled).unwrap());
+
+        let layout = layout::session_layout(dir.path(), "s1").unwrap();
+        let error = layout.window_revision(Some(&revision)).unwrap_err();
+        assert!(error.is::<layout::HistoryWindowChanged>());
+    }
+
+    #[test]
     fn torn_inflight_checkpoint_reads_as_absent() {
         let dir = tempdir().unwrap();
         let path = inflight_path(dir.path(), "s1").unwrap();
