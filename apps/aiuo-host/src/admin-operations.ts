@@ -5,7 +5,7 @@ import { resolve, sep } from "node:path";
 import { RacpError, type AgentHost } from "@pi-desktop/agent-host";
 import { canonicalDirectory, type HostRpc } from "@pi-desktop/host-runtime";
 import type { RacpAdminAccess } from "@pi-desktop/racp";
-import type { ProviderPublic } from "@pi-desktop/shared";
+import { redactNetworkProxy, type AppSettings, type ProviderPublic } from "@pi-desktop/shared";
 
 import { hostError } from "./host-operations.js";
 import {
@@ -42,6 +42,7 @@ export function createAiuoHostAdmin({
   browseRoot,
   dataDir,
   currentVersion,
+  projectPath,
   fetchFn,
   log,
 }: {
@@ -51,6 +52,7 @@ export function createAiuoHostAdmin({
   browseRoot?: string;
   dataDir?: string;
   currentVersion?: string;
+  projectPath?: (projectId: string) => Promise<string>;
   fetchFn?: FetchLike;
   log?: (level: "warn", message: string, data?: Record<string, unknown>) => void;
 }): RacpAdminAccess {
@@ -107,6 +109,11 @@ export function createAiuoHostAdmin({
   });
   return {
     ...updateOps,
+    "setting/get": async () => {
+      const current = await call<AppSettings>("settings.get", {});
+      return { settings: current.networkProxy ? { ...current, networkProxy: redactNetworkProxy(current.networkProxy) } : current };
+    },
+    "commandShell/list": () => call("commandShells.list"),
     "provider/list": async () => ({ providers: (await call<{ providers: ProviderPublic[] }>("providers.list", { includeDisabled: true })).providers }),
     "provider/create": (input) => savingProvider(input.secretValue, call<{ provider: ProviderPublic }>("providers.create", input)),
     "provider/update": (input) => savingProvider(input.secretValue, call<ProviderResult>("providers.update", input)),
@@ -123,6 +130,15 @@ export function createAiuoHostAdmin({
     "skill/setEnabled": (input) => ok("skill", call("skills.setEnabled", input)),
     "skill/setScope": (input) => ok("skill", call("skills.setScope", input)),
     "skill/transfer": (input) => changing("skill", call("skills.transfer", input)),
+
+    "subagent/list": () => call("agents.list"),
+    "subagent/read": (input) => call("agents.read", input),
+    "subagent/create": (input) => changing("skill", call("agents.create", input)),
+    "subagent/update": (input) => changing("skill", call("agents.update", input)),
+    "subagent/remove": (input) => ok("skill", call("agents.remove", input)),
+    "subagent/setEnabled": (input) => ok("skill", call("agents.setEnabled", input)),
+    "subagent/setScope": (input) => ok("skill", call("agents.setScope", input)),
+    "subagent/setBuiltinEnabled": (input) => changing("skill", call("agents.setBuiltinEnabled", input)),
 
     "projectGroup/list": () => call("project.groups.list"),
     "projectGroup/create": async (input) => {
@@ -151,6 +167,19 @@ export function createAiuoHostAdmin({
 
     "session/searchContext": (input) => call("search.context", input),
     "session/usageCost": (input) => call("session.usageCost", input),
+    "session/deleteMessage": (input) => changing("session", call("session.deleteMessage", input)),
+    "session/moveProject": async ({ sessionId, projectId }) => {
+      const targetPath = projectId === null
+        ? null
+        : projectPath
+          ? await projectPath(projectId).catch(hostError)
+          : await containedDirectory(projectId, root);
+      return ok("session", call("session.moveProject", { sessionId, projectPath: targetPath }));
+    },
+    "backgroundTask/list": () => call("backgroundTasks.list"),
+    "backgroundTask/output": (input) => call("backgroundTasks.output", input),
+    "backgroundTask/stop": (input) => call("backgroundTasks.stop", input),
+    "backgroundTask/stopSession": (input) => call("backgroundTasks.stopSession", input),
     "stat/getTokenUsageHistory": (input) => call("stats.getTokenUsageHistory", input),
     "workspace/reviewTurns": (input) => call("review.turns", input),
     "workspace/reviewChanges": (input) => call("review.changes", input),

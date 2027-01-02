@@ -1,5 +1,7 @@
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
+
+const DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024;
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -32,14 +34,38 @@ const LEVEL_RANK: Record<LogLevel, number> = { info: 0, warn: 1, error: 2 };
  * stdout is reserved for the bootstrap handshake (the bound port and the
  * pairing token), so a supervisor can parse it without filtering log lines.
  */
-export function createLogger(options: { dataDir: string; minLevel: LogLevel; stderr?: NodeJS.WritableStream }): HostLogger {
+export function createLogger(options: {
+  dataDir: string;
+  minLevel: LogLevel;
+  stderr?: NodeJS.WritableStream;
+  maxLogBytes?: number;
+}): HostLogger {
   const stderr = options.stderr ?? process.stderr;
   const logDir = join(options.dataDir, "logs");
-  const ready = mkdir(logDir, { recursive: true }).catch(() => undefined);
+  const logPath = join(logDir, "aiuo-host.log");
+  const maxLogBytes = options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
+  let chain: Promise<void> = mkdir(logDir, { recursive: true }).then(() => undefined, () => undefined);
+  let bytesWritten = 0;
+  let sizeInitialized = false;
+
+  const appendLine = async (line: string) => {
+    if (!sizeInitialized) {
+      sizeInitialized = true;
+      bytesWritten = (await stat(logPath).catch(() => null))?.size ?? 0;
+    }
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (maxLogBytes > 0 && bytesWritten > 0 && bytesWritten + lineBytes > maxLogBytes) {
+      await rename(logPath, `${logPath}.1`).catch(() => undefined);
+      bytesWritten = 0;
+    }
+    await appendFile(logPath, line);
+    bytesWritten += lineBytes;
+  };
+
   const write = (record: Record<string, unknown>) => {
     const line = `${JSON.stringify(record)}\n`;
     stderr.write(line);
-    void ready.then(() => appendFile(join(logDir, "aiuo-host.log"), line).catch(() => undefined));
+    chain = chain.then(() => appendLine(line)).catch(() => undefined);
   };
   const log = ((level, message, data) => {
     if (LEVEL_RANK[level] < LEVEL_RANK[options.minLevel]) return;

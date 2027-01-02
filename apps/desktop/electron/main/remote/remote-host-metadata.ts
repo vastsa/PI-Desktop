@@ -21,6 +21,15 @@ export function deviceIdOf(record: RemoteHostRecord): string | null {
   return typeof deviceId === "string" && deviceId.trim() ? deviceId.trim() : null;
 }
 
+export function serverMetadataOf(record: RemoteHostRecord): { serverVersion?: string; serverKind?: string } {
+  const version = record.metadata?.lastServerVersion;
+  const kind = record.metadata?.lastServerKind;
+  return {
+    ...(typeof version === "string" && version.trim() ? { serverVersion: version.trim() } : {}),
+    ...(typeof kind === "string" && kind.trim() ? { serverKind: kind.trim() } : {}),
+  };
+}
+
 /** Ordered list of RACP-WS endpoints to try, preferred address first. */
 export function endpointsOf(record: RemoteHostRecord): string[] {
   const saved = Array.isArray(record.metadata?.endpoints)

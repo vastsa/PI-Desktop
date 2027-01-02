@@ -20,7 +20,7 @@ import { makeRemoteSessionId, parseRemoteSessionId } from "../remote/backend-rou
 import { createRacpRemoteHostClient, type RacpRemoteHostClient } from "../remote/racp-remote-host-client.js";
 import { createRemoteHostConnection, type RemoteHostConnection } from "../remote/remote-host-connection.js";
 import { createRemoteHostRegistry, type EncryptionPort, type RemoteHostRecord, type RemoteHostRegistry } from "../remote/remote-host-registry.js";
-import { deviceIdOf, endpointsOf, isLegacySshRecord, noiseMetadataOf, parseEndpointInput, transportOf } from "../remote/remote-host-metadata.js";
+import { deviceIdOf, endpointsOf, isLegacySshRecord, noiseMetadataOf, parseEndpointInput, serverMetadataOf, transportOf } from "../remote/remote-host-metadata.js";
 import { createRemoteSessionCatalog } from "../remote/remote-session-catalog.js";
 import { workspaceExecutionError } from "../remote/remote-workspace-outcome.js";
 
@@ -155,6 +155,24 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
     }).catch((error) => log("warn", "failed to persist reached endpoint", { hostKey, error: String(error) }));
   }
 
+  async function rememberServerMetadata(hostKey: string, server: { version?: string; kind?: string } | undefined): Promise<void> {
+    const version = server?.version?.trim();
+    const kind = server?.kind?.trim();
+    if (!version && !kind) return;
+    const found = (await registry.list()).find((item) => item.hostKey === hostKey);
+    if (!found) return;
+    const prev = serverMetadataOf(found);
+    if ((version ?? prev.serverVersion) === prev.serverVersion && (kind ?? prev.serverKind) === prev.serverKind) return;
+    await registry.upsert({
+      ...found,
+      metadata: {
+        ...(found.metadata ?? {}),
+        ...(version ? { lastServerVersion: version } : {}),
+        ...(kind ? { lastServerKind: kind } : {}),
+      },
+    }).catch((error) => log("warn", "failed to persist remote server metadata", { hostKey, error: String(error) }));
+  }
+
   const buildAdapter = options.buildAdapter ?? ((record: RemoteHostRecord) => {
     let endpoints = endpointsOf(record);
     const noise = noiseMetadataOf(record);
@@ -232,6 +250,8 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
       opened.set(record.hostKey, live);
       await adapter.connect();
       assertOpen();
+      await rememberServerMetadata(record.hostKey, adapter.initialized?.()?.server);
+      assertOpen();
       await connection.open();
       assertOpen();
       opened.set(record.hostKey, live);
@@ -260,6 +280,9 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
           ? "action-required"
           : "disconnected";
     const init = live?.adapter.initialized?.();
+    const saved = serverMetadataOf(record);
+    const serverVersion = init?.server.version ?? saved.serverVersion;
+    const serverKind = init?.server.kind ?? saved.serverKind;
     return {
       hostKey: record.hostKey,
       label: record.label,
@@ -268,8 +291,8 @@ export function createRemoteHostsBoot(options: BootRemoteHostsOptions): RemoteHo
       status,
       transport: transportOf(record),
       endpoints: endpointsOf(record),
-      ...(init?.server.version ? { serverVersion: init.server.version } : {}),
-      ...(init?.server.kind ? { serverKind: init.server.kind } : {}),
+      ...(serverVersion ? { serverVersion } : {}),
+      ...(serverKind ? { serverKind } : {}),
       ...(init?.principal.roles?.length ? { roles: [...init.principal.roles] } : {}),
       ...(legacySsh ? { legacySsh: true } : {}),
     };

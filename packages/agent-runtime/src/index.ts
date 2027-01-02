@@ -1,6 +1,7 @@
 export * from "./host-client.js";
 export * from "./custom-system-prompt.js";
 export * from "./model-capabilities.js";
+export * from "./builtin-model-catalog.js";
 export * from "./mode-prompts.js";
 export {
   builtinModeDefinition,

@@ -35,6 +35,69 @@ test("install-aiuo-host.sh passes bash syntax check and prints usage on --help",
   assert.match(badPublicUrl.stderr, /Invalid --public-url/);
 });
 
+test("install-aiuo-host.sh loads saved install.env without aborting on explicit overrides under set -e", (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), "aiuo-host-install-env-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const dataDir = join(scratch, "data");
+  const envDir = join(dataDir, "aiuo-host");
+  mkdirSync(envDir, { recursive: true });
+  const envFile = join(envDir, "install.env");
+
+  // Keep SERVICE_MODE last (matching save_install_env) to exercise the exact
+  // set -e trap when the final loop iteration's conditional assignment skips.
+  writeFileSync(
+    envFile,
+    [
+      "BIND_HOST=127.0.0.1",
+      "BIND_PORT=70000",
+      "PUBLIC_URL=http://saved.invalid",
+      `BROWSE_ROOT=${scratch}`,
+      "SERVICE_MODE=auto",
+    ].join("\n") + "\n",
+  );
+
+  // Explicit --no-service must not exit silently inside load_saved_install_env
+  // and must still inherit untouched values (BIND_PORT=70000 -> validation error).
+  const inheritPort = spawnSync(
+    "bash",
+    [installerScript, "--data-dir", dataDir, "--no-service"],
+    { encoding: "utf8", env: { ...process.env, HOME: scratch, AIUO_HOST_PUBLIC_URL: "" } },
+  );
+  assert.notEqual(inheritPort.status, 0);
+  assert.match(inheritPort.stderr, /Invalid --port: 70000/);
+
+  // Overriding --port together with --systemd must still inherit PUBLIC_URL.
+  const inheritPublicUrl = spawnSync(
+    "bash",
+    [installerScript, "--data-dir", dataDir, "--port", "9443", "--systemd"],
+    { encoding: "utf8", env: { ...process.env, HOME: scratch, AIUO_HOST_PUBLIC_URL: "" } },
+  );
+  assert.notEqual(inheritPublicUrl.status, 0);
+  assert.match(inheritPublicUrl.stderr, /Invalid --public-url: http:\/\/saved\.invalid/);
+
+  // Valid saved config + explicit --no-service / --systemd (even without a
+  // trailing newline or with empty SERVICE_MODE) must proceed past option loading.
+  const expectedPostLoadError =
+    process.platform === "linux" ? /Archive not found/ : /Only Linux servers are supported/;
+  const missingArchive = join(scratch, "missing.tar.gz");
+  for (const content of [
+    `BIND_HOST=0.0.0.0\nBIND_PORT=9443\nPUBLIC_URL=https://host.example.com\nBROWSE_ROOT=${scratch}\nSERVICE_MODE=auto\n`,
+    `BIND_HOST=0.0.0.0\nBIND_PORT=9443\nPUBLIC_URL=https://host.example.com\nBROWSE_ROOT=${scratch}\nSERVICE_MODE=`,
+  ]) {
+    writeFileSync(envFile, content);
+    for (const flag of ["--no-service", "--no-systemd", "--systemd"]) {
+      const result = spawnSync(
+        "bash",
+        [installerScript, "--data-dir", dataDir, "--archive", missingArchive, flag],
+        { encoding: "utf8", env: { ...process.env, HOME: scratch, AIUO_HOST_PUBLIC_URL: "" } },
+      );
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, expectedPostLoadError, `flag=${flag} stderr=${result.stderr}`);
+    }
+  }
+});
+
 test("install-aiuo-host.sh refuses non-Linux hosts before downloading", { skip: process.platform === "linux" }, () => {
   const result = spawnSync("bash", [installerScript], { encoding: "utf8" });
   assert.notEqual(result.status, 0);
@@ -151,4 +214,28 @@ test("install-aiuo-host.sh starts a detached background daemon by default when s
   assert.doesNotThrow(() => process.kill(daemonPid, 0));
   const logText = readFileSync(join(dataDir, "aiuo-host.log"), "utf8");
   assert.match(logText, /"publicUrl":"https:\/\/host\.example\.com"/);
+
+  // Re-running without --public-url must preserve the saved public URL from install.env.
+  const upgrade = spawnSync(
+    "bash",
+    [installerScript, "--archive", archive, "--install-dir", installDir, "--data-dir", dataDir, "--bin-dir", binDir, "--force"],
+    { encoding: "utf8", env: { ...process.env, HOME: scratch, PATH: `${noSystemdBin}:${process.env.PATH ?? ""}` } },
+  );
+  assert.equal(upgrade.status, 0, upgrade.stderr);
+  daemonPid = Number(readFileSync(join(dataDir, "aiuo-host.pid"), "utf8").trim());
+  assert.ok(Number.isInteger(daemonPid) && daemonPid > 0);
+  const envText = readFileSync(join(dataDir, "aiuo-host/install.env"), "utf8");
+  assert.match(envText, /^PUBLIC_URL=https:\/\/host\.example\.com$/m);
+
+  // Re-running with explicit --no-service must succeed, update SERVICE_MODE,
+  // and still preserve the saved PUBLIC_URL.
+  const overrideService = spawnSync(
+    "bash",
+    [installerScript, "--archive", archive, "--install-dir", installDir, "--data-dir", dataDir, "--bin-dir", binDir, "--no-service", "--force"],
+    { encoding: "utf8", env: { ...process.env, HOME: scratch, PATH: `${noSystemdBin}:${process.env.PATH ?? ""}` } },
+  );
+  assert.equal(overrideService.status, 0, overrideService.stderr);
+  const updatedEnvText = readFileSync(join(dataDir, "aiuo-host/install.env"), "utf8");
+  assert.match(updatedEnvText, /^SERVICE_MODE=none$/m);
+  assert.match(updatedEnvText, /^PUBLIC_URL=https:\/\/host\.example\.com$/m);
 });
