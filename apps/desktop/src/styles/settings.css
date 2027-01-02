@@ -10,6 +10,39 @@
   z-index: 40;
 }
 
+/* A second modal, above the settings frame and its menus. */
+.retry-rules-dialog-overlay { z-index: 45; }
+.retry-rules-dialog-overlay + .modal-layer-host { z-index: 46; }
+.retry-rules-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 720px);
+  height: min(100%, 640px);
+  gap: 12px;
+  overflow: hidden;
+}
+.retry-rules-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.retry-rules-dialog > header h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-strong);
+}
+.retry-rules-dialog-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.retry-rules-no-results {
+  margin: 0;
+  padding: 12px;
+  color: var(--ds-text-secondary);
+}
+
 .settings-dialog {
   position: relative;
   display: flex;

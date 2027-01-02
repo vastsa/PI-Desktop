@@ -2030,6 +2030,8 @@ sklm: {
     "providerRetryRules": "Política de reintentos",
     "providerRetryRulesDesc": "Reintentar también ante errores del proveedor que coincidan. Puede generar gastos.",
     "retryRulesOff": "Desactivada · Sin reglas",
+    "retryRulesSearch": "Buscar reglas de reintento",
+    "retryRulesNoResults": "No hay reglas coincidentes",
     "retryProvider": "Proveedor",
     "retryChooseProvider": "Elegir proveedor",
     "retryStatusCode": "Código de estado HTTP",

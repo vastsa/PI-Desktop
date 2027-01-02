@@ -2038,6 +2038,8 @@ sklm: {
     providerRetryRules: "재시도 정책",
     providerRetryRulesDesc: "규칙에 맞는 공급자 오류도 재시도합니다. 요금이 부과될 수 있습니다.",
     retryRulesOff: "꺼짐 · 규칙 없음",
+    "retryRulesSearch": "재시도 규칙 검색",
+    "retryRulesNoResults": "일치하는 규칙 없음",
     retryProvider: "공급자",
     retryChooseProvider: "공급자 선택",
     retryStatusCode: "HTTP 상태 코드",

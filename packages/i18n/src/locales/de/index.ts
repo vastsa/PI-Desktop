@@ -2031,6 +2031,8 @@ sklm: {
     "providerRetryRules": "Wiederholungsrichtlinie",
     "providerRetryRulesDesc": "Auch bei passenden Anbieterfehlern erneut versuchen. Dabei können Kosten entstehen.",
     "retryRulesOff": "Aus · Keine Regeln",
+    "retryRulesSearch": "Wiederholungsregeln suchen",
+    "retryRulesNoResults": "Keine passenden Regeln",
     "retryProvider": "Anbieter",
     "retryChooseProvider": "Anbieter auswählen",
     "retryStatusCode": "HTTP-Statuscode",

@@ -2021,6 +2021,8 @@ sklm: {
     providerRetryRules: "重试策略",
     providerRetryRulesDesc: "额外重试符合规则的服务商错误，可能产生费用。",
     retryRulesOff: "已关闭 · 暂无规则",
+    "retryRulesSearch": "搜索重试规则",
+    "retryRulesNoResults": "没有匹配的规则",
     retryProvider: "服务商",
     retryChooseProvider: "选择服务商",
     retryStatusCode: "HTTP 状态码",

@@ -2033,6 +2033,8 @@ sklm: {
     providerRetryRules: "Yeniden deneme ilkesi",
     providerRetryRulesDesc: "Kurallarla eşleşen sağlayıcı hatalarında da yeniden dene. Ek ücret alınabilir.",
     retryRulesOff: "Kapalı · Kural yok",
+    "retryRulesSearch": "Yeniden deneme kurallarını ara",
+    "retryRulesNoResults": "Eşleşen kural yok",
     retryProvider: "Sağlayıcı",
     retryChooseProvider: "Sağlayıcı seçin",
     retryStatusCode: "HTTP durum kodu",

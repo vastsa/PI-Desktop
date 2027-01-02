@@ -4006,9 +4006,12 @@ PowerShell-launched fixture; activation must not restore the native outline.
      send, paste threshold, link open destination).
   4. Visit Behavior: Session defaults (default mode, permission mode, command
      shell), Sessions (Auto-archive after), Execution (infinite retry), Retry
-     policy (collapsed advanced rules), Computer use last. With infinite retry
+     policy (advanced rules in a separate searchable dialog), Computer use last. With infinite retry
      off, add a provider rule, edit it, reopen settings to check persistence,
-     and delete it. The infinite retry switch must stay off.
+     and delete it. The infinite retry switch must stay off. With 32 rules, search
+     for the last rule by HTTP status, edit it, clear the search and verify the
+     other rules are unchanged. Escape closes the rules dialog and restores focus
+     to Advanced without moving the settings page.
   5. Visit System: Network, Storage, Power, and on Windows/Linux Close
      behavior.
   6. Search the rail for `theme`, `主题`, `proxy`, `scheduled`, `paste`, and

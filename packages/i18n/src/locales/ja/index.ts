@@ -2017,6 +2017,8 @@ export const ja = {
     providerRetryRules: "再試行ポリシー",
     providerRetryRulesDesc: "条件に一致するプロバイダーエラーも再試行します。再試行によって料金が発生する場合があります。",
     retryRulesOff: "オフ · ルールなし",
+    retryRulesSearch: "再試行ルールを検索",
+    retryRulesNoResults: "一致するルールがありません",
     retryProvider: "プロバイダー",
     retryChooseProvider: "プロバイダーを選択",
     retryStatusCode: "HTTPステータスコード",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -12,21 +12,32 @@ const { build } = createRequire(join(root, "packages/agent-runtime/package.json"
 
 const fixtureSource = String.raw`
 import React from "react";
+import "../../apps/desktop/src/styles/tokens.css";
+import "../../apps/desktop/src/styles/base.css";
+import "../../apps/desktop/src/styles/ui-kit.css";
+import "../../apps/desktop/src/styles/settings.css";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { IPC } from "@pi-desktop/shared";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { AgentBehaviorSettings } from "../../apps/desktop/src/features/settings/pages/AgentBehaviorSettings";
 import { searchSettings } from "../../apps/desktop/src/lib/settings-search";
+import { ModalLayer } from "../../apps/desktop/src/lib/portal-visibility";
+import { useModalDialog } from "../../apps/desktop/src/lib/use-modal-dialog";
+import { portalOverlay } from "../../apps/desktop/src/components/ui";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const writes = [];
 window.piDesktop = {
   platform: "darwin",
   on() { return () => {}; },
-  // Neighbouring cards may ask for their own state; none is needed here.
-  async invoke() { return { ok: true, data: null }; },
+  // Neighbouring cards read synthetic state; there is no real permission request.
+  async invoke(channel) {
+    if (channel === IPC.invoke.computerCapabilities) return { ok: true, data: { platform: "darwin", backend: "unsupported", fidelity: "none", accessibility: "unsupported", capture: "unsupported" } };
+    return { ok: true, data: null };
+  },
 };
 
 await i18n.use(initReactI18next).init({
@@ -38,6 +49,7 @@ await i18n.use(initReactI18next).init({
 });
 
 let failNext = false;
+let parentCloses = 0;
 function Harness({ rules }) {
   const [settings, setSettings] = React.useState({ defaultMode: "agent", providerRetryRules: rules });
   async function saveSettings(patch) {
@@ -48,7 +60,9 @@ function Harness({ rules }) {
     writes.push(patch);
     setSettings((current) => ({ ...current, ...patch }));
   }
-  return <AgentBehaviorSettings settings={settings} saveSettings={saveSettings} />;
+  const parent = React.useRef(null);
+  useModalDialog(parent, { onClose: () => { parentCloses++; } });
+  return portalOverlay(<ModalLayer><div className="overlay settings-dialog-overlay"><div ref={parent} className="dialog settings-dialog" role="dialog" aria-label="Settings fixture"><div className="settings-content"><div className="settings-content-inner"><AgentBehaviorSettings settings={settings} saveSettings={saveSettings} /></div></div></div></div></ModalLayer>);
 }
 const rootNode = createRoot(document.getElementById("root"));
 flushSync(() => rootNode.render(<Harness />));
@@ -58,6 +72,7 @@ const button = name => [...document.querySelectorAll("button")].find(el => el.te
 async function click(name) {
   const target = button(name);
   check(target && !target.disabled, "Missing or disabled: " + name);
+  target.scrollIntoView({ block: "nearest" });
   flushSync(() => target.click());
   await frame();
 }
@@ -84,6 +99,15 @@ window.retrySettingsProbe = async () => {
   status("400");
   check(button("Save").disabled, "No implicit provider");
   await click("Choose a provider");
+  await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+  const option = button("Beta");
+  const rect = option.getBoundingClientRect();
+  check(option.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), "Provider menu receives pointer input above nested modal");
+  option.focus();
+  option.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await frame();
+  check(!button("Beta") && button("Choose a provider") && parentCloses === 0, "Menu Escape does not close its dialogs");
+  await click("Choose a provider");
   await click("Beta");
   check(!button("Save").disabled, "400 alone is valid");
   status("");
@@ -104,7 +128,7 @@ window.retrySettingsProbe = async () => {
   await click("Save");
   check(document.querySelector('[role="alert"]') && button("Save"), "Recoverable write error");
   await click("Save");
-  check(document.body.textContent.includes("HTTP 599 · timeout"), "Saved rule");
+  check(document.documentElement.textContent.includes("HTTP 599 · timeout"), "Saved rule");
   await click("Edit");
   await click("Beta");
   await click("Alpha");
@@ -114,12 +138,54 @@ window.retrySettingsProbe = async () => {
   await click("Cancel");
   await click("Delete");
   await click("Delete?");
-  check(document.body.textContent.includes("Off · No rules"), "Last removal turns off rules");
+  check(document.documentElement.textContent.includes("Off · No rules"), "Last removal turns off rules");
   check(toggle.getAttribute("aria-checked") === "true", "Infinite retry unchanged");
-  const full = Array.from({ length: 32 }, (_, i) => ({ providerId: "a", statusCode: 400 + i }));
+  const full = Array.from({ length: 32 }, (_, i) => ({ providerId: "a", statusCode: 400 + i, ...(i === 31 ? {keyword: "slow network"} : {}) }));
   flushSync(() => rootNode.render(<Harness key="full" rules={full} />));
+  await frame(); // Let the neighbouring settings cards finish their fixture reads.
+  const advanced = button("Advanced");
+  advanced.scrollIntoView({ block: "nearest" });
+  advanced.focus();
+  const page = advanced.closest(".settings-content");
+  const initialScroll = page.scrollTop;
+  const initialHeight = page.scrollHeight;
   await click("Advanced");
   check(button("Add rule").disabled && !button("Edit").disabled, "Rule limit");
+  const dialog = document.querySelector('[role="dialog"][aria-label="Retry policy"]');
+  check(dialog && document.activeElement?.getAttribute("aria-label") === "Search retry rules", "Opens a focused independent rule dialog");
+  check(page.scrollTop === initialScroll && page.scrollHeight === initialHeight, "Opening does not extend or scroll the settings page " + JSON.stringify([initialScroll,page.scrollTop,initialHeight,page.scrollHeight]));
+  const scroller = dialog.querySelector(".retry-rules-dialog-scroll");
+  check(scroller.scrollHeight > scroller.clientHeight, "Long rule list has its own scroll area");
+  const writesBeforeSearch = writes.length;
+  const editsFor = element => [...element.querySelectorAll("button")].filter(el => el.textContent.trim() === "Edit").length;
+  const edits = () => [...dialog.querySelectorAll("button")].filter(el => el.textContent.trim() === "Edit");
+  fill("Search retry rules", "slow NETWORK");
+  check(edits().length === 1 && dialog.textContent.includes("HTTP 431"), "Keyword search is case-insensitive");
+  fill("Search retry rules", "HTTP 431");
+  check(edits().length === 1 && dialog.textContent.includes("HTTP 431") && !dialog.textContent.includes("HTTP 400"), "Status narrows the displayed list");
+  check(writes.length === writesBeforeSearch, "Searching does not write settings");
+  await click("Edit");
+  check(document.querySelector('input[aria-label="HTTP status code"]').value === "431", "Filtered edit targets original rule");
+  check(document.activeElement?.getAttribute("aria-label") === "HTTP status code", "Editor retains keyboard focus inside the dialog");
+  status("499");
+  await click("Save");
+  fill("Search retry rules", "no match");
+  check(edits().length === 0 && dialog.textContent.includes("No matching rules"), "No matches is explicit");
+  fill("Search retry rules", "aLpHa");
+  check(edits().length === 32, "Search provider case-insensitively");
+  fill("Search retry rules", "");
+  check(edits().length === 32 && dialog.textContent.includes("HTTP 499"), "Clearing restores all rules, including the edited one");
+  document.querySelector('input[aria-label="Search retry rules"]').focus();
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await frame();
+  check(!dialog.isConnected && document.activeElement === advanced && parentCloses === 0, "Escape closes only the rule dialog and restores focus");
+  check(page.scrollTop === initialScroll && page.scrollHeight === initialHeight, "Closing preserves the page scroll");
+  await click("Advanced");
+  const reopened = document.querySelector('[role="dialog"][aria-label="Retry policy"]');
+  check(reopened && editsFor(reopened) === 32, "Reopening clears the filter");
+  flushSync(() => reopened.querySelector('button[aria-label="Close"]').click());
+  await frame();
+  check(!reopened.isConnected && parentCloses === 0 && writes.length === writesBeforeSearch + 1, "Close button only closes rule dialog; searching and closing do not write");
   return writes;
 };
 `;
@@ -142,7 +208,12 @@ test("Agent Behavior edits provider retry rules independently from infinite retr
       },
       outfile: join(temp, "renderer.js"),
       bundle: true,
-      loader: { ".css": "empty" },
+      plugins: [{ name: "theme", setup(context) {
+        context.onLoad({ filter: /tokens\.css$/ }, async ({ path }) => ({
+          contents: (await readFile(path, "utf8")).replace("@theme {", ":root {"), loader: "css",
+        }));
+      } }],
+      loader: { ".woff2": "file", ".woff": "file", ".ttf": "file" },
       platform: "browser",
       format: "esm",
       jsx: "automatic",
@@ -158,7 +229,7 @@ test("Agent Behavior edits provider retry rules independently from infinite retr
     });
     await writeFile(
       join(temp, "index.html"),
-      '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\' \'unsafe-inline\'"><body><div id="root"></div><script type="module" src="renderer.js"></script>',
+      '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\' \'unsafe-inline\'"><link rel="stylesheet" href="renderer.css"><body><div id="root"></div><script type="module" src="renderer.js"></script>',
     );
     await writeFile(
       join(temp, "main.cjs"),
@@ -209,6 +280,7 @@ app.whenReady().then(async () => {
       { providerRetryRules: [{ providerId: "b", statusCode: 599, keyword: "timeout" }] },
       { providerRetryRules: [{ providerId: "a", keyword: "timeout" }] },
       { providerRetryRules: [] },
+      { providerRetryRules: Array.from({ length: 32 }, (_, index) => ({ providerId: "a", statusCode: index === 31 ? 499 : 400 + index, ...(index === 31 ? {keyword: "slow network"} : {}) })) },
     ]);
   } finally {
     await rm(temp, { recursive: true, force: true });
