@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { RacpError } from "@pi-desktop/agent-host";
+import { LanError } from "@pi-desktop/host-runtime";
 
-import { createHostOperations } from "./host-operations.js";
+import { createHostOperations, hostError } from "./host-operations.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -130,5 +131,41 @@ describe("aiuo-host operations over host-core", () => {
     await expect(operations.workspace.list("s9", "")).rejects.toBeInstanceOf(RacpError);
     const diff = await operations.workspace.diff("s1");
     expect(diff.repo).toBe(false);
+  });
+
+  it("resolves project/catalog group ids on session/create and maps LanError to RacpError", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "aiuo-host-ops-")));
+    dirs.push(root);
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const operations = createHostOperations({
+      getHost: () => fakeHost(calls, root),
+      runtime: { compact: async () => ({ accepted: true }), isBusy: () => false },
+      browseRoot: root,
+      projectPath: async (projectId) => {
+        if (projectId === `legacy:${root}`) return root;
+        if (projectId === "pg_archived") throw new LanError(409, "ARCHIVED");
+        throw new LanError(404, "NOT_FOUND");
+      },
+    });
+
+    const created = await operations.sessions.create(
+      { title: "Catalog session", projectId: `legacy:${root}` },
+      { subject: "d", roles: ["owner"] },
+    );
+    expect(created.id).toBe("s2");
+    expect(calls.find((call) => call.method === "session.create")?.params).toMatchObject({ projectPath: root });
+
+    await expect(
+      operations.sessions.create({ projectId: "pg_archived" }, { subject: "d", roles: ["owner"] }),
+    ).rejects.toMatchObject({ code: "ARCHIVED" });
+    await expect(
+      operations.sessions.create({ projectId: "pg_missing" }, { subject: "d", roles: ["owner"] }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(() => hostError(new LanError(409, "CONFLICT"))).toThrow(RacpError);
+    try {
+      hostError(new LanError(409, "CONFLICT"));
+    } catch (error) {
+      expect(error).toMatchObject({ code: "CONFLICT" });
+    }
   });
 });
