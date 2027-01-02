@@ -15,12 +15,12 @@ import {
   listPendingToolRequests,
   readAttachmentBlob,
 } from "@pi-desktop/host-runtime";
-import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
+import { DeviceTokenAuthenticator, RacpServer, base64urlnopad, bindRacpWebSocket, formatPairingUri, isLoopbackAddress, type RacpCatalogAccess, type RacpHostOperations, type WsBinding } from "@pi-desktop/racp";
 import { APP_VERSION, RACP_DEFAULT_LIMITS, RACP_WS_PATH, publicRacpEndpoint, type AgentEventEnvelope } from "@pi-desktop/shared";
 
 import type { AiuoHostConfig } from "./config.js";
 import { FileCredentialStore, loadOrCreateHostId, loadOrCreateHostKey } from "./credentials.js";
-import { createHostOperations } from "./host-operations.js";
+import { createHostOperations, hostError } from "./host-operations.js";
 import { createLogger, type HostLogger } from "./logger.js";
 import { TerminalService, loadPty } from "./terminal.js";
 import { createAiuoHostAdmin } from "./admin-operations.js";
@@ -53,6 +53,16 @@ export function pairingEndpoints({ host, port }: { host: string; port: number },
   if (!publicUrl) return local;
   const primary = publicRacpEndpoint(publicUrl);
   return [primary, ...local.filter((endpoint) => endpoint !== primary)];
+}
+
+function wireCatalog(catalog: RacpCatalogAccess): RacpCatalogAccess {
+  return Object.fromEntries(
+    Object.entries(catalog).map(([name, run]) => [
+      name,
+      (...args: Parameters<typeof run>) =>
+        (run as (...input: typeof args) => Promise<unknown>)(...args).catch(hostError),
+    ]),
+  ) as RacpCatalogAccess;
 }
 
 /**
@@ -312,6 +322,7 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       runtime,
       browseRoot: config.browseRoot,
       dataDir: config.dataDir,
+      projectPath: catalog.projectPath,
       disposeSession: async (sessionId) => {
         const sidecar = getSidecar();
         if (sidecar) {
@@ -322,9 +333,15 @@ export async function startAiuoHost(config: AiuoHostConfig, options: { log?: Hos
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
-    catalog: catalog.catalog,
-    admitTurn: catalog.admitTurn,
-    admin: createAiuoHostAdmin({ getHost, agentHost, changed }),
+    catalog: wireCatalog(catalog.catalog),
+    admitTurn: (sessionId) => catalog.admitTurn(sessionId).catch(hostError),
+    admin: createAiuoHostAdmin({
+      getHost,
+      agentHost,
+      changed,
+      browseRoot: config.browseRoot,
+      log: (level, message, data) => log(level, message, data),
+    }),
     devices: {
       list: async () => (await store.listDevices()).filter(({ revokedAt }) => !revokedAt).map(({ deviceId, label, roles, lastSeenAt, createdAt }) =>
         ({ id: deviceId, label, kind: "app" as const, roles, lastSeenAt: lastSeenAt ?? createdAt })),
