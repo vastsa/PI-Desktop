@@ -4224,12 +4224,13 @@ Anatomy:
   trailing `/` on the leaf name and continue completion on accept, and the
   path span renders the raw `entry.path` without a trailing slash. The path
   span takes the row's remaining width and ellipsizes before the leaf name
-  can, while the row tooltip and accessible name still carry the complete
-  relative path. Accepting a completed file
+  can, while the row accessible name carries the complete display path and the
+  tooltip uses the native absolute path when present, otherwise the relative
+  path. Accepting a completed file
   (Enter, Tab, or click) replaces the `@` token with an inline leaf-name chip
   at the caret — the same sentinel-backed chip as a pasted file — whose
-  canonical value is the original `entry.path`; the menu closes and that Enter
-  does not send. Enter or clicking a local directory creates the same removable
+  canonical value is `entry.absolutePath ?? entry.path`; the menu closes and
+  that Enter does not send. Enter or clicking a local directory creates the same removable
   folder card as pasting it. Tab or the row's browse button continues into
   that directory. Remote directories only support continuation.
   Entries come from `fs/index` (D124, D209, D362). In a multi-folder logical
