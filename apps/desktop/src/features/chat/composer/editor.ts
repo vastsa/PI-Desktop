@@ -151,12 +151,17 @@ function editorNodeLength(node: Node): number {
   return 0;
 }
 
-/** Read the editable's DOM back into the plain draft string. */
-export function readEditorValue(el: HTMLElement): string {
+/** Read the draft and optionally report the offsets of rendered text and chips. */
+export function readEditorValue(
+  el: HTMLElement,
+  visit?: (node: Text | HTMLElement, start: number, length: number) => void,
+): string {
   let out = "";
   const walk = (node: Node, blockStart: boolean): void => {
     if (node.nodeType === Node.TEXT_NODE) {
-      out += node.nodeValue ?? "";
+      const text = node.nodeValue ?? "";
+      if (text) visit?.(node as Text, out.length, text.length);
+      out += text;
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -164,7 +169,10 @@ export function readEditorValue(el: HTMLElement): string {
     if (isTailPlaceholder(element)) return;
     if (isChipElement(element)) {
       const token = element.dataset.token ?? "";
-      out += isChipTokenChar(token) ? token : "";
+      if (isChipTokenChar(token)) {
+        visit?.(element, out.length, 1);
+        out += token;
+      }
       return;
     }
     if (element.tagName === "BR") {

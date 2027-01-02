@@ -474,11 +474,11 @@
   height: 21px;
   align-items: center;
   gap: 5px;
-  margin: 0 4px;
+  margin: 0 2px;
   border-radius: var(--radius-2xs);
   padding: 0 3px 0 5px;
   background: color-mix(in oklab, var(--chip-hue) 5%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 42%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 34%, transparent);
   color: var(--ds-text-secondary);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
@@ -879,6 +879,29 @@
 
 /* Hover raises the ring to 74% of the same hue and lets the label read at full
    ink; the fill and the hue stay put, so hover never reads as another type. */
+/* Paint-only typed-syntax highlights (CSS Custom Highlight API: the editable's
+   DOM buffer, chips, undo and IME stay untouched; only glyph colors change). */
+::highlight(composer-task) {
+  color: var(--ds-accent);
+  font-weight: var(--font-weight-semibold);
+}
+::highlight(composer-mention) {
+  color: var(--ds-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ds-accent) 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+::highlight(composer-link) {
+  color: var(--ds-link, var(--ds-accent));
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--ds-link, var(--ds-accent)) 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+::highlight(composer-code) {
+  background: color-mix(in oklab, var(--ds-chip-hue-doc) 8%, transparent);
+  border-radius: var(--radius-3xs);
+}
+
 .composer-chip:hover {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chip-hue) 74%, transparent);
   color: var(--ds-text-primary);
