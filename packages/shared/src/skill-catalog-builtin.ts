@@ -100,5 +100,15 @@ export const BUILTIN_SKILL_CATALOG: SkillCatalogFile = {
       verified: true,
       url: `${ANTHROPIC}/skill-creator/SKILL.md`,
     },
+    {
+      id: "kling-cli",
+      name: "Kling AI Video, Image & Audio",
+      description: "Create images (Image 4.0), 3-45s videos (Kling 4.5 Preview / 4.0 / Omni-Ref), Motion Control, and audio via Kling CLI & Remote MCP",
+      author: "klingai-tech",
+      homepage: "https://github.com/klingai-tech/skills",
+      categories: ["workflow"],
+      verified: true,
+      url: "https://cdn.jsdelivr.net/gh/klingai-tech/skills@main/SKILL.md",
+    },
   ],
 };
