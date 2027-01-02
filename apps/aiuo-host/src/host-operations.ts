@@ -10,6 +10,7 @@ import {
   type SessionSummary,
 } from "@pi-desktop/agent-host";
 import {
+  LanError,
   browseDirectories,
   canonicalDirectory,
   sessionWorkspaceAccess,
@@ -31,6 +32,7 @@ type ProjectRow = { id: number; path: string; name: string; pinned?: boolean };
 
 export function hostError(error: unknown): never {
   if (error instanceof RacpError) throw error;
+  if (error instanceof LanError) throw new RacpError(error.code, error.code);
   const code =
     (error as { errorCode?: string; data?: { errorCode?: string } })?.data
       ?.errorCode ?? (error as { errorCode?: string })?.errorCode;
@@ -66,6 +68,8 @@ export type HostOperationsDeps = {
   browseRoot?: string;
   /** Host credentials and persistence must never be exposed through plugin reads. */
   dataDir?: string;
+  /** Resolves an id from `project/catalog` (e.g. `legacy:...` or `pg_...`). */
+  projectPath?: (projectId: string) => Promise<string>;
 };
 
 function requireHost(getHost: () => HostRpc | null): HostRpc {
@@ -87,14 +91,13 @@ export function createSessionCatalog(
     host: HostRpc,
   ): Promise<string | undefined> {
     if (!projectId) return undefined;
-    const { projects } = await host.call<{ projects: ProjectRow[] }>(
-      "projects.list",
-      {},
-    );
+    const { projects } = await host
+      .call<{ projects: ProjectRow[] }>("projects.list", {})
+      .catch(hostError);
     const project = projects.find((row) => String(row.id) === projectId);
-    if (!project)
-      throw new RacpError("NOT_FOUND", `project ${projectId} is unknown`);
-    return project.path;
+    if (project) return project.path;
+    if (deps.projectPath) return deps.projectPath(projectId).catch(hostError);
+    throw new RacpError("NOT_FOUND", `project ${projectId} is unknown`);
   }
   /**
    * host-core keys a session by its project path; RACP exposes the project id

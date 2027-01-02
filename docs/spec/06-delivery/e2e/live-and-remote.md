@@ -1392,10 +1392,18 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
   `aiuo-host --host <address>` running on the second. Automated on one machine by
   `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
 - **Steps:** Run `aiuo-host pair` and paste the code into **Remote hosts > Pair**.
-  Register a project, open a session and read a file. Pair with the same code
-  again. Connect with a plain `ws://` client and with another Host key. Restart
-  both sides, then revoke the device.
-- **Expected:** The code works once. Plain clients and a wrong Host key are
+  Register a project, open a session and read a file. Discover models and test
+  connection on OpenAI-compatible (with pasted `/v1/chat/completions`),
+  Anthropic (with pasted `/v1/messages` and omitted `apiStyle`), and local
+  no-auth providers. Create a session from a `project/catalog` ID, run a turn
+  using the auto-default model with a tool call, switch models (checking stale
+  revision `CONFLICT`), and run Anthropic and local no-auth turns. Pair with
+  the same code again. Connect with a plain `ws://` client and with another
+  Host key. Restart both sides, then revoke the device.
+- **Expected:** The code works once. Model discovery, connection testing
+  (including Anthropic `OPTIONS /v1/messages` fallback), auto-default turns,
+  endpoint suffix normalization, and `project/catalog` session creation all
+  succeed without leaking API keys. Plain clients and a wrong Host key are
   refused. After the restart Desktop reconnects without a new code and the
   session is still there. A revoked device stays out.
 - **Acceptance:** D697.
