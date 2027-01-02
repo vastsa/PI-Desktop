@@ -110,7 +110,7 @@ Surfaces in scope:
 |---|---|
 | `apps/desktop/resources/models.dev/api.json` | Refreshed from https://models.dev/api.json before tagging; the release workflow packages this snapshot unchanged |
 | `packages/shared/src/changelog-en.ts` | Newest-first English entries (source of truth, ADR 0009) |
-| `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; a newly shipped locale is also registered in `packages/shared/src/changelog.ts` |
+| `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-ja.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; register new locales in `changelog.ts`, `changelog-runtime.ts`, `changelog-loader.ts` and `scripts/check-release-docs.mjs` |
 | `packages/shared/src/changelog.test.ts` | Version added at the top of the newest-first list |
 | `package.json`, `apps/*/package.json`, `packages/*/package.json`, `docs/package.json` | Same version (`docs` is a third workspace root, not under `apps`/`packages`) |
 | `Cargo.toml` `[workspace.package]`, `Cargo.lock` `host-core` | Same version |
@@ -289,8 +289,8 @@ lane fails before upload if its own feed is missing.
 
 ### 4.4 CNB mirror trigger
 
-After `softprops/action-gh-release` publishes or updates a GitHub Release,
-`.github/workflows/mirror-to-cnb.yml` starts the CNB pipeline at
+After the `publish` job creates or updates a GitHub Release, `release.yml`
+calls `.github/workflows/mirror-to-cnb.yml`, which starts the CNB pipeline at
 `aixk/Pi-Desktop`. GitHub Release remains the canonical artifact source; CNB
 is a copy of the same tag for users who pull from
 https://cnb.cool/aixk/Pi-Desktop.
@@ -298,8 +298,10 @@ https://cnb.cool/aixk/Pi-Desktop.
 The job:
 
 - runs only on `vastsa/PI-Desktop`
-- fires on `release` `published` / `edited`, and on `workflow_dispatch` with
-  an explicit tag such as `v0.14.6`
+- is called by the tag workflow, because GitHub raises no `release` event for a
+  release created with that workflow's own `GITHUB_TOKEN`
+- also fires on `release` `published` / `edited` by a person, and on
+  `workflow_dispatch` with an explicit tag such as `v0.14.6`
 - sends event `api_trigger_mirror` and `MIRROR_TAGS` set to that tag
 - uses repository secret `CNB_MIRROR_TOKEN` (already configured) and fails
   closed if the secret is empty
@@ -582,13 +584,19 @@ their electron-updater manifests. Run a target command on that target OS:
 ```text
 macOS Apple Silicon: pnpm --filter @pi-desktop/desktop run dist:mac -- --arm64
 macOS Intel:         pnpm --filter @pi-desktop/desktop run dist:mac -- --x64
-Windows: pnpm --filter @pi-desktop/desktop dist:win
+Windows: pnpm --filter @pi-desktop/desktop run dist:win -- --x64
 Linux:   pnpm --filter @pi-desktop/desktop dist:linux -- --x64|--arm64
 ```
 
-The Windows `dist:win` command runs `scripts/build-desktop-release.mjs`,
-which invokes electron-builder once for NSIS and once for ZIP so each package
-gets the correct updater distribution marker.
+All three platforms use `scripts/build-desktop-release.mjs`. It consumes
+pnpm's leading `--` so electron-builder sees the architecture, macOS signing
+and notarization options, and Windows distribution flags. On Windows, the
+`package.json` inside each `resources/app.asar` must report `installed` for
+NSIS, `zip` for the portable ZIP, and `portable` for the standalone portable
+EXE. The `afterPack` hook `apps/desktop/build/verify-windows-distribution.cjs` reads
+that value from every packed archive and fails the build on a mismatch. Keep
+the hook inside the desktop project so electron-builder can resolve it even
+when workspace detection falls back to the desktop directory.
 
 The macOS packages include `bin/pi-desktop-host-core` built for their runner
 architecture; the Linux packages do the same on their native x64 and arm64
@@ -603,20 +611,16 @@ Native-runner output matrix:
   `PI-Desktop-<version>-arm64-mac.zip`
 - macOS Intel x64: `PI-Desktop-<version>-x64.dmg` and
   `PI-Desktop-<version>-x64-mac.zip`
-- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe` and portable
-  ZIP `PI-Desktop-Portable-<version>.zip`
+- Windows x64: NSIS installer `PI-Desktop-Setup-<version>.exe`, portable ZIP
+  `PI-Desktop-Portable-<version>.zip`, and `PI-Desktop-Portable-<version>.exe`
 - Linux x64 and arm64: AppImage, deb, and rpm
 - Linux system Electron assets: `PI-Desktop-<version>-linux-x64.asar` and
   `PI-Desktop-<version>-linux-arm64.asar`
 
-The portable Windows ZIP target does not write `latest.yml`. The Windows
-release helper builds NSIS and ZIP separately and stamps the ZIP app metadata
-with `piDistribution = "zip"`; packaged ZIP runs use notify-and-link delivery.
-Legacy portable executables remain manual when `PORTABLE_EXECUTABLE_FILE` is
-present. NSIS keeps the in-app download and quit-and-install lane. Data stays
-in the existing application data directory. Users extract the ZIP and launch
-`PI-Desktop.exe` directly, so the package does not run a self-extracting
-wrapper or request administrator execution.
+Only the NSIS installer belongs in `latest.yml`. It defaults to in-app
+updates. Both portable formats default to manual updates and keep the existing
+application data directory. Users can extract the ZIP and launch `PI-Desktop.exe`
+directly without running a self-extracting wrapper.
 
 RPM targets pass `_build_id_links none` to FPM. Bundled Electron binaries live
 under `/opt/PI-Desktop`; omitting global `/usr/lib/.build-id` links prevents

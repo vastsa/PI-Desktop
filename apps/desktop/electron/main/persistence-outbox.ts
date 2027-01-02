@@ -52,6 +52,8 @@ const MAX_ENTRIES = 1024;
  */
 const MAX_TRANSIENT_ATTEMPTS = 5;
 /** First backoff step before the same head is retried; doubles per attempt. */
+/** Longest a turn end waits for its own transcript rows. */
+const SETTLE_TIMEOUT_MS = 5_000;
 const RETRY_BACKOFF_MS = 5_000;
 /** Upper bound for one backoff step. */
 const MAX_RETRY_BACKOFF_MS = 60_000;
@@ -235,6 +237,25 @@ export class PersistenceOutbox {
           : this.now() + RETRY_BACKOFF_MS;
         this.scheduleFlushRetry(getHost, Math.max(0, retryAt - this.now()));
       }
+    }
+  }
+
+  /**
+   * Wait until this session's queued rows reached the host, so a turn does not
+   * end before its final reply can be read. Bounded: rows that stay queued are
+   * still delivered later, and must not keep the turn open.
+   */
+  async settleSession(sessionId: string, getHost: () => HostProcess | null, timeoutMs = SETTLE_TIMEOUT_MS): Promise<void> {
+    await this.loaded;
+    const drain = async () => {
+      // A flush that was already finishing may miss the newest row; ask once more.
+      for (let pass = 0; pass < 2 && this.entries.some((entry) => entry.sessionId === sessionId); pass++) await this.flush(getHost);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([drain(), new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

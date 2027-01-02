@@ -1,8 +1,17 @@
+export type ComposerReferenceRequest = {
+  requestId: string;
+  expiresAt: number;
+  pluginId: string;
+  sessionId: string;
+  label: string;
+  send: string;
+};
+
 export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 46 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.2";
+export const APP_VERSION = "0.26.0-beta.7";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -239,7 +248,6 @@ export const IPC = {
     projectMemoryGet: "pi-desktop/project/memory/get",
     projectMemorySave: "pi-desktop/project/memory/save",
     projectGroupList: "pi-desktop/project-group/list",
-    projectGroupCreateRemote: "pi-desktop/project-group/createRemote",
     projectGroupCreate: "pi-desktop/project-group/create",
     projectGroupRename: "pi-desktop/project-group/rename",
     projectGroupUpdate: "pi-desktop/project-group/update",
@@ -297,32 +305,25 @@ export const IPC = {
     goalsSetStatus: "pi-desktop/goals/setStatus",
     goalsClear: "pi-desktop/goals/clear",
     /**
-     * List every paired remote `pi-host` this desktop knows, redacted so no
-     * device token reaches the renderer. See ADR 0286 (R2b pairing UX).
+     * List every paired RACP-WS Host this desktop knows, redacted so no
+     * device token reaches the renderer.
      */
     remoteHostList: "pi-desktop/remoteHost/list",
     /**
-     * Pair with a `pi-host` at `url` using a single-use `pairingToken`, mint
-     * a device token, persist it encrypted, and open the live connection.
+     * Pair with a RACP-WS Host (another PI-Desktop or `aiuo-host`) using an
+     * `aiuo://pair#...` Noise pairing code or a loopback URL + `ppt1.` token.
      */
     remoteHostPair: "pi-desktop/remoteHost/pair",
-    /** Close the live connection for `hostKey` and drop its persisted record. */
+    /** Update a paired Host's display label or endpoint address (keeping its pinned Host key). */
+    remoteHostUpdate: "pi-desktop/remoteHost/update",
+    /** Revoke (best-effort), close, and forget the paired Host for `hostKey`. */
     remoteHostRemove: "pi-desktop/remoteHost/remove",
-    /**
-     * Install and pair a `pi-host` on a machine the user reaches over SSH:
-     * upload the bootstrap script, download and verify the published bundle
-     * there, start the host, forward its loopback port, and exchange the
-     * pairing token (spec §5.2). Uses the user's own SSH keys; no credential
-     * crosses this channel.
-     */
-    remoteHostBootstrap: "pi-desktop/remoteHost/bootstrap",
     remoteHostReconnect: "pi-desktop/remoteHost/reconnect",
     remoteHostProjects: "pi-desktop/remoteHost/projects",
     remoteHostBrowseProjects: "pi-desktop/remoteHost/browseProjects",
     remoteHostRegisterProject: "pi-desktop/remoteHost/registerProject",
     remoteHostSessions: "pi-desktop/remoteHost/sessions",
     remoteHostCreateSession: "pi-desktop/remoteHost/createSession",
-    remoteHostSyncProviders: "pi-desktop/remoteHost/syncProviders",
     providersList: "pi-desktop/providers/list",
     providersReorder: "pi-desktop/providers/reorder",
     providersCreate: "pi-desktop/providers/create",
@@ -396,6 +397,7 @@ export const IPC = {
     pluginLauncherToggle: "pi-desktop/pluginLauncher/toggle",
     pluginLauncherDismiss: "pi-desktop/pluginLauncher/dismiss",
     pluginLauncherCatalog: "pi-desktop/pluginLauncher/catalog",
+    pluginLauncherIcon: "pi-desktop/pluginLauncher/icon",
     pluginLauncherOpenApp: "pi-desktop/pluginLauncher/openApp",
     /** Content-driven window height, measured by the panel itself. */
     pluginLauncherContentHeight: "pi-desktop/pluginLauncher/contentHeight",
@@ -425,6 +427,7 @@ export const IPC = {
      * The main process waits on this invoke to resolve the plugin's call.
      */
     pluginComposerSuggestionResult: "pi-desktop/plugin/composer/suggestionResult",
+    composerReferenceResult: "pi-desktop/plugin/composer/referenceResult",
     mcpList: "pi-desktop/mcp/list",
     mcpUpsert: "pi-desktop/mcp/upsert",
     mcpRemove: "pi-desktop/mcp/remove",
@@ -434,6 +437,7 @@ export const IPC = {
     mcpTest: "pi-desktop/mcp/test",
     mcpOauthStart: "pi-desktop/mcp/oauth/start",
     mcpOauthCancel: "pi-desktop/mcp/oauth/cancel",
+    mcpOauthRespond: "pi-desktop/mcp/oauth/respond",
     mcpImport: "pi-desktop/mcp/import",
     mcpImportScan: "pi-desktop/mcp/importScan",
     mcpImportRun: "pi-desktop/mcp/importRun",
@@ -456,6 +460,7 @@ export const IPC = {
     skillReveal: "pi-desktop/skill/reveal",
     subagentList: "pi-desktop/subagent/list",
     subagentCatalog: "pi-desktop/subagent/catalog",
+    subagentSkillPreview: "pi-desktop/subagent/skill-preview",
     subagentCreate: "pi-desktop/subagent/create",
     subagentUpdate: "pi-desktop/subagent/update",
     subagentRead: "pi-desktop/subagent/read",
@@ -574,12 +579,14 @@ export const IPC = {
      * which session's panel takes the view.
      */
     pluginViewReveal: "pi-desktop/plugin/view/event/reveal",
+    pluginViewLayout: "pi-desktop/plugin/view/event/layout",
     /**
      * Ask the renderer to probe an empty composer, show a suggestion group,
      * or clear what it shows. The renderer answers probes and offers over
      * `pluginComposerSuggestionResult`.
      */
     pluginComposerSuggestion: "pi-desktop/plugin/composer/event/suggestion",
+    composerReference: "pi-desktop/plugin/composer/event/reference",
     composerFileLines: "pi-desktop/composer/event/fileLines",
     /** A picked Browser element sent to the Composer (`BrowserElementAttachment`, #2393). */
     composerBrowserElement: "pi-desktop/composer/event/browserElement",

@@ -27,6 +27,22 @@ test("slash source lists only ready MCP servers in the current project without c
   assert.doesNotMatch(JSON.stringify(mcp), /secret|private.invalid/);
 });
 
+test("subagent skill picker reads skill metadata without connecting MCP servers", async () => {
+  const handlers = new Map();
+  registerComposerIpc({
+    registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+    optionalWorkspaceRoot: async () => "/repo",
+    plugins: { listLoaded: () => [], getSkills: () => [{ pluginId: "docs", id: "docs/read", name: "Read" }] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    refreshUserMcp: () => assert.fail("catalog must not refresh MCP"),
+    userMcp: { toolsForProject: () => assert.fail("catalog must not start MCP") },
+  });
+  const { IPC: channels } = await import("@pi-desktop/shared");
+  const { commands } = await handlers.get(channels.invoke.composerCommands)({ skillsOnly: true });
+  assert.ok(commands.every(command => command.kind === "skill"));
+  assert.ok(commands.some(command => command.skillId === "docs/read"));
+});
+
 const { expandMcpInvocation } = await import("../electron/main/composer-mcp.ts");
 const { registerAgentIpc } = await import("../electron/main/ipc/agent-ipc.ts");
 const { STEERING_OUTCOME_UNKNOWN, TRUSTED_AGENT_HOST_MESSAGE_ID, TRUSTED_STEERING_DELIVERY } = await import("../electron/main/agent-host-bridge.ts");
@@ -447,17 +463,72 @@ test("cold composer discovery connects enabled MCP servers before the first prom
   } finally { runtime.disposeAll(); }
 });
 
-test("remote workspace prompt and steering never resolve commands from the same local path", async () => {
-  const catalog = service([record("docs")], [ready("docs")]);
-  const selected = (await catalog.buildComposerCommands(null)).find(c => c.kind === "mcp");
-  const roots = [];
-  const fixture = promptFixture({ buildComposerCommands: async root => {
-    roots.push(root);
-    return catalog.buildComposerCommands(root);
-  } }, "/remote/workspace", { hostKey: "ssh", path: "/remote/workspace" });
+test("remote workspace prompt and steering keep the remote path as MCP scope, never a local root", async () => {
+  const templates = [];
+  const mcpScopes = [];
+  const remoteWorkspace = { hostKey: "ssh", path: "/remote/workspace" };
+  const catalog = createComposerCommandService({
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    loadComposerTemplatesCached: async (root) => { templates.push(root); return []; },
+    userMcp: {
+      listRecords: () => [record("docs")],
+      listStatuses: () => [ready("docs")],
+      toolsForProject: async (project) => { mcpScopes.push(project); return []; },
+    },
+  });
+  const selected = (await catalog.buildComposerCommands("/remote/workspace", { remoteWorkspace }))
+    .find(c => c.kind === "mcp");
+  const calls = [];
+  const fixture = promptFixture({ buildComposerCommands: (project, options) => {
+    calls.push({ project, remote: Boolean(options?.remote || options?.remoteWorkspace) });
+    return catalog.buildComposerCommands(project, options);
+  } }, "/remote/workspace", remoteWorkspace);
   await fixture.prompt(`/${selected.name} inspect`);
   await fixture.steer(`/${selected.name} inspect again`);
-  assert.deepEqual(roots, [null, null]);
+  assert.deepEqual(calls, [
+    { project: "/remote/workspace", remote: true },
+    { project: "/remote/workspace", remote: true },
+  ]);
+  assert.ok(templates.length >= 1 && templates.every(root => root === null),
+    "local template lookup never sees the remote path");
+  assert.ok(mcpScopes.length >= 1 && mcpScopes.every(scope => scope === "/remote/workspace"),
+    "MCP scope follows the session project identity");
+});
+
+test("remote sessions scope MCP to their project identity and keep local lookups on null (#3351)", async () => {
+  const calls = [];
+  const remoteProject = "remote-project:target";
+  const scoped = record("docs", { scope: { mode: "projects", projects: [remoteProject] } });
+  const catalog = createComposerCommandService({
+    plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
+    agentExtensions: { allCommands: () => [] },
+    activeUserSkills: async () => [], pluginActiveInProject: () => true,
+    loadComposerTemplatesCached: async (root) => { calls.push({ templates: root }); return []; },
+    refreshUserMcp: async (project, options) => calls.push({ refresh: project, remote: options?.remote }),
+    userMcp: {
+      listRecords: (project) => { calls.push({ records: project }); return [scoped]; },
+      listStatuses: (project) => { calls.push({ statuses: project }); return [ready("docs")]; },
+      toolsForProject: async (project) => { calls.push({ tools: project }); return []; },
+    },
+  });
+  const commands = await catalog.buildComposerCommands(remoteProject, {
+    remoteWorkspace: { hostKey: "ssh", path: "/srv/target" },
+  });
+  assert.ok(commands.some(command => command.name === "mcp:docs"));
+  assert.ok(calls.filter(call => "templates" in call).every(call => call.templates === null));
+  assert.deepEqual(calls.filter(call => "refresh" in call), [{ refresh: remoteProject, remote: true }]);
+  assert.deepEqual(calls.filter(call => "tools" in call), [{ tools: remoteProject }]);
+  assert.deepEqual(calls.filter(call => "statuses" in call), [{ statuses: remoteProject }]);
+  assert.deepEqual(calls.filter(call => "records" in call), [{ records: remoteProject }]);
+
+  calls.length = 0;
+  const legacy = "/srv/legacy";
+  await catalog.buildComposerCommands(legacy, { remoteWorkspace: { hostKey: "ssh", path: legacy } });
+  assert.ok(calls.filter(call => "templates" in call).every(call => call.templates === null));
+  assert.deepEqual(calls.filter(call => "refresh" in call), [{ refresh: legacy, remote: true }]);
+  assert.deepEqual(calls.filter(call => "tools" in call), [{ tools: legacy }]);
 });
 
 test("remote sessions do not offer or expand the local-only visualize skill", async () => {
@@ -471,7 +542,8 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
   const projectPath = "remote-project:target";
   const remoteWorkspace = { hostKey: "host-b", path: "/same" };
   let menu;
-  const localRoots = [];
+  const templateRoots = [];
+  const mcpRefreshes = [];
   let enabled = true;
   const activeUserSkills = async (root, binding) => {
     if (root === projectPath) assert.deepEqual(binding, remoteWorkspace);
@@ -484,8 +556,8 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
     plugins: { listLoaded: () => [], getSkills: () => [], getCommands: () => [] },
     agentExtensions: { allCommands: () => [] }, pluginActiveInProject: () => true,
     activeUserSkills,
-    refreshUserMcp: async root => localRoots.push(root),
-    loadComposerTemplatesCached: async root => { localRoots.push(root); return []; },
+    refreshUserMcp: async (root, options) => mcpRefreshes.push({ root, remote: options?.remote }),
+    loadComposerTemplatesCached: async root => { templateRoots.push(root); return []; },
   });
   assert.equal((await menu()).commands.find(c => c.skillId === "draft")?.title, "remote-project:draft");
   const selected = (await menu({ sessionId: "target" })).commands.find(c => c.skillId === "bound");
@@ -525,7 +597,10 @@ test("draft, session menu, prompt and steering resolve only the bound remote pro
   });
   assert.ok(released.includes(deliveryId));
   assert.equal(fixture.sidecarCalls.filter(c => c.method === "agent.steer").length, steered);
-  assert.ok(localRoots.every(root => root === null));
+  assert.ok(templateRoots.every(root => root === null));
+  assert.ok(mcpRefreshes.length >= 1);
+  assert.ok(mcpRefreshes.every(call => call.remote === true && call.root?.startsWith("remote-project:")));
+  assert.ok(mcpRefreshes.some(call => call.root === projectPath));
 });
 
 test("a local session's menu keeps the window workspace its send path expands against", async () => {

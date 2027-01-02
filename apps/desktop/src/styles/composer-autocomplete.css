@@ -45,7 +45,20 @@
 
 .composer-ac-list {
   overflow-y: auto;
+  min-height: 0;
   padding: 6px;
+}
+
+/* In a batched query, directory and plugin actions cannot scroll away as
+   new file matches are appended. A large plugin group scrolls independently. */
+.composer-ac-tail {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: min(120px, calc((100vh - 160px) / 3));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 6px;
+  border-top: 1px solid var(--ds-border-subtle);
 }
 
 .composer-ac-item {

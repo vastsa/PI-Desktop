@@ -19,6 +19,10 @@ import {
   type PluginCompleteInput,
   type PluginCompleteResult,
   type PluginHostApi,
+  type PluginViewContrib,
+  type PluginViewLayoutRequest,
+  type PluginViewPlacementEvent,
+  type PluginViewPlacementRequest,
   type PluginRunInput,
   type PluginRunResult,
   type PluginRunControl,
@@ -54,13 +58,32 @@ it("exposes the headless run contract without changing one-shot completion", () 
   expectTypeOf<PluginRunInput["onEvent"]>().toEqualTypeOf<((event: PluginRunEvent) => void) | undefined>();
   expectTypeOf<PluginRunEvent["type"]>().toEqualTypeOf<"text" | "turn" | "tool" | "state" | "delegate">();
   expectTypeOf<PluginRunControl["action"]>().toEqualTypeOf<"stop" | "pause" | "resume" | "status" | "send">();
+  expectTypeOf<PluginRunStatus["acceptedMessageIds"]>().toEqualTypeOf<string[] | undefined>();
   expectTypeOf<PluginRunStatus["state"]>().toEqualTypeOf<"queued" | "running" | "paused" | "stopping" | "finished">();
-  expectTypeOf<Pick<PluginToolExecContext, "agentId" | "runId" | "projectId">>()
-    .toEqualTypeOf<{ agentId?: string; runId?: string; projectId?: string }>();
+  expectTypeOf<
+    Pick<PluginToolExecContext, "agentId" | "agentRole" | "runId" | "projectId" | "toolCallId">
+  >().toEqualTypeOf<{
+    agentId?: string;
+    agentRole?: string;
+    runId?: string;
+    projectId?: string;
+    toolCallId?: string;
+  }>();
   expectTypeOf<PluginRunResult>().toEqualTypeOf<{
     runId: string;
     sessionId?: string;
     saveError?: string;
+    error?: {
+      code: string;
+      stage: "setup" | "context" | "model" | "validation" | "tool" | "finalize";
+      retryable: boolean;
+      toolName?: string;
+      turn?: number;
+    };
+    recoveredToolErrors?: number;
+    retryCount?: number;
+    pendingMessageCount?: number;
+    undeliveredMessageIds?: string[];
     text: string;
     stopReason: "completed" | "max_turns" | "max_tokens" | "timeout" | "denied" | "failed" | "cancelled";
     turns: number;
@@ -73,6 +96,34 @@ it("exposes the headless run contract without changing one-shot completion", () 
       incomplete: boolean;
     };
   }>();
+});
+
+it("exposes the placement and manifest layout contracts", () => {
+  expectTypeOf<PluginViewLayoutRequest>().toEqualTypeOf<
+    | { mode: "focus" | "split" | "exit" | "trial" }
+    | { mode: "edit"; width?: number }
+  >();
+  expectTypeOf<PluginViewPlacementRequest>().toEqualTypeOf<{ placement: "docked" | "detached" }>();
+  expectTypeOf<PluginViewPlacementEvent>().toEqualTypeOf<{ placement: "docked" | "detached" }>();
+  expectTypeOf<Pick<PluginViewContrib, "layout" | "sidebarEntry" | "dockTarget">>().toEqualTypeOf<{
+    layout?: "focus" | "wideSplit" | "split";
+    sidebarEntry?: boolean;
+    dockTarget?: string;
+  }>();
+  expectTypeOf<Extract<keyof PluginViewContrib, "wideSplit">>().toEqualTypeOf<never>();
+});
+
+it("types fs.projectRoot as a discriminated union", () => {
+  const projectRoot = null as unknown as PluginHostApi["fs"]["projectRoot"];
+  expectTypeOf<Parameters<typeof projectRoot>[0]>().toEqualTypeOf<
+    | { kind: "workspace" }
+    | { kind: "choose" }
+    | { kind: "check"; id: string }
+    | { kind: "release"; id: string }
+  >();
+  expectTypeOf<ReturnType<typeof projectRoot>>().toEqualTypeOf<
+    Promise<{ id: string; path: string } | null>
+  >();
 });
 
 describe("validateManifest", () => {
@@ -494,6 +545,32 @@ describe("contributes.views", () => {
     })).toMatch(/acceptsTranscriptSelection must be a boolean/);
   });
 
+  it("accepts focus, wideSplit and split layouts only on work panel views", () => {
+    for (const layout of ["focus", "wideSplit", "split"] as const) {
+      expect(validateContributions({ views: [{ ...view, layout }] })).toBeUndefined();
+      expect(
+        validateContributions({ views: [{ ...view, placement: "workPanel", layout }] }),
+      ).toBeUndefined();
+    }
+    const shortcut = { ...view, layout: "focus" as const, sidebarEntry: true };
+    expect(validateContributions({ views: [shortcut] })).toBeUndefined();
+    for (const invalid of [{ layout: "wide" }, { layout: true }, { layout: null }, { sidebarEntry: 1 }]) {
+      expect(validateContributions({ views: [{ ...view, ...invalid } as never] })).toMatch(
+        /layout must be one of|sidebarEntry must be a boolean/,
+      );
+    }
+    for (const invalid of [
+      { placement: "sidebar", layout: "focus" },
+      { placement: "sidebar", layout: "wideSplit" },
+      { placement: "sidebar", layout: "split" },
+      { placement: "sidebar", sidebarEntry: true },
+    ]) {
+      expect(validateContributions({ views: [{ ...view, ...invalid } as never] })).toMatch(
+        /layout and sidebarEntry require workPanel placement/,
+      );
+    }
+  });
+
   it("validates view placement and scope", () => {
     expect(validateContributions({ views: [{ ...view, placement: "sidebar" }] })).toBeUndefined();
     for (const scope of ["global", "project", "session"] as const) {
@@ -515,6 +592,42 @@ describe("contributes.views", () => {
     expect(
       validateContributions({ views: [{ ...view, placement: "workPanel", acceptsTranscriptSelection: true }] }),
     ).toBeUndefined();
+  });
+
+  it("allows dockTarget only on sidebar views, as another local view id", () => {
+    const sidebar = {
+      id: "side",
+      title: "Side",
+      entry: "views/side.html",
+      placement: "sidebar" as const,
+    };
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "changes" }] }),
+    ).toBeUndefined();
+    // The target is resolved by the host, not checked across entries here.
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "notDeclared" }] }),
+    ).toBeUndefined();
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: "workPanel", dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    expect(
+      validateContributions({
+        views: [view, { ...sidebar, placement: undefined, dockTarget: "changes" }],
+      }),
+    ).toMatch(/dockTarget is only supported in the sidebar/);
+    for (const dockTarget of ["", "1bad", "other/view", "pi.other/view", null, 7]) {
+      expect(
+        validateContributions({
+          views: [view, { ...sidebar, dockTarget: dockTarget as never }],
+        }),
+      ).toMatch(/dockTarget must be a valid view id of this plugin/);
+    }
+    expect(
+      validateContributions({ views: [view, { ...sidebar, dockTarget: "side" }] }),
+    ).toMatch(/dockTarget cannot point to itself/);
   });
 
   it("requires both locales for a localized title", () => {

@@ -287,6 +287,22 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Acceptance**: G (Extensions page) + Security
 - **Status**: Automated fixture (`node scripts/e2e-plugin-reviews-drawer.mjs`: three probes — full path with card chip, section order, paging/dedup, filter stale-drop, error+retry, link href/middle-click-only/failure toast, Tab trap + inert, Escape/focus/scroll restoration; stale-summary replacement; unavailable-summary drawer entry + retry + fallback link) plus unit-covered (`plugin-reviews-logic.test.mjs`, `plugin-reviews-surface.test.mjs`)
 
+## E2E-PLUGIN-market-browse: Page, sort and retry without stale answers
+
+- **Preconditions**: An isolated Extensions page with 60 plugins supplied by a
+  fixture at the `market.browse` IPC boundary; no network access.
+- **Steps**: Scroll through the recommended pages. Hold the second name-sorted
+  page, arrange a failure for Popular page two before switching to Popular,
+  then release the old page. Scroll away and back, retry, filter by category
+  and complete two searches out of order.
+- **Expected**: Pages append once in order. The failed page stays paused even
+  when the list end re-enters the viewport; Retry requests page two again.
+  Category counts match the results. Neither stale answer changes the new list.
+- **Specs linked**: `07-plugins/07-plugin-marketplace.md` §7
+- **Acceptance**: G (Extensions page), Quality
+- **Milestone**: M6+
+- **Status**: Automated (`apps/desktop/test/market-browse-user-path.test.mjs`).
+
 ## E2E-024F: Refresh the official marketplace catalog
 
 - **Preconditions**: Network available to `plugins.aiuo.net`.
@@ -404,7 +420,8 @@ matching turn boundary and `turn-process-header.test.mjs` the rendered labels.
 - **Expected**: The failure is classified as catalog data, fetch/cache,
   host comparison, IPC propagation, or renderer presentation before code is
   changed; the preflight reports every missing checksum, URL, package size, or
-  permissions field; an incomplete release may be shown for discovery but is
+  permissions field and distinguishes a missing or blank author from a
+  non-string author; an incomplete release may be shown for discovery but is
   not installable; a valid `0.5.1` is detected regardless of catalog ordering;
   the final fix includes a regression test for the diagnosed boundary.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md`,
@@ -591,6 +608,20 @@ window; opening a normal panel afterward must still work.
 - **Specs linked**: `07-plugins/02-plugin-manifest-schema.md`, `07-plugins/04-plugin-security.md` §3.1, `04-ux/07-ui-design-system.md`, D175
 - **Acceptance**: G (theme contribution) + Security
 - **Status**: Unit-covered (`plugin-themes.test.mjs`, `theme-css` SDK tests, host-core package-relative asset/install tests). `test:e2e:window-controls` selects an authorized test plugin theme with `cornerRadius: 0` and returns to a built-in theme, verifying the native shape follows both choices. The broader asset visual scenario remains Draft.
+
+## E2E-PLUGIN-theme-editor-layout-and-keyboard
+
+- **Preconditions**: A local chat has a theme editor shortcut and another work-panel tab.
+- **Steps**: Open the editor from the sidebar. Focus a sample button and press Space in interaction mode, then try Space-drag in design mode. Switch tabs, resize the panel and deliver a pending split or exit request from the editor.
+- **Expected**: Only the visible editor shortcut is current. Space activates the button in interaction mode and pans with a drag in design mode. The delayed request releases editing without changing the selected tab or overwriting its new width. Reopening the editor uses its own width preference.
+- **Specs linked**: `07-plugins/README.md` (layout and session ownership).
+
+## E2E-PLUGIN-interactive-theme-canvas
+
+- **Preconditions**: Open a live theme canvas with the sample conversation in interaction mode.
+- **Steps**: Style the chat surface with a background image, scroll and reset the sample conversation. Switch model sources, search and select a model, open mode and permission menus, insert and remove `@` and `/` references. Open the session context card, collapse and expand changes, inspect usage, then open Appearance settings and its theme menu.
+- **Expected**: The background remains visible through the transcript and beside the composer after reset. Rows fade at the composer boundary as in an installed theme. Production controls use the canvas CSS, including portaled menus. Sample models, references, file changes and usage are local to the frame. No workspace access, model execution, plugin card calls or host theme selection occurs.
+- **Specs linked**: `07-plugins/README.md` (interactive theme authoring).
 
 ## E2E-PLUGIN-runtime-theme-apis
 
@@ -818,6 +849,56 @@ window; opening a normal panel afterward must still work.
 - **Milestone**: M6
 - **Status**: Renderer user path automated in `apps/desktop/test/subagent-conversation-user-path.test.mjs`;
   full work-panel tab lifecycle remains a manual scenario.
+
+## E2E-SUBAGENT-custom-extension-selection
+
+- **Preconditions**: A user subagent, an unchanged legacy definition, more than
+  100 skills and multiple MCP servers and plugins with unique test markers.
+- **Steps**:
+  1. Create a worker. Check the summary and initial selection, then search
+     across pages, select matches and filter to selected items. Switch tabs
+     with arrow keys. Retry one failed catalog. Cancel and reopen the picker.
+  2. Deselect two existing entries per category, toggle automatic inclusion,
+     change loading modes, save and restart. Add a source with the switch on,
+     then freeze the selection and add another. Clear overrides via RPC.
+  3. In Agent and PTC, compare messages and tool schemas before and after
+     discovery for inherited and explicit native tools, with eager, deferred
+     and disabled sources. Compare the parent, a sibling and shipped workers.
+- **Expected**: Initially all entries are selected. Cancel leaves the outer draft
+  unchanged. Only new sources follow the switch; exclusions survive restart.
+  Clearing removes the field. No unselected markers or unrelated helpers enter
+  the delegate request; activation stays local. Legacy and built-in behavior is unchanged.
+  Eight 48 px rows, native checkboxes, single-line descriptions with hover text
+  and a stable footer fit normal screens; short screens scroll the results.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, `docs/adr/0353-custom-subagent-extension-loading.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Selection, registry and model requests automated in
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs`, `scripts/e2e-subagents.mjs`
+  and `scripts/e2e-subagent-models.mjs`; layout and restart remain manual.
+
+## E2E-SUBAGENT-private-skill-import
+
+- **Preconditions**: Two custom roles, a local Markdown file and a folder
+  containing `SKILL.md` and a reference file. Use distinct body markers.
+- **Steps**:
+  1. Under Extensions → Skill, import a file. Cancel, reopen and verify no change.
+     After a failed save, discard one preview, import it again and verify that
+     only the replacement is submitted. Discarding the last preview on a
+     legacy role must not create an extension override.
+  2. Import the folder with automatic inclusion off. Save the owner and reopen.
+     Remove the source folder. Run the owner and the other role in Agent and PTC.
+  3. Compare the parent and delegate requests before and after a Skill call.
+     Deselect the import, save and verify a subsequent lookup is denied.
+- **Expected**: Only the owner can select and load the copied guide. References
+  resolve against its local copy. No new public listing or parent declaration
+  appears. Disabled, stale and mismatched delegations cannot read the body.
+- **Specs linked**: `03-runtime/01-ipc-protocol.md`, `03-runtime/02-agent-runtime.md`
+- **Acceptance**: Quality
+- **Milestone**: M6
+- **Status**: Automated in `scripts/e2e-subagents.mjs`, `scripts/e2e-subagent-models.mjs`,
+  `apps/desktop/test/subagent-extensions-user-path.test.mjs` and
+  `apps/desktop/test/subagent-private-skill.test.mjs`; native picker selection is manual.
 
 ## E2E-119: Parallel subagents report back without entering the parent's context
 
@@ -1049,6 +1130,52 @@ window; opening a normal panel afterward must still work.
 - **Status**: Unit-covered (`apps/desktop/test/user-mcp.test.mjs`,
   `packages/shared/src/mcp-import.test.ts`, host-core `mcp_servers` tests); full
   UI journey Draft
+
+## E2E-MCP-remote-workspace-scope: Remote sessions run local stdio MCP from home within the project scope (issue #3351)
+
+- **Preconditions**: A local stdio MCP fixture that reports its working
+  directory and process id; a remote project over a paired Host, a second
+  remote project, a local project, and a projectless window. The remote
+  project's Host path does not exist on the desktop. A global user MCP server,
+  a server scoped to the first remote project, and per-project enablement
+  overrides.
+- **Steps**:
+  1. Open a session in the first remote project and call the stdio fixture.
+     While that remote project is the current workspace, open the MCP settings
+     page and run Test connection on the same server.
+  2. Open sessions in the second remote project, the local project and a
+     projectless window; compare the offered tools and each call's reported
+     working directory and process id.
+  3. Narrow a server's scope to the first remote project while its session is
+     still open, then call the remembered tool name from each session.
+  4. Open a legacy remote session whose stored project path is the remote
+     directory `/srv/legacy-work`, with a local folder of the same path holding
+     a project-level server.
+  5. Point a server at a missing working directory and at an unreadable
+     working directory, then save.
+- **Expected**:
+  - The remote-project session lists its enabled user MCP tools and every
+    stdio call runs on the desktop from the user's home directory. Settings
+    refresh and test under the same identity keep the same list and status.
+  - Remote projects, the local project and the projectless window each keep
+    their own connection; changing or removing a server in one never changes
+    another's, and a PTC binding from one identity is refused in another.
+  - A server scoped to the first remote project stays active and listed there
+    and is absent and refused (`TOOL_NOT_FOUND`) in the others, even when its
+    tool name was cached before the scope narrowed.
+  - The legacy remote session lists only enabled global servers, also runs
+    them from home, and never exposes the local same-path project's server.
+  - A missing working directory reports `working directory not found`, while
+    an unreadable working directory keeps its permission error instead of
+    claiming a missing command.
+- **Specs linked**: `07-plugins/01-plugin-system.md` §12.2, ADR 0056,
+  ADR `local-agent-remote-workspace-tools`
+- **Acceptance**: E (tools & permissions), Quality
+- **Automation**: `apps/desktop/test/user-mcp.test.mjs`,
+  `apps/desktop/test/isolated-session-launch.test.mjs`,
+  `apps/desktop/test/composer-mcp.test.mjs`,
+  `apps/desktop/test/plugin-mcp.test.mjs`
+- **Status**: Unit-covered; real SSH/Windows UI journey Draft
 
 ## E2E-100B: Remote HTTP MCP server OAuth 2.1 authorization and token lifecycle
 
@@ -1354,6 +1481,18 @@ window; opening a normal panel afterward must still work.
   save/reopen/edit/reset is covered by `plugin-settings-json-user-path.test.mjs`
   in an isolated Electron renderer with a settings IPC fixture; full desktop
   journey Draft (run only in a capable environment when this surface changes)
+
+## E2E-plugin-work-panel-focus
+
+1. Grant `ui.view` to a work panel view with `layout: "focus"` and `sidebarEntry: true`.
+   In a local conversation resize both columns, close the dock, and click the shortcut.
+2. Verify one maximized tab, a collapsed sidebar and no new center-page route.
+   Request `view.setLayout` with `mode: "split"`, reveal again, and check that
+   the same tab stays beside chat with the original widths and sidebar state.
+3. Maximize via the toolbar, then request `exit`. Verify the closed dock and
+   original sidebar. Repeat with a manually collapsed sidebar and an open dock.
+4. Switch tabs, switch sessions, and disable the plugin while focused in separate
+   runs. Verify no stale maximization or changes to a different session's tabs.
 
 ## E2E-152: A plugin contributes a work panel view
 
@@ -2445,6 +2584,15 @@ window; opening a normal panel afterward must still work.
      Continue a persistent session with its original plugin and `agentId`;
      reject other ownership. Verify `Delegate` emits an event only for an
      allowed target and does not launch another agent.
+  8. Read a missing file, write once, attempt an unmatched edit and an invalid
+     search, then read the original content. Check sanitized tool results,
+     recovery count and a single 429 retry after the write without replaying it.
+  9. Unit coverage only (not part of the loopback fixture): mix valid and invalid arguments, repeat
+     identical failures three times and try a denied batch. Check bounded
+     retries on 429, no replay after streaming, and no retry after cancellation.
+     Exhaust the budget before dispatching a queued send and compare its ID
+     with the undelivered list. Stop during save and cleanup; a settled answer
+     must survive both, with save uncertainty reported separately.
 - **Specs linked**: `07-plugins/03-plugin-api.md`,
   `07-plugins/13-plugin-permissions-matrix.md`, ADR `plugin-headless-agent-run`
 - **Acceptance**: G (plugin agent tools), F (persistence), Security
@@ -2453,7 +2601,9 @@ window; opening a normal panel afterward must still work.
   ([loopback fixture](../../../../scripts/e2e-plugin-agent-run.mjs)): process
   bridge, cache grouping across restart, isolation, the legacy save path,
   streamed output, event-based delegation, project documents and memory,
-  private continuation after restart, cross-agent denial, and visible project chats.
+  private continuation after restart, cross-agent denial, visible project chats,
+  file error recovery and a 429 retry after a successful write. Step 9 is covered
+  separately by the plugin agent runtime, retry and Desktop queue tests.
   Remaining review/interaction steps are not implied by the fixture.
 
 ## E2E-189: Bundled Advisor plugin is temporarily unavailable
@@ -3811,7 +3961,7 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   queues behind A and must retain its own invocation after the first finishes.
   Switch or clear the visible project, reject an A invocation targeting B,
   cancel A while B searches, and verify both original bodies and B's saved
-  revision. No live provider, installed user instance or `verify:ui:*` is used.
+  revision. No live provider or installed user instance is used.
 - The full two-live-session shell journey remains separate; the child-process
   tests establish the actual host/plugin/filesystem boundary without requiring
   a foreground Electron app or changing permission semantics.
@@ -4434,6 +4584,13 @@ registry-only installation and credential isolation.
      input.
  10. Install a plugin whose name matches an installed application (for example
      `Calculator`) and open the launcher with an empty input.
+ 11. On Chinese Windows with Remote Desktop Connection installed, type `远程`,
+     `yuancheng`, `yczm`, `Remote Desktop`, `rdc`, `mstsc` and `mstsc.exe`.
+     Each should find one instance of the same app; Enter opens the client.
+     Check a packaged app and a desktop-only shortcut as well.
+ 12. Pin nine items, expand the pins, move the ninth to first and reopen.
+     Check 40px icons at 100%, 150% and 200% scaling, native acrylic or
+     vibrancy, and the solid fallback with reduced transparency.
 - **Expected**: Step 1 shows `Recently used` with two rows of eight tiles and
   `Pinned` with one row of eight once the user has pins; the recents header
   reports the true number of remembered items and offers `Show all {count} →`
@@ -4447,23 +4604,25 @@ registry-only installation and credential isolation.
   in the header, and asks the user to keep typing. Step 7 removes the disabled
   plugin from recents, pins, and matches while every other tile still opens.
   Step 8 keeps the panel responsive (no frozen input, no unhandled error) and
-  reports no match, because input longer than 256 characters is never matched
-  row. Step 10 lists both entries with the identical 48px rounded square and the
+  reports no match for the garbage input. Step 9 keeps the app pinned after
+  restart. Step 10 lists both entries with the same 40px icon slot and the
   same name line — the source is only in the hover title — and opening the plugin
   row still lands in the plugin panel while the application row launches the
   program.
 - **Automation**: `pnpm --filter @pi-desktop/desktop test` runs the offline
   coverage for these rules: `launcher-search.test.mjs` (ranking order, section
   caps, overflow total, trigger whole-input matching, the 256-character limit
-  and the all-plugins view), `launcher-store.test.mjs` (pins and the eight-pin
+  and the all-plugins view), `launcher-store.test.mjs` (pins and the 64-pin
   cap, recents, legacy migration, retired fields read without error, and
   pruning), `plugin-launcher-height.test.mjs` (content-height arithmetic and
   clamping), `local-apps.test.mjs` (discovery, bounds, icon budget and icon
   cache, dropped targets, opaque-id launch) and `plugin-launcher-state.test.mjs`
   (clamping and re-centring). Rust `plugins` tests cover the manifest rules. The
-  rendered Electron journey above — grouped grid, content height, resize,
-  restart, and the panel payload round trip — is Draft until a launcher E2E
-  script exists.
+  built renderer runs with isolated Windows fixtures via
+  `pnpm --filter @pi-desktop/desktop exec electron ../../scripts/e2e-plugin-launcher.cjs`.
+  This covers visible icons, grouping, expansion, dragging, localized lookup
+  and launching by ID. Native launch, compositor appearance, restart, resize
+  and plugin payload integration remain manual.
 ## E2E-ISSUE-1953
 
 MCP All uses the selected project for create/import/install, falling back to Global only without a project. Explicit filters retain ownership and an opened editor pins its project. Verify create and market installation across all/project/global and missing-project cases with `mcp-market-owner-user-path.test.mjs`.
@@ -4545,7 +4704,10 @@ Coverage: `scripts/e2e-plugin-view-scope.mjs` (same run as above);
 `plugin-page-routing.test.mjs` for the entry click, history restore and
 pruning over the production interaction slice; `plugin-page-user-path.test.mjs`
 for the production page in isolated Electron (load failure and retry,
-overlay detach / reattach, vanished view); `plugin-session-follow.test.mjs`
+overlay detach / reattach, vanished view, collapsed header geometry under
+all platform CSS selectors, distinct Close and viewport work-panel-toggle hit
+rectangles with expanded and collapsed sidebars, and Close with and without
+navigation history); `plugin-session-follow.test.mjs`
 for `revealView` ignoring sidebar pages; SDK and host-core validation tests
 for placement, scope and the sidebar transcript-selection rule.
 
@@ -4584,7 +4746,10 @@ bottom-left `+` drop-up menu, Expert image avatars + Hover Card, and redesigned
      selection — never Agent/PTC), Expert image avatar (`<img>` data URI) vs
      monogram fallback, bottom-left chip (avatar + ≤ 5-char name, hover `×`,
      small-window `<= 560px` avatar-only mode), and portaled Hover Expert Card
-     on both Draft and locked persisted sessions.
+     on both Draft and locked persisted sessions. Switch between English and
+     Simplified Chinese without restarting. Check the menu, monogram, Expert
+     name, description and source plugin name, preserving the bound version.
+     Experts without translations keep the author's text.
   4. Verify `/plan` and `/goal` fixed row-1 col-1 leading chip (inline space
      trigger and `/` autocomplete with zero caret shift, Backspace removal) and
      redesigned `/` menu (**Tasks** `/plan`, `/goal` first; **Commands** `/new`,

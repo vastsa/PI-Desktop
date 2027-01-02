@@ -15,12 +15,12 @@
 # (D126/D285/D364/D603). macOS tag artifacts are Developer ID-signed, notarized, and
 # stapled before upload (D450 / ADR 0289).
 #
-# It also builds the headless `pi-host` bundle for both Linux architectures the
+# It also builds the headless `aiuo-host` bundle for both Linux architectures the
 # desktop publishes and publishes each as
-# pi-host-<version>-linux-<arch>.tar.gz plus a .sha256 sidecar. The desktop's
-# SSH bootstrap downloads that asset at the desktop's version and verifies the
-# published checksum before installing on the remote machine (rollout
-# 06-delivery/07-remote-control-rollout.md §6 acceptance 4; D375 / ADR 0284).
+# aiuo-host-<version>-linux-<arch>.tar.gz plus a .sha256 sidecar. Operators and
+# `scripts/install-aiuo-host.sh` verify that checksum before installing on a
+# remote Linux machine (rollout 06-delivery/07-remote-control-rollout.md §6;
+# D375 / ADR 0284).
 
 name: Release
 
@@ -53,16 +53,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -181,7 +181,7 @@ jobs:
           console.log(`${path} is valid`);
           NODE
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@v7
         with:
@@ -190,9 +190,9 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Prepare package inputs
         run: |
@@ -406,18 +406,16 @@ jobs:
             apps/desktop/release/*.blockmap
             apps/desktop/release/latest*.yml
 
-  pi-host-bundle:
-    name: Bundle pi-host (Linux ${{ matrix.arch }})
+  aiuo-host-bundle:
+    name: Bundle aiuo-host (Linux ${{ matrix.arch }})
     needs: verify
     strategy:
       fail-fast: false
       matrix:
         include:
           # Every Linux platform the desktop release publishes. Keep this list
-          # in lockstep with the desktop build matrix above and with
-          # PUBLISHED_TARGETS in apps/desktop/electron/main/remote/pi-host-release.ts:
-          # a bundle the desktop refuses to install is dead weight, and a target
-          # the desktop offers without a bundle fails mid-download.
+          # in lockstep with the desktop build matrix above so every supported
+          # Linux target receives a matching headless aiuo-host bundle.
           - arch: x64
             os: ubuntu-22.04
             runner_arch: x86_64
@@ -432,13 +430,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compare tag with apps/desktop/package.json
+      - name: Compare tag with desktop and aiuo-host package versions
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           APP_VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          HOST_VERSION="$(node -p "require('./apps/aiuo-host/package.json').version")"
           if [ "$TAG_VERSION" != "$APP_VERSION" ]; then
             echo "::error::Tag v$TAG_VERSION does not match apps/desktop/package.json version $APP_VERSION."
+            exit 1
+          fi
+          if [ "$TAG_VERSION" != "$HOST_VERSION" ]; then
+            echo "::error::Tag v$TAG_VERSION does not match apps/aiuo-host/package.json version $HOST_VERSION."
             exit 1
           fi
 
@@ -453,16 +456,16 @@ jobs:
             exit 1
           fi
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build inputs (host-core, workspace, sidecar bundle)
         run: |
@@ -476,7 +479,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build:js
           pnpm --filter @pi-desktop/agent-runtime bundle
-          pnpm --filter @pi-desktop/pi-host build
+          pnpm --filter @pi-desktop/aiuo-host build
 
           wait "$host_build_pid"
           trap - EXIT
@@ -484,15 +487,15 @@ jobs:
       - name: Verify host-core glibc floor
         run: node scripts/check-linux-host-glibc.mjs target/release/pi-desktop-host-core
 
-      - name: Assemble pi-host bundle
-        run: node apps/pi-host/scripts/bundle.mjs --platform linux --arch ${{ matrix.arch }}
+      - name: Assemble aiuo-host bundle
+        run: node apps/aiuo-host/scripts/bundle.mjs --platform linux --arch ${{ matrix.arch }}
 
       - name: Archive bundle with checksum
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./apps/pi-host/package.json').version")"
-          name="pi-host-${VERSION}-linux-${{ matrix.arch }}"
-          out="apps/pi-host/dist-bundle"
+          VERSION="$(node -p "require('./apps/aiuo-host/package.json').version")"
+          name="aiuo-host-${VERSION}-linux-${{ matrix.arch }}"
+          out="apps/aiuo-host/dist-bundle"
           if [ ! -d "$out/$name" ]; then
             echo "::error::expected bundle directory $out/$name"
             ls -la "$out" || true
@@ -502,20 +505,20 @@ jobs:
           ( cd "$out" && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256" )
           cat "$out/${name}.tar.gz.sha256"
 
-      - name: Upload pi-host bundle
+      - name: Upload aiuo-host bundle
         uses: actions/upload-artifact@v7
         with:
-          name: pi-host-linux-${{ matrix.arch }}
+          name: aiuo-host-linux-${{ matrix.arch }}
           if-no-files-found: error
           compression-level: 0
           path: |
-            apps/pi-host/dist-bundle/pi-host-*-linux-${{ matrix.arch }}.tar.gz
-            apps/pi-host/dist-bundle/pi-host-*-linux-${{ matrix.arch }}.tar.gz.sha256
+            apps/aiuo-host/dist-bundle/aiuo-host-*-linux-${{ matrix.arch }}.tar.gz
+            apps/aiuo-host/dist-bundle/aiuo-host-*-linux-${{ matrix.arch }}.tar.gz.sha256
 
   publish:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, pi-host-bundle]
+    needs: [build, aiuo-host-bundle]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -562,7 +565,7 @@ jobs:
           rm latest-mac-arm64.yml latest-mac-x64.yml
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           # D126/D285/D364/D603: all desktop platforms and both native macOS
           # architectures ship from tag builds — installers, the Windows
@@ -573,3 +576,15 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  mirror:
+    # A release created with GITHUB_TOKEN raises no `release` event, so the
+    # mirror must be started from here.
+    name: Mirror to CNB
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    uses: ./.github/workflows/mirror-to-cnb.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      CNB_MIRROR_TOKEN: ${{ secrets.CNB_MIRROR_TOKEN }}

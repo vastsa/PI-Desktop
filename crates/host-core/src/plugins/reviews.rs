@@ -17,8 +17,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::DateTime;
-
 use super::*;
 
 /// How long one review read may take before it is abandoned.
@@ -488,7 +486,7 @@ fn validate_review(review: &PluginReview, expected_plugin_id: &str) -> Result<()
 }
 
 fn validate_review_date(review_id: &str, field: &str, value: &str) -> Result<()> {
-    if DateTime::parse_from_rfc3339(value).is_err() {
+    if crate::timestamps::parse_millis(value).is_none() {
         bail!("PLUGIN_MARKET_INVALID: review {review_id} has an invalid {field} timestamp");
     }
     Ok(())

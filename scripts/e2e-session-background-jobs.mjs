@@ -1,5 +1,6 @@
 // Deterministic local provider -> production agent loop -> real Host/processes.
 import assert from "node:assert/strict";
+import { EventEmitter, on } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join } from "node:path";
@@ -39,8 +40,10 @@ await writeFile(join(workspace, "quick.cjs"), "process.exitCode = 4;\n");
 await writeFile(join(workspace, "batch.cjs"), `
 setTimeout(() => require("node:fs").writeFileSync("batch.txt", "Bash settled"), 11250);
 `);
+const changes = new EventEmitter();
 const host = new Host(resolveHostBinary(), join(scratch, "data"), {
   quiet: true,
+  onNotification: ({ method }) => { if (method === "backgroundTasks.changed") changes.emit("change"); },
   env: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter) },
 });
 let round = 0;
@@ -53,6 +56,22 @@ const toolResult = (body, id) => {
   return message.content;
 };
 const parseResult = (body, id) => JSON.parse(toolResult(body, id));
+
+// BashOutput is a snapshot, not a wait tool. Synchronize the fixture with
+// Host notifications before asking the model to inspect a terminal result.
+async function afterExit({ id }) {
+  const events = on(changes, "change", { signal: AbortSignal.timeout(20_000) });
+  try {
+    // Subscribe before checking: the process can settle during the RPC.
+    while ((await host.call("backgroundJobs.output", { sessionId: owner.id, id })).state === "running") {
+      await events.next();
+    }
+    return { id };
+  } finally {
+    await events.return();
+  }
+}
+
 const server = createServer(async (req, res) => {
   try {
     let raw = "";
@@ -66,11 +85,11 @@ const server = createServer(async (req, res) => {
       case 1:
         failedJob = parseResult(body, "call-1").job;
         assert.equal(failedJob.kind, "bash");
-        name = "TaskList"; args = {};
+        name = "BashList"; args = {};
         break;
       case 2:
-        assert(toolResult(body, "call-2").includes(failedJob.id));
-        name = "TaskWait"; args = { job: failedJob, timeoutSeconds: 20 };
+        assert(parseResult(body, "call-2").tasks.some(({ job }) => job.kind === "bash" && job.id === failedJob.id));
+        name = "BashOutput"; args = await afterExit(failedJob);
         break;
       case 3: {
         const result = parseResult(body, "call-3");
@@ -101,29 +120,29 @@ const server = createServer(async (req, res) => {
         await host.call("backgroundJobs.capabilities", { sessionId: owner.id });
         assert.equal(observed, false, "waiting must release the global Host lock");
         assert.equal((await pending).state, "running");
-        name = "TaskWait"; args = { job: serviceJob, timeoutSeconds: 1 };
+        name = "BashOutput"; args = { id: serviceJob.id };
         break;
       case 5:
-        assert.equal(parseResult(body, "call-5").status, "timeout");
+        assert.equal(parseResult(body, "call-5").status, "running");
         assert.equal(parseResult(body, "call-5").state, "running");
         name = "TaskStop"; args = {};
         break;
       case 6:
         assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: serviceJob.id })).state, "running");
-        name = "TaskStop"; args = { job: serviceJob };
+        name = "BashStop"; args = { id: serviceJob.id };
         break;
       case 7:
         assert.equal(parseResult(body, "call-7").stopRequested, true);
-        name = "TaskWait"; args = { job: serviceJob, timeoutSeconds: 20 };
+        name = "BashOutput"; args = await afterExit(serviceJob);
         break;
       case 8:
         assert.equal(parseResult(body, "call-8").state, "stopped");
-        name = "TaskWait"; args = { job: failedJob, delegationIds: [], mode: "all", minCompleted: 1, timeoutSeconds: 20 };
+        name = "BashOutput"; args = { id: failedJob.id };
         break;
       case 9: {
         const result = parseResult(body, "call-9");
         for (const key of ["state", "exitCode", "stdout", "stderr", "truncated"]) {
-          assert.deepEqual(result[key], failedSnapshot[key], "redundant wait must preserve " + key);
+          assert.deepEqual(result[key], failedSnapshot[key], "a second snapshot must preserve " + key);
         }
         name = "Bash"; args = { command: "node service.cjs", runInBackground: true };
         break;
@@ -131,16 +150,16 @@ const server = createServer(async (req, res) => {
       case 10:
         serviceJob = parseResult(body, "call-10").job;
         assert.equal(serviceJob.kind, "bash");
-        name = "TaskWait"; args = { job: serviceJob, delegationIds: [], mode: "any", minCompleted: 1, timeoutSeconds: 1 };
+        name = "TaskList"; args = {};
         break;
       case 11:
-        assert.equal(parseResult(body, "call-11").status, "timeout");
-        assert.equal(parseResult(body, "call-11").state, "running");
-        name = "TaskStop"; args = { job: serviceJob, delegationIds: [] };
+        assert.match(toolResult(body, "call-11"), /No subagents have been started/);
+        assert(!toolResult(body, "call-11").includes(serviceJob.id), "TaskList must not own Bash jobs");
+        name = "BashStop"; args = { id: serviceJob.id };
         break;
       case 12:
         assert.equal(parseResult(body, "call-12").stopRequested, true);
-        name = "TaskWait"; args = { job: serviceJob, timeoutSeconds: 20 };
+        name = "BashOutput"; args = await afterExit(serviceJob);
         break;
       case 13:
         assert.equal(parseResult(body, "call-13").state, "stopped");
@@ -169,7 +188,7 @@ const server = createServer(async (req, res) => {
         assert.match(toolResult(body, "call-16"), /work while Bash runs/);
         assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: yieldedJob.id })).state, "running");
         await writeFile(join(workspace, "release.txt"), "");
-        name = "TaskWait"; args = { job: yieldedJob, timeoutSeconds: 10 };
+        name = "BashOutput"; args = await afterExit(yieldedJob);
         break;
       case 17: {
         const finished = parseResult(body, "call-17");
@@ -183,7 +202,7 @@ const server = createServer(async (req, res) => {
       case 18: {
         const running = parseResult(body, "call-18");
         assert.equal(running.state, "running");
-        name = "TaskWait"; args = { job: running.job, timeoutSeconds: 15 };
+        name = "BashOutput"; args = await afterExit(running.job);
         break;
       }
       case 19: {
@@ -199,12 +218,12 @@ const server = createServer(async (req, res) => {
         const running = parseResult(body, "call-20");
         assert.equal(running.state, "running");
         yieldedJob = running.job;
-        name = "TaskStop"; args = { job: yieldedJob };
+        name = "BashStop"; args = { id: yieldedJob.id };
         break;
       }
       case 21:
         assert.equal(parseResult(body, "call-21").stopRequested, true);
-        name = "TaskWait"; args = { job: yieldedJob, timeoutSeconds: 10 };
+        name = "BashOutput"; args = await afterExit(yieldedJob);
         break;
       case 22:
         assert.equal(parseResult(body, "call-22").state, "stopped");
@@ -278,7 +297,14 @@ try {
   turnId = undefined;
   await configureSession(host, owner, "plan", "auto");
   await assert.rejects(host.call("backgroundJobs.wait", { sessionId: owner.id, id: failedJob.id }), error => error.errorCode === "PERMISSION_DENIED");
-  console.log(JSON.stringify({ ok: true, calls, rounds: round, shell: shell.id, checks: ["real model tool loop", "no subagents configured", "failure and bounded Unicode output", "cross-session read/stop denied", "wait releases Host lock", "timeout preserves process", "default stop preserves Bash", "plain job wait/timeout/stop", "redundant defaults wait/timeout/stop", "explicit stop settles", "repeated reads", "desktop parity", "plan mode denied", "quick Bash remains synchronous", "yielded Bash runs once and allows independent tools", "yielded Bash keeps the original deadline", "explicit stop settles a yielded Bash", "later tool in the same batch waits for Bash"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, calls, rounds: round, shell: shell.id, checks: [
+    "real model tool loop", "no subagents configured", "failure and bounded Unicode output",
+    "cross-session read/stop denied", "wait releases Host lock", "running snapshot preserves process",
+    "TaskStop preserves Bash", "TaskList excludes Bash", "explicit stop settles", "repeated reads",
+    "desktop parity", "plan mode denied", "quick Bash remains synchronous",
+    "yielded Bash runs once and allows independent tools", "yielded Bash keeps the original deadline",
+    "explicit stop settles a yielded Bash", "later tool in the same batch waits for Bash",
+  ] }, null, 2));
 } finally {
   await runtime?.dispose();
   if (turnId) await endTurn(host, turnId, "aborted").catch(() => {});

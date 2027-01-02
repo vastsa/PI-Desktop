@@ -98,6 +98,16 @@ register(`data:text/javascript,${encodeURIComponent(hook)}`);
 const storage = await import("../main/runtime/mode-bundle-storage.ts");
 const catalogModule = await import("../main/runtime/mode-catalog.ts");
 const { listModeSkills } = await import("../main/runtime/mode-skills.ts");
+const { loadModeDefinitions } = await import("@pi-desktop/agent-runtime");
+
+// Legacy documents are still parsed for compatibility, never discovered by the live catalog.
+async function loadStoredModes(root) {
+  return loadModeDefinitions({ userDocuments: await catalogModule.readUserModeDocuments(root) });
+}
+
+async function storedDefinition(root, id) {
+  return (await loadStoredModes(root)).definitions.find((definition) => definition.id === id);
+}
 
 const BUNDLE_SOURCE = `name: sisyphus
 label: Sisyphus
@@ -318,7 +328,7 @@ test("writeBundle refuses to write through a symlinked target", async (t) => {
   assert.equal(await readFile(outside, "utf8"), "untouched");
 });
 
-test("the catalog copies only declared documents and discovered skills, preserving resource bytes", async (t) => {
+test("storage copies only declared documents and discovered skills, preserving resource bytes", async (t) => {
   const root = await makeRoot(t);
   const from = await writeMode(root, "sisyphus", { source: STAGED_BUNDLE_SOURCE });
   const skill = join(from, "skills", "verify-delivery");
@@ -336,9 +346,8 @@ test("the catalog copies only declared documents and discovered skills, preservi
   await writeFile(join(from, "agents", "notes.md"), "# More notes\n");
   await writeFile(join(from, "mode.md"), "Legacy contents.\n");
 
-  const service = catalogModule.createModeCatalogService({ dir: root });
   const to = join(root, "sisyphus-copy");
-  await service.copy("sisyphus", "sisyphus-copy");
+  await storage.copyModeBundle(from, to);
 
   assert.equal(await readFile(join(to, "mode.yaml"), "utf8"), STAGED_BUNDLE_SOURCE.replace("name: sisyphus", "name: sisyphus-copy"));
   assert.equal(await readFile(join(to, "prompts", "orchestrator.md"), "utf8"), "You are the orchestrator.\n");
@@ -349,8 +358,12 @@ test("the catalog copies only declared documents and discovered skills, preservi
   for (const path of ["templates/notes.md", "agents/notes.md", "mode.md"]) {
     await assert.rejects(readFile(join(to, path)), { code: "ENOENT" });
   }
-  assert.equal((await service.definition("sisyphus-copy"))?.artifacts[0].template, "# Report\n");
-  assert.deepEqual(await listModeSkills(service, "sisyphus-copy"), [
+  assert.equal((await storedDefinition(root, "sisyphus-copy"))?.artifacts[0].template, "# Report\n");
+  const skills = await listModeSkills({
+    skillsDirectory: (id) => storage.modeSkillsDirectory(join(root, id), false),
+    definition: (id) => storedDefinition(root, id),
+  }, "sisyphus-copy");
+  assert.deepEqual(skills, [
     { id: "bare", name: "bare", enabled: true },
     { id: "verify-delivery", name: "Verify delivery", enabled: false },
   ]);
@@ -426,14 +439,13 @@ test("a dangling manifest link is not absence and never activates mode.md", asyn
   await writeFile(join(modeDir, "mode.md"), legacySource);
   await symlink(join(root, "missing-target"), join(modeDir, "mode.yaml"), "junction");
 
-  const service = catalogModule.createModeCatalogService({ dir: root });
-  const catalog = await service.catalog();
-  assert.equal(catalog.modes.find((entry) => entry.id === "sisyphus")?.available, false);
-  assert.equal(catalog.diagnostics[0].filePath, join(modeDir, "mode.yaml"));
-  assert.match(catalog.diagnostics[0].errors[0], /symbolic link/);
-  await assert.rejects(service.read("sisyphus"), /mode.yaml: .*symbolic link/);
-  await assert.rejects(service.copy("sisyphus", "copy"), /mode.yaml: .*symbolic link/);
-  await assert.rejects(service.remove("sisyphus"), /mode.yaml: .*symbolic link/);
+  const { catalog, diagnostics } = await loadStoredModes(root);
+  assert.equal(catalog.find((entry) => entry.id === "sisyphus")?.available, false);
+  assert.equal(diagnostics[0].filePath, join(modeDir, "mode.yaml"));
+  assert.match(diagnostics[0].errors[0], /symbolic link/);
+  assert.match((await storage.readModeBundle(modeDir)).problem, /symbolic link/);
+  await assert.rejects(storage.copyModeBundle(modeDir, join(root, "copy")), /symbolic link/);
+  await assert.rejects(storage.removeModeFiles(modeDir), /symbolic link/);
   assert.equal(await readFile(join(modeDir, "mode.md"), "utf8"), legacySource);
   await assert.rejects(readdir(join(root, "copy")), { code: "ENOENT" });
 });
@@ -471,10 +483,10 @@ test("deleting a legacy mode removes declared templates, not other files in the 
   await writeFile(join(modeDir, "mode.md"), legacySource);
   await writeFile(join(modeDir, "templates", "report.md"), "# Template\n");
   await writeFile(join(modeDir, "templates", "notes.md"), "# Notes\n");
-  const service = catalogModule.createModeCatalogService({ dir: root });
 
-  assert.equal((await service.definition("review"))?.artifacts[0].template, "# Template\n");
-  assert.equal((await service.remove("review")).modes.some((mode) => mode.id === "review"), false);
+  assert.equal((await storedDefinition(root, "review"))?.artifacts[0].template, "# Template\n");
+  assert.equal(await storage.removeModeFiles(modeDir), false);
+  assert.equal(await storedDefinition(root, "review"), undefined);
   assert.deepEqual(await readdir(join(modeDir, "templates")), ["notes.md"]);
   assert.equal(await readFile(join(modeDir, "templates", "notes.md"), "utf8"), "# Notes\n");
 });
@@ -491,19 +503,18 @@ test("copy, read, save and delete refuse linked directory ancestors", async (t) 
   await assert.rejects(storage.copyModeBundle(alias, join(root, "copy")), /symbolic link/);
   await assert.rejects(storage.copyModeBundle(actual, join(linkedRoot, "copy")), /symbolic link/);
   await assert.rejects(storage.removeModeFiles(alias), /symbolic link/);
-  await assert.rejects(catalogModule.createModeCatalogService({ dir: linkedRoot }).catalog(), /symbolic link/);
+  await assert.rejects(catalogModule.readUserModeDocuments(linkedRoot), /symbolic link/);
 
   const agents = join(actual, "agents");
   await rm(agents, { recursive: true });
   await writeFile(join(outside, "oracle.agent.md"), ORACLE);
   await writeFile(join(outside, "fixer.agent.md"), FIXER);
   await symlink(outside, agents, "junction");
-  const service = catalogModule.createModeCatalogService({ dir: root });
-  const catalog = await service.catalog();
-  assert.equal(catalog.modes.find((entry) => entry.id === "sisyphus")?.available, false);
-  await assert.rejects(service.copy("sisyphus", "copy"), /symbolic link/);
-  await assert.rejects(service.remove("sisyphus"), /symbolic link/);
-  await assert.rejects(service.writeBundle("sisyphus", {
+  const { catalog } = await loadStoredModes(root);
+  assert.equal(catalog.find((entry) => entry.id === "sisyphus")?.available, false);
+  await assert.rejects(storage.copyModeBundle(actual, join(root, "copy")), /symbolic link/);
+  await assert.rejects(storage.removeModeFiles(actual), /symbolic link/);
+  await assert.rejects(storage.writeModeBundle(actual, {
     source: BUNDLE_SOURCE,
     prompt: "changed",
     agents: { "agents/oracle.agent.md": ORACLE, "agents/fixer.agent.md": FIXER },
@@ -512,8 +523,7 @@ test("copy, read, save and delete refuse linked directory ancestors", async (t) 
   assert.deepEqual((await readdir(outside)).sort(), ["fixer.agent.md", "oracle.agent.md"]);
   assert.equal(await readFile(join(outside, "oracle.agent.md"), "utf8"), ORACLE);
   assert.equal(await readFile(join(actual, "prompts", "orchestrator.md"), "utf8"), "You are the orchestrator.\n");
-  await assert.rejects(service.read("linked-mode"), /symbolic link/);
-  assert.equal(catalog.modes.some((entry) => entry.id === "linked-mode"), false);
+  assert.equal(catalog.some((entry) => entry.id === "linked-mode"), false);
 });
 
 test("copy, read, save and delete refuse hardlinked entry points", async (t) => {
@@ -526,13 +536,13 @@ test("copy, read, save and delete refuse hardlinked entry points", async (t) => 
   const externalLegacy = join(root, "external.md");
   await link(manifest, externalManifest);
   await writeFile(legacy, legacySource);
-  const service = catalogModule.createModeCatalogService({ dir: root });
+  const copy = join(root, "copy");
 
-  assert.equal((await service.catalog()).modes.find((entry) => entry.id === "sisyphus")?.available, false);
-  await assert.rejects(service.read("sisyphus"), /hardlinked/);
-  await assert.rejects(service.copy("sisyphus", "copy"), /hardlinked/);
-  await assert.rejects(service.remove("sisyphus"), /hardlinked/);
-  await assert.rejects(service.writeBundle("sisyphus", {
+  assert.equal((await loadStoredModes(root)).catalog.find((entry) => entry.id === "sisyphus")?.available, false);
+  assert.match((await storage.readModeBundle(modeDir)).problem, /hardlinked/);
+  await assert.rejects(storage.copyModeBundle(modeDir, copy), /hardlinked/);
+  await assert.rejects(storage.removeModeFiles(modeDir), /hardlinked/);
+  await assert.rejects(storage.writeModeBundle(modeDir, {
     source: BUNDLE_SOURCE,
     prompt: "changed",
     agents: { "agents/oracle.agent.md": ORACLE, "agents/fixer.agent.md": FIXER },
@@ -542,14 +552,14 @@ test("copy, read, save and delete refuse hardlinked entry points", async (t) => 
 
   await rm(externalManifest);
   await link(legacy, externalLegacy);
-  await assert.rejects(service.copy("sisyphus", "copy"), /hardlinked/);
-  await assert.rejects(service.remove("sisyphus"), /hardlinked/);
+  await assert.rejects(storage.copyModeBundle(modeDir, copy), /hardlinked/);
+  await assert.rejects(storage.removeModeFiles(modeDir), /hardlinked/);
   assert.equal(await readFile(manifest, "utf8"), BUNDLE_SOURCE);
   await rm(manifest);
-  assert.equal((await service.catalog()).modes.find((entry) => entry.id === "sisyphus")?.available, false);
-  await assert.rejects(service.read("sisyphus"), /hardlinked/);
-  await assert.rejects(service.write("sisyphus", legacySource.replace("Old", "New")), /hardlinked/);
-  await assert.rejects(service.remove("sisyphus"), /hardlinked/);
+  assert.equal((await loadStoredModes(root)).catalog.find((entry) => entry.id === "sisyphus")?.available, false);
+  assert.match((await storage.readModeBundleFile(modeDir, "mode.md", 1024)).problem, /hardlinked/);
+  await assert.rejects(storage.writeLegacyMode(modeDir, legacySource.replace("Old", "New"), true), /hardlinked/);
+  await assert.rejects(storage.removeModeFiles(modeDir), /hardlinked/);
   assert.equal(await readFile(externalLegacy, "utf8"), legacySource);
   await assert.rejects(readdir(join(root, "copy")), { code: "ENOENT" });
 });
@@ -574,7 +584,36 @@ test("modeSkillsDirectory creates on demand and refuses a link", async (t) => {
   await assert.rejects(storage.modeSkillsDirectory(otherMode, true), /symbolic link/);
 });
 
-test("the catalog service loads a bundle, reports diagnostics and copies it", async (t) => {
+test("the live catalog ignores legacy files and refuses bundle operations without changing them", async (t) => {
+  const root = await makeRoot(t);
+  const dir = await writeMode(root, "sisyphus");
+  const source = "---\nname: reviewer\n---\nReview the change.\n";
+  await mkdir(join(root, "reviewer"));
+  const legacy = join(root, "reviewer", "mode.md");
+  await writeFile(legacy, source);
+  const service = catalogModule.createModeCatalogService({ dir: root });
+  const before = await service.catalog();
+  assert.deepEqual(before.modes.map((entry) => entry.id), ["agent", "ptc", "plan", "goal"]);
+  assert.deepEqual(before.diagnostics, []);
+  for (const id of ["sisyphus", "reviewer"]) {
+    assert.equal(await service.definition(id), undefined);
+    await assert.rejects(service.read(id), { errorCode: "MODE_NOT_FOUND" });
+  }
+  const retired = { errorCode: "MODES_RETIRED" };
+  await assert.rejects(service.readBundle("sisyphus"), retired);
+  await assert.rejects(service.copy("sisyphus", "clone"), retired);
+  await assert.rejects(service.write("reviewer", source.replace("Review", "Change")), retired);
+  const bundle = await storage.readModeBundle(dir);
+  await assert.rejects(service.writeBundle("sisyphus", { ...bundle, prompt: "changed" }), retired);
+  await assert.rejects(service.remove("sisyphus"), retired);
+  await assert.rejects(service.remove("reviewer"), retired);
+  assert.deepEqual(await service.refresh(), before);
+  assert.deepEqual((await readdir(root)).sort(), ["reviewer", "sisyphus"]);
+  assert.equal(await readFile(legacy, "utf8"), source);
+  assert.deepEqual(await storage.readModeBundle(dir), bundle);
+});
+
+test("the compatibility loader reads stored bundles, legacy documents and copies", async (t) => {
   const root = await makeRoot(t);
   await writeMode(root, "sisyphus");
   // A legacy mode in the same root must keep working unchanged.
@@ -586,11 +625,10 @@ test("the catalog service loads a bundle, reports diagnostics and copies it", as
     "utf8",
   );
 
-  const service = catalogModule.createModeCatalogService({ dir: root });
-  const catalog = await service.catalog();
+  const { catalog, diagnostics } = await loadStoredModes(root);
 
   assert.deepEqual(
-    catalog.modes.map((entry) => [entry.id, entry.available, entry.source]),
+    catalog.map((entry) => [entry.id, entry.available, entry.source]),
     [
       ["agent", true, "builtin"],
       ["ptc", true, "builtin"],
@@ -601,12 +639,12 @@ test("the catalog service loads a bundle, reports diagnostics and copies it", as
     ],
   );
   assert.equal(
-    catalog.modes.find((entry) => entry.id === "sisyphus")?.filePath,
+    catalog.find((entry) => entry.id === "sisyphus")?.filePath,
     join(root, "sisyphus", "mode.yaml"),
   );
-  assert.deepEqual(catalog.diagnostics, []);
+  assert.deepEqual(diagnostics, []);
 
-  const definition = await service.definition("sisyphus");
+  const definition = await storedDefinition(root, "sisyphus");
   assert.deepEqual(definition?.bundle?.subagents.map((role) => role.name), ["oracle", "fixer"]);
   assert.equal(definition?.bundle?.includeGlobalSubagents, false);
   assert.deepEqual(definition?.bundle?.disabledSkills, ["verify-delivery"]);
@@ -614,18 +652,19 @@ test("the catalog service loads a bundle, reports diagnostics and copies it", as
   assert.equal(definition?.prompt, "You are the orchestrator.");
 
   // The legacy mode keeps a definition without a bundle.
-  assert.equal((await service.definition("reviewer"))?.bundle, undefined);
+  assert.equal((await storedDefinition(root, "reviewer"))?.bundle, undefined);
 
-  const bundle = await service.readBundle("sisyphus");
+  const bundle = await storage.readModeBundle(join(root, "sisyphus"));
   assert.equal(bundle.source, BUNDLE_SOURCE);
   assert.equal(bundle.prompt, "You are the orchestrator.\n");
   assert.deepEqual(Object.keys(bundle.agents).sort(), ["agents/fixer.agent.md", "agents/oracle.agent.md"]);
 
-  await service.copy("sisyphus", "sisyphus-clone");
-  const clone = await service.definition("sisyphus-clone");
+  const copy = () => storage.copyModeBundle(join(root, "sisyphus"), join(root, "sisyphus-clone"));
+  await copy();
+  const clone = await storedDefinition(root, "sisyphus-clone");
   assert.deepEqual(clone?.bundle?.subagents.map((role) => role.name), ["oracle", "fixer"]);
   assert.equal(clone?.prompt, "You are the orchestrator.");
-  await assert.rejects(service.copy("sisyphus", "sisyphus-clone"), /already exists/);
+  await assert.rejects(copy(), /already exists/);
 });
 
 test("a broken bundle is reported by file and field and never loads mode.md", async (t) => {
@@ -636,15 +675,15 @@ test("a broken bundle is reported by file and field and never loads mode.md", as
   await writeFile(join(modeDir, "mode.md"), "---\nname: sisyphus\n---\nLegacy prompt.\n", "utf8");
   await writeFile(join(modeDir, "mode.yaml"), "name: sisyphus\npromptFile: prompts/missing.md\n", "utf8");
 
-  const service = catalogModule.createModeCatalogService({ dir: root });
-  const catalog = await service.catalog();
-  const entry = catalog.modes.find((candidate) => candidate.id === "sisyphus");
+  const { catalog, diagnostics } = await loadStoredModes(root);
+  const entry = catalog.find((candidate) => candidate.id === "sisyphus");
   assert.equal(entry?.available, false);
   assert.equal(entry?.filePath, join(modeDir, "mode.yaml"));
-  assert.equal(catalog.diagnostics.length, 1);
-  assert.equal(catalog.diagnostics[0].filePath, join(modeDir, "mode.yaml"));
-  assert.deepEqual(catalog.diagnostics[0].errors, ["promptFile: not found in the mode directory"]);
-  assert.equal(await service.definition("sisyphus"), undefined);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].filePath, join(modeDir, "mode.yaml"));
+  assert.deepEqual(diagnostics[0].errors, ["promptFile: not found in the mode directory"]);
+  assert.equal(await storedDefinition(root, "sisyphus"), undefined);
+  assert.deepEqual((await catalogModule.createModeCatalogService({ dir: root }).catalog()).diagnostics, []);
 });
 
 test("the catalog validates a YAML body as a bundle and keeps legacy validation", async (t) => {
@@ -668,10 +707,9 @@ test("the catalog validates a YAML body as a bundle and keeps legacy validation"
 test("writeBundle rejects an invalid map and leaves the previous documents intact", async (t) => {
   const root = await makeRoot(t);
   const modeDir = await writeMode(root, "sisyphus");
-  const service = catalogModule.createModeCatalogService({ dir: root });
 
   await assert.rejects(
-    service.writeBundle("sisyphus", {
+    storage.writeModeBundle(modeDir, {
       source: "name: sisyphus\npromptFile: ../escape.md\n",
       prompt: "x",
       agents: {},
@@ -687,14 +725,13 @@ test("a bundle save cannot claim an existing unmanaged file or an entry-point al
   const modeDir = await writeMode(root, "sisyphus");
   const notes = join(modeDir, "prompts", "notes.md");
   await writeFile(notes, "Unmanaged notes.\n");
-  const service = catalogModule.createModeCatalogService({ dir: root });
   const agents = { "agents/oracle.agent.md": ORACLE, "agents/fixer.agent.md": FIXER };
-  await assert.rejects(service.writeBundle("sisyphus", {
+  await assert.rejects(storage.writeModeBundle(modeDir, {
     source: BUNDLE_SOURCE.replace("prompts/orchestrator.md", "prompts/notes.md"),
     prompt: "changed",
     agents,
   }), /unmanaged/);
-  await assert.rejects(service.writeBundle("sisyphus", {
+  await assert.rejects(storage.writeModeBundle(modeDir, {
     source: BUNDLE_SOURCE.replace("prompts/orchestrator.md", "mode.yaml."),
     prompt: "changed",
     agents,
@@ -703,9 +740,8 @@ test("a bundle save cannot claim an existing unmanaged file or an entry-point al
   assert.equal(await readFile(join(modeDir, "mode.yaml"), "utf8"), BUNDLE_SOURCE);
 });
 
-test("writeBundle persists a new bundle and the catalog picks it up", async (t) => {
+test("storage persists a new bundle that the compatibility loader can read", async (t) => {
   const root = await makeRoot(t);
-  const service = catalogModule.createModeCatalogService({ dir: root });
   const source = storage.newModeBundleSource({
     id: "solo",
     label: "Solo",
@@ -713,10 +749,10 @@ test("writeBundle persists a new bundle and the catalog picks it up", async (t) 
     includeGlobalSubagents: true,
   });
 
-  await service.writeBundle("solo", { source, prompt: "Work alone.\n", agents: {} });
-  const catalog = await service.catalog();
-  assert.equal(catalog.modes.find((entry) => entry.id === "solo")?.available, true);
-  const definition = await service.definition("solo");
+  await storage.writeModeBundle(join(root, "solo"), { source, prompt: "Work alone.\n", agents: {} });
+  const { catalog } = await loadStoredModes(root);
+  assert.equal(catalog.find((entry) => entry.id === "solo")?.available, true);
+  const definition = await storedDefinition(root, "solo");
   // The parsed prompt is trimmed; the file keeps what was written.
   assert.equal(definition?.prompt, "Work alone.");
   assert.equal(
@@ -735,9 +771,8 @@ test("removing a bundle keeps the user's own files and the mode stops loading", 
   await writeFile(join(modeDir, "templates", "notes.md"), "# Notes\n", "utf8");
   await writeFile(join(modeDir, "templates", "archive", "draft.md"), "# Draft\n", "utf8");
   await writeFile(join(modeDir, "mode.md"), "---\nname: sisyphus\n---\nOld prompt.\n");
-  const service = catalogModule.createModeCatalogService({ dir: root });
-  const catalog = await service.remove("sisyphus");
-  assert.equal(catalog.modes.some((entry) => entry.id === "sisyphus"), false);
+  assert.equal(await storage.removeModeFiles(modeDir), false);
+  assert.equal((await loadStoredModes(root)).catalog.some((entry) => entry.id === "sisyphus"), false);
   for (const path of ["mode.yaml", "mode.md", "templates/report.md"]) {
     await assert.rejects(readFile(join(modeDir, path)), { code: "ENOENT" });
   }

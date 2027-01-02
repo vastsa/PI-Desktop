@@ -197,6 +197,18 @@ export function ComposerInput({
                 event.preventDefault();
                 const delta = event.key === "ArrowDown" ? 1 : -1;
                 const count = composerAc.items.length;
+                const files = composerAc.fileLoad;
+                if (files?.hasMore) {
+                  // When present, trailing actions stay reachable without
+                  // exhausting file matches. Down after the last option
+                  // continues the file group; Up from the first row reaches
+                  // the last action directly.
+                  if (delta === 1 && composerAc.highlight === count - 1) {
+                    files.loadMore(true);
+                    return;
+                  }
+                  if (delta === -1 && composerAc.highlight === 0 && files.insertAt === count) return;
+                }
                 composerAc.setHighlight(
                   (composerAc.highlight + delta + count) % count,
                 );

@@ -19,6 +19,7 @@ export function runtimeToolDefinitions(
   return [
     ...registrations.map(tool => ({
       name: tool.fullName,
+      pluginId: tool.pluginId,
       ...(scriptsEnabled ? { ptcBinding: toolBinding(tool, project, tool.fullName) } : {}),
       description: tool.description,
       parameters: tool.schema ?? { type: "object", properties: {} },

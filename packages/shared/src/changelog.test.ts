@@ -22,6 +22,7 @@ describe("changelog catalog", () => {
       CHANGELOG.es,
       CHANGELOG.fr,
       CHANGELOG.ko,
+      CHANGELOG.ja,
       CHANGELOG["pt-BR"],
     ]) {
       expect(catalog.map((e) => e.version)).toEqual(en.map((e) => e.version));
@@ -34,7 +35,7 @@ describe("changelog catalog", () => {
 
   it("lists stable releases from 0.1.1 newest-first without pre-releases", () => {
     const versions = CHANGELOG.en.map((e) => e.version);
-    expect(versions[0]).toBe("0.25.2");
+    expect(versions[0]).toBe("0.26.0");
     expect(versions.at(-1)).toBe(STABLE_FROM);
     // 0.11.1 is intentionally absent: that tag was pushed before the release
     // branch was complete, and 0.11.2 is the tag that actually ships its
@@ -42,6 +43,7 @@ describe("changelog catalog", () => {
     // 0.20.0 has a tag but no published Release; its highlights are carried by
     // 0.20.1, the first published release on the 0.20 line.
     expect(versions).toEqual([
+      "0.26.0",
       "0.25.2",
       "0.25.1",
       "0.25.0",
@@ -153,6 +155,10 @@ describe("changelog catalog", () => {
   expect(resolveChangelogLocale("fr-CA")).toBe("fr");
   expect(resolveChangelogLocale("ko-KR")).toBe("ko");
   expect(resolveChangelogLocale("ko_KR")).toBe("ko");
+  expect(resolveChangelogLocale("ja")).toBe("ja");
+  expect(resolveChangelogLocale("ja-JP")).toBe("ja");
+  expect(resolveChangelogLocale("ja_JP")).toBe("ja");
+  expect(resolveChangelogLocale("jam")).toBe("en");
   expect(resolveChangelogLocale("pt")).toBe("pt-BR");
   expect(resolveChangelogLocale("pt-BR")).toBe("pt-BR");
   expect(resolveChangelogLocale("pt_BR")).toBe("pt-BR");
@@ -168,6 +174,7 @@ describe("changelog catalog", () => {
     expect(notes?.split("\n").length).toBe(
       getChangelogEntry("0.2.7", "en")?.highlights.length,
     );
+    expect(formatChangelogNotes("0.1.1", "ja-JP")).toContain("初公開しました");
     expect(formatChangelogNotes("9.9.9", "en")).toBeUndefined();
     expect(formatChangelogNotes("0.2.0-rc.6", "en")).toBeUndefined();
   });
@@ -177,5 +184,6 @@ describe("changelog catalog", () => {
 
     expect(catalog).toBe(CHANGELOG.fr);
     expect(await loadChangelogCatalog("fr")).toBe(catalog);
+    expect(await loadChangelogCatalog("ja_JP")).toBe(CHANGELOG.ja);
   });
 });

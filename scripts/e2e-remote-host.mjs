@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Headless remote Host E2E (E2E-231 host half): boots a real `pi-host` with
+ * Headless remote Host E2E (E2E-231 host half): boots a real `aiuo-host` with
  * the debug host-core and the bundled sidecar on a throwaway data dir, pairs
  * a device over the loopback RACP-WS socket, registers a project, creates a
  * session, reads the workspace, drops the connection, and reconnects by
@@ -11,26 +11,28 @@
  * host-core binary (target/debug or PI_DESKTOP_HOST_BIN).
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RacpClient, wsClientTransport } from "../packages/racp/dist/index.js";
+import { wsClientTransport } from "../packages/racp/dist/index.js";
+import { RacpClient } from "../packages/racp-client/dist/index.js";
 import { assert, errorCodeOf, shortJson } from "./e2e/assert.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const cli = join(root, "apps/pi-host/dist/cli.js");
+const cli = join(root, "apps/aiuo-host/dist/cli.js");
 const sidecar = join(root, "packages/agent-runtime/dist-bundle/sidecar.js");
-for (const [label, path] of [["pi-host cli", cli], ["sidecar bundle", sidecar]]) {
+for (const [label, path] of [["aiuo-host cli", cli], ["sidecar bundle", sidecar]]) {
   if (!existsSync(path)) {
     console.error(`${label} missing: ${path}`);
     process.exit(1);
   }
 }
 const hostBin = resolveHostBinary();
-const dataDir = mkdtempSync(join(realpathSync(tmpdir()), "pi-host-e2e-"));
+const dataDir = mkdtempSync(join(realpathSync(tmpdir()), "aiuo-host-e2e-"));
 const project = join(dataDir, "project");
 mkdirSync(project, { recursive: true });
 writeFileSync(join(project, "README.md"), "# remote project\n");
@@ -55,15 +57,15 @@ function startHost(extraArgs = []) {
   return new Promise((resolveReady, reject) => {
     let out = "";
     const ready = {};
-    const timer = setTimeout(() => reject(new Error("pi-host did not become ready\n" + stderr.slice(-2000))), 60_000);
+    const timer = setTimeout(() => reject(new Error("aiuo-host did not become ready\n" + stderr.slice(-2000))), 60_000);
     child.stdout.on("data", (chunk) => {
       out += String(chunk);
       for (const line of out.split("\n")) {
-        if (line.startsWith("PI_HOST_READY ")) ready.info = JSON.parse(line.slice("PI_HOST_READY ".length));
-        if (line.startsWith("PI_HOST_PAIRING_TOKEN ")) ready.pairing = JSON.parse(line.slice("PI_HOST_PAIRING_TOKEN ".length));
-        if (line.startsWith("PI_HOST_FAILED ")) {
+        if (line.startsWith("AIUO_HOST_READY ")) ready.info = JSON.parse(line.slice("AIUO_HOST_READY ".length));
+        if (line.startsWith("AIUO_HOST_PAIRING_TOKEN ")) ready.pairing = JSON.parse(line.slice("AIUO_HOST_PAIRING_TOKEN ".length));
+        if (line.startsWith("AIUO_HOST_FAILED ")) {
           clearTimeout(timer);
-          reject(new Error("pi-host failed: " + line + "\n" + stderr.slice(-2000)));
+          reject(new Error("aiuo-host failed: " + line + "\n" + stderr.slice(-2000)));
         }
       }
       if (ready.info && (!extraArgs.includes("--pair") || ready.pairing)) {
@@ -73,7 +75,7 @@ function startHost(extraArgs = []) {
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`pi-host exited early code=${code}\n${stderr.slice(-2000)}`));
+      reject(new Error(`aiuo-host exited early code=${code}\n${stderr.slice(-2000)}`));
     });
   });
 }
@@ -92,7 +94,7 @@ function client(url, token, options = {}) {
   const events = [];
   const instance = new RacpClient({
     transport: wsClientTransport({ url, token }),
-    client: { name: "pi-host-e2e", version: "0.15.0" },
+    client: { name: "aiuo-host-e2e", version: "0.15.0" },
     onEvent: (envelope) => events.push(envelope),
     requestTimeoutMs: 30_000,
     ...options,
@@ -187,6 +189,20 @@ try {
   const diff = await owner.client.request("workspace/diff", { sessionId: created.session.id });
   record("workspace-diff-runs-on-host", typeof diff.repo === "boolean");
 
+  // Attachments travel in chunks over the same socket and survive a repeated chunk.
+  const note = Buffer.from("remote note ".repeat(60_000));
+  const { attachment } = await owner.client.call("attachment/create", {
+    sessionId: created.session.id, name: "note.txt", mimeType: "text/plain", sizeBytes: note.length,
+    sha256: createHash("sha256").update(note).digest("hex"),
+  });
+  for (let offset = 0; offset < note.length; offset += 512 * 1024) {
+    const chunk = { attachmentId: attachment.id, offset, data: note.subarray(offset, offset + 512 * 1024).toString("base64") };
+    await owner.client.call("attachment/append", chunk);
+    await owner.client.call("attachment/append", chunk);
+  }
+  const uploaded = await owner.client.call("attachment/complete", { attachmentId: attachment.id });
+  record("attachment-uploads-in-chunks", uploaded.attachment.status === "ready" && uploaded.attachment.sizeBytes === note.length);
+
   // No provider is configured: the turn must fail closed with a typed code and leave the session idle.
   let turnError = null;
   try {
@@ -236,11 +252,27 @@ try {
   // Restart: identity and the paired device survive; a fresh epoch resyncs.
   await stopHost();
   writeFileSync(skillFile, header + "updated while offline");
-  const again = await startHost();
+  const again = await startHost(["--pair"]);
   record("host-identity-is-stable-across-restarts", again.info.hostId === ready.info.hostId, `${ready.info.hostId} vs ${again.info.hostId}`);
   const owner3 = client(`ws://127.0.0.1:${again.info.port}/v1/racp/ws`, paired.deviceToken);
   const init3 = await owner3.client.connect();
   record("device-credential-survives-restart", init3.principal.roles.includes("owner"));
+
+  // Revocation ends a second device's live connection and refuses its return.
+  const url3 = `ws://127.0.0.1:${again.info.port}/v1/racp/ws`;
+  const phonePairing = client(url3, again.pairing.token);
+  await phonePairing.client.connect();
+  const phonePaired = await phonePairing.client.request("connection/pair", { deviceLabel: "e2e phone" });
+  await phonePairing.client.close();
+  const phone = client(url3, phonePaired.deviceToken);
+  await phone.client.connect();
+  const revocation = await owner3.client.request("session/revoke", { deviceId: phonePaired.deviceId });
+  for (let i = 0; i < 100 && phone.client.state === "connected"; i += 1) await sleep(20);
+  record("revoke-closes-live-device", revocation.revoked === true && phone.client.state === "disconnected", phone.client.state);
+  const refused = await client(url3, phonePaired.deviceToken).client.connect().then(() => "connected", errorCodeOf);
+  record("revoked-device-cannot-reconnect", refused === "REMOTE_AUTH_FAILED", String(refused));
+  record("revoke-leaves-other-devices-connected", (await owner3.client.request("connection/ping")).ok === true);
+
   const updated = await owner3.client.request("workspace/files", readSkill);
   record("skill-reread-after-restart", updated.body === "updated while offline");
   rmSync(skillFile);

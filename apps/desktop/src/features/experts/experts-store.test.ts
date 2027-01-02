@@ -407,10 +407,10 @@ describe("useExpertsStore (D2, D6, D8)", () => {
   });
 
   it("filters pluginChanged events strictly to expert-relevant reasons and resolves session task slots", () => {
-    for (const reason of ["enable", "disable", "uninstall", "reload", "market.install", "market.applyUpdates", "hostRestart", "restore"]) {
+    for (const reason of ["enable", "disable", "uninstall", "reload", "market.install", "market.applyUpdates", "hostRestart", "restore", "locale"]) {
       expect(isExpertRelevantPluginChange(reason)).toBe(true);
     }
-    for (const noise of ["themes", "locale", "mcp", "skill", "subagent", "settings", "agentExtensions", undefined]) {
+    for (const noise of ["themes", "mcp", "skill", "subagent", "settings", "agentExtensions", undefined]) {
       expect(isExpertRelevantPluginChange(noise)).toBe(false);
     }
     expect(resolveSessionTaskSlotKind({ mode: "agent", task: { kind: "plan", phase: "writing" } }, null)).toBe("plan");

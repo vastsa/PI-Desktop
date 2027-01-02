@@ -45,6 +45,12 @@ export type ProjectMemoryEntry = {
 export type FsIndexEntry = {
   path: string;
   kind: "dir" | "file";
+  /**
+   * Native absolute path when this entry belongs to a non-primary folder of a
+   * logical project group (ADR 0249). `path` holds the folder-prefixed display
+   * and match path, while `absolutePath` is what accepted references use.
+   */
+  absolutePath?: string;
 };
 
 export type FsIndexResult = {

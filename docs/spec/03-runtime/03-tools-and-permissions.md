@@ -229,10 +229,28 @@ filesystem, network, timer, or module access.
 - Every nested call runs through the same preparation, hooks and Host
   `tools.execute` path as a direct call. Permission modes, approval cards,
   denials, path rules, file admission, audit and mutation recovery are
-  unchanged. Read, Glob and Grep may overlap; other tools, including Write and
+  unchanged. For mutation recovery (ADR 0207), direct and scripted calls in
+  one assistant message share one attempt per owner and target (an edit path
+  or the shell patch bucket). A successful write resets that key and cancels
+  its pending stop on the issuing reply, even across direct and scripted calls.
+  Each nested call keeps its own result and execution batch.
+  Read, Glob and Grep may overlap; other tools, including Write and
   Edit, run one at a time. A script that follows a writable `Task` in the same
   assistant message waits for that delegate before any nested call, as a direct
   read does. A failed nested call always rejects inside the script.
+- Read, Glob, Grep, Write, Edit and Bash resolve to the Host's result object,
+  and `api()` declares its type. Read's `content` is the file text of the lines
+  read, with `\n` line endings and without the `[path#TAG]` header and line
+  numbers. It keeps the final newline; for a last line without one the Host
+  sets `finalNewline: false`. `tag` still anchors a later Edit. Problems found
+  in a written visualization arrive as `notice` in Write's object. Any other
+  result, such as an image note or text or JSON from an extension hook, and
+  every plugin or MCP result without an output schema resolve to their text.
+  The transcript and direct calls keep the numbered text.
+- A scripted Write saves `content` as given, also when the text itself starts
+  with a `[path#TAG]` line. The runtime wraps such text once so that the Host's
+  markup removal restores it; direct calls keep that removal. `content` is
+  text, not bytes: writing it back does not keep a BOM, UTF-16 or CRLF.
 - Stop aborts the script and sends `tools.abort` for an in-flight nested Host
   call. A failed script lists the nested calls that already ran; their side
   effects are not undone. In both Agent scripts and PTC, nested denials carry
@@ -387,6 +405,8 @@ seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
   call receives explicit outside-path permission
 - `..` escapes and symlink escapes are outside-path requests, not implicit
   access
+- An absolute path that reaches the workspace through a link (macOS `/var` for
+  `/private/var`) is inside it: the real location decides, not the spelling
 - Symlinks are resolved again immediately before execution, after permission
   approval, so approval cannot skip the canonicalization step
 - Exception (D114): absolute paths inside the session scratch directory are a
@@ -760,9 +780,10 @@ Host execution baseline:
 - For a parent Agent's ordinary local Bash call at the end of a tool batch,
   wait up to 10s for the first response. If the command is still running and the
   session has background capacity, return a `running` snapshot with bounded
-  output and a Bash job reference. Host keeps the same process and its original
-  timeout, and the agent can use `TaskWait` before consuming its results or
-  `TaskStop` after handoff to stop it. No continuation is registered. Gates,
+  output and a Bash job reference. The same process keeps an explicit timeout;
+  the default budget extends to 30 minutes on yield. `delivery=on_settle` sends
+  the terminal result back after the turn ends. `BashOutput` reads a snapshot
+  and `BashStop` requests cancellation. Gates,
   patch commands, delegated calls, earlier calls in a batch, and native remote
   workspaces keep waiting for completion.
 - `runInBackground: true` detaches the command from the turn: the call returns
@@ -1122,9 +1143,10 @@ Host rejects a gate call whose command, run, gate index or claim does not match.
 ### 10.2 Delegation and subagent tool scope (D201, ADR 0062)
 
 `Task` and `TaskSend` require an agent-level turn and at least one subagent
-definition. `TaskWait`, `TaskList` and `TaskStop` also manage jobs without
-a catalog. PTC keeps all five as direct controls. Delegates use their own tool policy and do
-not inherit the parent's script routing. Contract turns cannot delegate.
+definition. `TaskList` and `TaskStop` manage delegations even without a catalog.
+PTC keeps the available controls direct. Completed reports are delivered without
+a blocking `TaskWait`. Delegates use their own tool policy and do not inherit
+the parent's script routing. Contract turns cannot delegate.
 
 A definition declares the tools its delegate may call. By default those names
 are drawn only from the seven working tools `Read`, `Glob`, `Grep`,
@@ -1227,16 +1249,16 @@ limits and result semantics.
 
 ### Model access to background commands
 
-In Agent mode the model can list, wait for and stop its session's background
-Bash jobs through TaskList, TaskWait and TaskStop. The job's Host record is the
+In Agent mode the model lists, inspects and stops its session's background
+Bash jobs through `BashList`, `BashOutput` and `BashStop`. The Host record is the
 same record read by the desktop. Runtime supplies its bound session identity;
 model arguments cannot select a different session. Host requires an existing
 local Agent-mode session and resolves both read and stop by (sessionId, id).
 Unknown and foreign IDs return the same NOT_FOUND error.
 
-Waiting never kills a process. A one-second bounded Host observation can be
-abandoned on input or cancellation, and no global AppState lock is held during
-the wait. Terminal notification follows output draining. Explicit stop reuses
+`BashOutput` returns a non-blocking snapshot. The bounded Host wait is not a
+model tool and does not hold the global AppState lock. Terminal notification
+follows output draining. Explicit stop reuses
 the supervisor's process-tree cleanup and reports its actual settled outcome
 or a still-running snapshot with stopRequested. The model's reads and desktop
 reads do not consume each other's logs. Retention and Host restart still bound

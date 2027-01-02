@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-  const { el, icon, copyText } = window.LanKit;
+  const { el, icon, copyText, anchor } = window.LanKit;
   const TEMP = "__temporary__";
   const RECENT_LIMIT = 5;
   const PENDING_TTL = 30_000;
@@ -34,8 +34,11 @@
     /** The last unfiltered list of active projects, for the New conversation picker. */
     catalog: null,
     query: { home: "", sessions: "", project: null },
-    events: null,
+    link: null,
     refreshTimer: null,
+    /** Page reads in progress, and whether something changed meanwhile. */
+    rendering: 0,
+    refreshAgain: false,
     renderToken: 0,
     uploadingSession: null,
     sending: false,
@@ -58,6 +61,11 @@
     const range = keep && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
     app.replaceChildren(...nodes.flat().filter(Boolean));
     app.dataset.view = view;
+    if (!sheet.hidden && sheetReturn?.hasAttribute("aria-expanded") && !sheetReturn.isConnected) {
+      sheetReturn = same ? document.getElementById(sheetReturn.id) : null;
+      if (sheetReturn) sheetReturn.setAttribute("aria-expanded", "true");
+      else closeSheet(false);
+    }
     trackDock();
     if (!same && view !== "loading") enterPage();
     const next = keep ? document.getElementById(keep) : null;
@@ -76,7 +84,9 @@
   // Toasts rise above the composer dock, whose height changes as a prompt grows.
   const dockObserver = typeof ResizeObserver === "function"
     ? new ResizeObserver(([entry]) => {
-        if (entry?.target.isConnected) document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        if (!entry?.target.isConnected) return;
+        document.documentElement.style.setProperty("--dock", `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+        syncViewportInsets();
       })
     : null;
   function trackDock() {
@@ -133,7 +143,8 @@
     if (lost) offline.replaceChildren(el("span", { class: "dot offline" }), el("span", { text: t("offline") }));
     offline.hidden = !lost;
     // Mutations wait for the connection; drafts stay where they are.
-    for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost || approving.has(button.dataset.approval);
+    for (const button of app.querySelectorAll("[data-mutation]")) button.disabled = lost;
+    decisions.sync();
     state.syncComposer?.();
   }
   // Safari's keyboard does not resize any layout viewport: the layout viewport
@@ -147,6 +158,9 @@
     const root = document.documentElement.style;
     root.setProperty("--viewport-h", `${Math.round(visible)}px`);
     root.setProperty("--keyboard-inset", `${Math.max(0, Math.round(window.innerHeight - visible))}px`);
+    const room = visible - (app.querySelector(".chat-dock")?.offsetHeight ?? 0);
+    app.classList.toggle("compact-greeting", room < 345);
+    app.classList.toggle("scope-only", room < 210);
   }
   window.addEventListener("resize", syncViewportInsets);
   window.visualViewport?.addEventListener("resize", syncViewportInsets);
@@ -172,7 +186,6 @@
       button.replaceChildren(icon("copy", "sm"));
     }, 1500);
   }
-  const markdownOptions = { labels: { copyCode: t("copyCode"), image: t("imagePlaceholder") }, onCopy: copyWithFeedback };
 
   const clock = {
     time: new Intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }),
@@ -200,37 +213,35 @@
     }
   }
 
-  async function api(method, path, body, key) {
-    const deviceId = state.me?.access.deviceId;
+  /** Sign-in state only; everything else travels over the RACP socket. */
+  async function http(method, path, body) {
     const headers = { Accept: "application/json" };
-    const multipart = body instanceof FormData;
     if (method === "POST") {
-      if (!multipart) headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = "application/json";
       if (state.me?.csrf) headers["X-CSRF-Token"] = state.me.csrf;
-      if (key) headers["Idempotency-Key"] = key;
     }
     let response;
     try {
-      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? (multipart ? body : JSON.stringify(body || {})) : undefined });
+      response = await fetch(path, { method, headers, credentials: "same-origin", body: method === "POST" ? JSON.stringify(body || {}) : undefined });
     } catch {
       throw new ApiError(0, "NETWORK");
     }
-    if (path === "/v1/me" && (response.ok || response.status === 401)) {
+    if (path === "/session" && (response.ok || response.status === 401)) {
       state.passwordLogin = response.headers.get("X-PI-WebUI-Auth") === "password";
     }
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) {
-      const code = data?.code || "FAILED";
-      if (response.status === 401 && path.startsWith("/v1/") && state.me && state.me.access.deviceId === deviceId) showPair();
-      throw new ApiError(response.status, code);
-    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new ApiError(response.status, data?.code || "FAILED");
     return data;
   }
+
+  const WIRE_CODES = {
+    REMOTE_CONNECTION_FAILED: "NETWORK", HOST_DISCONNECTED: "NETWORK", REQUEST_TIMEOUT: "NETWORK", TIMEOUT: "NETWORK",
+    AGENT_BUSY: "BUSY", AGENT_UNAVAILABLE: "DESKTOP_UNAVAILABLE", IDEMPOTENCY_CONFLICT: "CONFLICT",
+  };
+  const wire = (work) => (state.link ? work(state.link) : Promise.reject(new ApiError(0, "NETWORK")))
+    .catch((error) => { throw error instanceof ApiError ? error : new ApiError(0, WIRE_CODES[error?.code] ?? error?.code ?? "FAILED"); });
+  const call = (operation, params, key) => wire((link) => link.call(operation, params, key));
+  const sendTurn = (sessionId, input) => wire((link) => link.send(sessionId, input));
 
   function fail(error) {
     if (error instanceof ApiError && error.code === "UNAUTHORIZED") return;
@@ -239,25 +250,65 @@
 
   const modelPicker = window.createLanModelPicker({
     t, errorText,
-    load: (sessionId) => api("GET", `/v1/sessions/${enc(sessionId)}/models`),
-    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/model`, choice, newKey()),
+    load: (sessionId) => call("session/models", { sessionId }),
+    save: (sessionId, choice) => call("session/selectModel", { sessionId, ...choice }, newKey()),
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     onSavingChange: () => state.syncComposer?.(),
   });
   const thinkingPicker = window.createLanThinkingPicker({
     t, fail,
-    save: (sessionId, choice) => api("POST", `/v1/sessions/${enc(sessionId)}/thinking`, choice, newKey()),
+    save: (sessionId, choice) => call("session/selectThinking", { sessionId, ...choice }, newKey()),
     refresh: (sessionId) => state.route.view === "chat" && state.route.sessionId === sessionId ? render({ refresh: true }) : undefined,
     openSheet: (title, actions, opener) => openSheet(title, actions, opener),
     onSavingChange: () => state.syncComposer?.(),
   });
-  const { createDrafts, summary: attachmentSummary, chips: attachmentChips, body: attachmentBody } = window.LanAttachments;
+  const { createDrafts, createMediaLoader, summary: attachmentSummary, chips: attachmentChips, gallery: attachmentGallery } = window.LanAttachments;
+  const media = createMediaLoader({ call: (operation, params) => call(operation, params), supports: (operation) => state.link?.supports(operation) ?? false, t });
+  const markdownOptions = { labels: { copyCode: t("copyCode"), image: t("imagePlaceholder") }, onCopy: copyWithFeedback, media };
   const attachmentDraft = createDrafts({ t, announce, changed: () => state.syncComposer?.(), fail: (code) => notify(errorText(code)) });
   // Projects and recent conversations: beside the page when wide, a drawer on phones.
+  const notifications = window.createLanNotifications({
+    t, call, fail,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    open: (sessionId) => { rail.close(false); go(`#/s/${enc(sessionId)}`); },
+    supports: (operation) => state.link?.supports(operation) ?? false,
+  });
+  const browser = window.createLanBrowser({
+    t, el, icon, call: (operation, params) => call(operation, params), errorText: (error) => errorText(error?.code), online: () => state.online,
+  });
+  const pluginPages = window.createLanPluginPages({
+    t, el, icon, call: (operation, params) => call(operation, params), fail, errorText: (error) => errorText(error?.code), online: () => state.online,
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+  });
+  const supports = (operation) => state.link?.supports(operation) ?? false;
+  const paged = {
+    t, supports, online: () => state.online, notify: (message) => notify(message),
+    call: (operation, params) => call(operation, params), errorText: (error) => errorText(error?.code),
+  };
+  const changes = window.createLanChanges(paged);
+  const work = window.createLanWork(paged);
+  const taskPicker = window.createLanTaskPicker({
+    t, supports, call: (operation, params) => call(operation, params),
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    changed: () => render({ refresh: true }),
+  });
+  const sessionActions = window.createLanSessionActions({
+    changes: (sessionId, opener) => changes.open(sessionId, opener),
+    work: (sessionId, opener) => work.open(sessionId, opener),
+    plugins: (sessionId, opener) => pluginPages.choose(sessionId, opener),
+    browse: (sessionId, opener) => browser.open(sessionId, opener),
+    t, call: (operation, params) => call(operation, params), fail, loadAll,
+    notify: (message) => notify(message),
+    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    refresh: () => render({ refresh: true }),
+    supports: (operation) => state.link?.supports(operation) ?? false,
+    online: () => state.online,
+  });
   const rail = window.createLanRail({
+    notifications,
     t, temp: TEMP, home: "#/", search: "#/projects", archived: "#/archived",
     load: async () => {
-      const [projects, page] = await Promise.all([loadAll("/v1/projects?q="), api("GET", "/v1/sessions?q=")]);
+      const [projects, page] = await Promise.all([loadAll("project/catalog"), call("session/catalog", {})]);
       return { projects, sessions: page.items };
     },
     go: (hash) => go(hash),
@@ -266,16 +317,19 @@
     onSignOut: (opener) => openSheet(t("signOutConfirm"), [{ icon: "logout", label: t("signOut"), danger: true, run: signOut }], opener),
     menu: (kind, item, title, opener) => openSheet(title, organizeActions(kind, item), opener),
     device: () => state.me?.label ?? "",
+    canManage: () => state.link?.supports("setting/set") ?? false,
   });
   /** What a conversation opened from the new-conversation page does first: send its draft, choose a model or a reasoning level. */
   let handoff = null;
   let composerSubmit = null;
   const compose = window.createLanCompose({
-    t, state, temp: TEMP, enc, api, loadAll, newKey, fail,
+    t, state, temp: TEMP, call, loadAll, newKey, fail,
     show: (view, ...nodes) => show(view, ...nodes),
-    openSheet: (title, actions, opener) => openSheet(title, actions, opener),
+    presentSheet, closeSheet, trackPicker: () => pickerBack.open(),
     menuButton: () => menuButton(),
-    replaceRoute: (hash) => {
+    openDraft: (projectId) => {
+      const hash = `#/new/${enc(projectId)}`;
+      if (state.route.view !== "compose") return go(hash);
       history.replaceState(history.state, "", hash);
       state.route = parseRoute();
       void render();
@@ -289,13 +343,13 @@
     attachmentDraft,
     limits: window.LanAttachments.limits,
   });
-  const contextCard = window.createLanContextCard({ t, el, icon, api, enc });
+  const contextCard = window.createLanContextCard({ t, el, icon, call, review: (sessionId, opener) => changes.open(sessionId, opener) });
 
-  async function loadAll(path) {
+  async function loadAll(operation, params = {}) {
     const items = [];
     let cursor = null;
     for (let page = 0; page < 20; page += 1) {
-      const result = await api("GET", cursor ? `${path}&cursor=${enc(cursor)}` : path);
+      const result = await call(operation, cursor ? { ...params, cursor } : params);
       items.push(...result.items);
       cursor = result.nextCursor;
       if (!cursor) break;
@@ -330,6 +384,10 @@
     modelPicker.dismiss();
     rail.close(false);
     if (!sheet.hidden) closeSheet(false);
+    browser.close(false);
+    pluginPages.close(false);
+    changes.close(false);
+    work.close(false);
     contextCard.close(false);
     const prefill = takePairingCode();
     if (prefill && !state.me) {
@@ -346,54 +404,55 @@
   });
 
   // ---------- events ----------
-  function openEvents() {
+  async function openEvents() {
     closeEvents();
-    const source = new EventSource("/v1/events");
-    source.addEventListener("open", async () => {
-      try {
-        // Revalidate the credential and refresh the view
-        // when the browser reconnects with the same device credential.
-        const me = await api("GET", "/v1/me");
-        if (state.events !== source) return;
-        state.me = me;
-        setOffline(false);
+    const link = LanRacp.connect({
+      onState(connection) {
+        if (state.link !== link) return;
+        if (connection === "connected") {
+          setOffline(false);
+          void notifications.refresh();
+          scheduleRefresh();
+        } else if (connection !== "connecting") {
+          setOffline(true);
+          void checkSignedIn();
+        }
+      },
+      onChange(change) {
+        if (state.link !== link) return;
+        if (!change.sessionId && (!change.topic || change.topic === "notification")) void notifications.refresh();
+        if (change.topic === "notification") return;
+        rail.refresh();
+        if (state.route.view === "chat" && change.sessionId && change.sessionId !== state.route.sessionId) return;
         scheduleRefresh();
-      } catch (error) {
-        if (state.events === source) fail(error);
-      }
+      },
     });
-    source.addEventListener("revoked", () => {
-      if (state.events === source && state.passwordLogin) showPair();
-    });
-    source.addEventListener("error", () => {
-      if (state.events !== source) return;
-      setOffline(true);
-      if (state.passwordLogin && source.readyState === EventSource.CLOSED) void api("GET", "/v1/me").catch(fail);
-    });
-    source.addEventListener("change", (event) => {
-      let data = {};
-      try {
-        data = JSON.parse(event.data || "{}");
-      } catch {
-        data = {};
-      }
-      const route = state.route;
-      rail.refresh();
-      if (route.view === "chat" && data.sessionId && data.sessionId !== route.sessionId) return;
-      scheduleRefresh();
-    });
-    state.events = source;
+    state.link = link;
+    await link.open();
+  }
+  /** A closed socket says nothing about why; ask whether this device is still paired. */
+  async function checkSignedIn() {
+    const link = state.link;
+    try {
+      state.me = await http("GET", "/session");
+    } catch (error) {
+      if (state.link === link && error.code === "UNAUTHORIZED") showPair();
+    }
   }
   function closeEvents() {
-    state.events?.close();
-    state.events = null;
+    const link = state.link;
+    state.link = null;
+    void link?.close();
   }
   function scheduleRefresh() {
     rail.refresh();
     if (state.refreshTimer) return;
     state.refreshTimer = setTimeout(() => {
       state.refreshTimer = null;
-      render({ refresh: true });
+      // Starting over would discard the answer on its way: on a slow link a
+      // busy conversation, or the page just opened, would then never appear.
+      if (state.rendering) state.refreshAgain = true;
+      else render({ refresh: true, background: true });
     }, 250);
   }
   document.addEventListener("visibilitychange", () => {
@@ -402,27 +461,36 @@
 
   // ---------- sheet ----------
   let sheetReturn = null;
-  function presentSheet(title, children, opener) {
+  const pickerBack = window.LanPhone.pickerHistory(() => closeSheet());
+  const gestures = window.LanPhone.gestures({ rail, sheet, openSheet, copy: copyWithFeedback, t });
+  /** `menuFor` is the control a list of choices hangs from in a mouse-driven window. */
+  function presentSheet(title, children, opener, menuFor = null) {
     if (opener) sheetReturn = opener;
+    if (opener?.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
     document.getElementById("sheet-title").textContent = title;
     document.getElementById("sheet-actions").replaceChildren(...children);
     sheetPanel.style.translate = "";
     sheet.hidden = false;
+    // Measured in the menu's own size, then kept only if there is a control to hang from.
+    sheet.classList.add("menu");
+    return sheet.classList.toggle("menu", anchor(sheetPanel, menuFor));
   }
   function openSheet(title, actions, opener) {
     presentSheet(title, [
       ...actions.map((action) => el("button", {
         type: "button",
-        class: action.danger ? "danger" : "",
+        class: [action.danger ? "danger" : "", action.divided ? "divided" : ""].filter(Boolean).join(" "),
         "aria-current": action.current ? "true" : null,
         onclick: () => { closeSheet(false); action.run(); },
-      }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label })])),
+      }, [icon(action.icon), el("span", { class: "sheet-label", text: action.label }), action.current && action.icon !== "check" ? icon("check", "sm") : null])),
       el("button", { type: "button", class: "cancel", text: t("cancel"), onclick: () => closeSheet() }),
-    ], opener || document.activeElement);
-    document.querySelector("#sheet-actions button")?.focus();
+    ], opener || document.activeElement, actions.length > 1 ? opener : null);
+    (sheet.querySelector("#sheet-actions [aria-current]") ?? sheet.querySelector("#sheet-actions button"))?.focus();
   }
-  function closeSheet(restoreFocus = true) {
+  function closeSheet(restoreFocus = true, afterClose) {
     sheet.hidden = true;
+    if (sheetReturn?.hasAttribute("aria-expanded")) sheetReturn.setAttribute("aria-expanded", "false");
+    pickerBack.close(afterClose);
     if (!restoreFocus) return;
     if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
     sheetReturn = null;
@@ -457,11 +525,27 @@
   sheetPanel.addEventListener("touchend", endDrag);
   sheetPanel.addEventListener("touchcancel", endDrag);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) closeSheet(); });
+  // A menu moves with the arrow keys, and Tab stays inside the open sheet.
+  sheet.addEventListener("keydown", (event) => {
+    const controls = [...sheetPanel.querySelectorAll("button, input")].filter((node) => node.offsetParent && !node.disabled && node.tabIndex >= 0);
+    const at = controls.indexOf(document.activeElement);
+    const arrow = document.activeElement?.tagName === "INPUT" ? undefined
+      : { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: controls.length - 1 }[event.key];
+    const next = event.key === "Tab" ? at + (event.shiftKey ? -1 : 1) : arrow;
+    if (next === undefined || !controls.length) return;
+    event.preventDefault();
+    controls[(next + controls.length) % controls.length].focus();
+  });
+  // A menu belongs beside its control; a new window size moves that control.
+  window.addEventListener("resize", () => { if (sheet.classList.contains("menu") && !sheet.hidden) closeSheet(); });
+  /** Join groups of actions; each group after the first starts with a divider. */
+  const grouped = (...groups) => groups.filter((group) => group.length)
+    .flatMap((group, index) => group.map((action, place) => ({ ...action, divided: index > 0 && place === 0 })));
 
   function organize(kind, item, patch) {
     if (!state.online) return notify(errorText("NETWORK"));
-    const path = `/v1/${kind}/${enc(item.id)}/organize`;
-    return api("POST", path, { revision: item.revision, ...patch }, newKey())
+    const target = kind === "projects" ? ["project/organize", { projectId: item.id }] : ["session/organize", { sessionId: item.id }];
+    return call(target[0], { ...target[1], revision: item.revision, ...patch }, newKey())
       .then(() => render({ refresh: true }), (error) => { fail(error); render({ refresh: true }); });
   }
 
@@ -489,7 +573,7 @@
   async function restoreProject(projectId) {
     if (!state.online) return notify(errorText("NETWORK"));
     try {
-      const project = (await loadAll("/v1/projects?q=&archived=1")).find((item) => item.id === projectId);
+      const project = (await loadAll("project/catalog", { archived: true })).find((item) => item.id === projectId);
       if (project) await organize("projects", project, { archived: false });
       else await render({ refresh: true });
     } catch (error) {
@@ -502,7 +586,7 @@
     return [
       { icon: "pencil", label: t("rename"), run: () => openRename(kind, item, label) },
       { icon: item.pinned ? "unpin" : "pin", label: item.pinned ? t("unpin") : t("pin"), run: () => void organize(kind, item, { pinned: !item.pinned }) },
-      { icon: item.archived ? "restore" : "archive", label: item.archived ? t("restore") : t("archive"), danger: !item.archived, run: () => void organize(kind, item, { archived: !item.archived }) },
+      { icon: item.archived ? "restore" : "archive", label: item.archived ? t("restore") : t("archive"), run: () => void organize(kind, item, { archived: !item.archived }) },
     ];
   }
 
@@ -514,6 +598,11 @@
       el("span", { class: "meta-text", text: entry.text }),
     ]);
   }
+  /** A list repeats the scope on every row, so only its name is shown there. */
+  const rowScope = (session) => {
+    const scope = scopeMeta(session);
+    return scope && { text: scope.text, class: scope.class };
+  };
   function flags(item) {
     return [
       item.pinned ? { icon: "pin", text: t("pinned") } : null,
@@ -525,6 +614,7 @@
     if (status === "waiting") return { dot: "waiting", text: t("waiting") };
     return null;
   }
+  const modeMeta = ({ mode }) => (mode ? { text: t(`mode_${mode}`), class: "mode" } : null);
   function scopeMeta(session) {
     if (session.projectId === null) return { icon: "temporary", text: t("temporary"), class: "scope" };
     const label = session.projectLabel || state.projects.get(session.projectId);
@@ -567,8 +657,9 @@
   }, icon("more"));
 
   function searchField(key) {
+    const hint = t(key === "home" ? "searchHome" : "searchSessions");
     const search = el("input", {
-      id: "list-search", type: "search", placeholder: t("search"), "aria-label": t("search"),
+      id: "list-search", type: "search", placeholder: hint, "aria-label": hint,
       value: state.query[key], enterkeyhint: "search", autocomplete: "off",
     });
     const clear = el("button", {
@@ -613,14 +704,17 @@
   }
   function sessionRow(item, showScope) {
     const title = item.title || t("untitled");
-    return row({
+    const actions = organizeActions("sessions", item);
+    const entry = row({
       title,
-      meta: [sessionStatus(item.status), showScope ? scopeMeta(item) : null, ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
+      meta: [sessionStatus(item.status), showScope ? rowScope(item) : null, modeMeta(item), ...flags(item), item.readOnly ? { icon: "laptop", text: t("readOnly") } : null].filter(Boolean),
       time: when(item.updatedAt),
       onOpen: () => go(`#/s/${enc(item.id)}`),
-      actions: organizeActions("sessions", item),
+      actions,
       moreLabel: t("more", { name: title }),
     });
+    gestures.session(entry, () => openSheet(title, actions.slice(1), entry.querySelector(".row-more")));
+    return entry;
   }
   function projectRow(item) {
     return row({
@@ -644,18 +738,21 @@
 
   async function ensureProjectLabel(projectId) {
     if (projectId === TEMP || state.projects.has(projectId)) return;
-    const [active, archived] = await Promise.all([loadAll("/v1/projects?q="), loadAll("/v1/projects?q=&archived=1")]);
+    const [active, archived] = await Promise.all([loadAll("project/catalog"), loadAll("project/catalog", { archived: true })]);
     for (const item of [...active, ...archived]) state.projects.set(item.id, item.label);
   }
 
   // ---------- home ----------
   async function renderHome(token, archived) {
     const q = state.query.home.trim();
-    const flag = archived ? "&archived=1" : "";
+    const filter = { query: q, archived };
     const browsing = !archived && !q;
-    const [projects, sessions] = await Promise.all([
-      loadAll(`/v1/projects?q=${enc(q)}${flag}`),
-      browsing ? api("GET", "/v1/sessions?q=").then((page) => page.items) : loadAll(`/v1/sessions?q=${enc(q)}${flag}`),
+    const searching = q && !archived && state.link?.supports("session/search");
+    const [projects, sessions, found] = await Promise.all([
+      loadAll("project/catalog", filter),
+      browsing ? call("session/catalog", {}).then((page) => page.items) : loadAll("session/catalog", filter),
+      // Titles still answer when the full-text search cannot.
+      searching ? call("session/search", { query: q }).then((page) => page.items, () => []) : [],
     ]);
     if (token !== state.renderToken) return undefined;
     for (const item of projects) state.projects.set(item.id, item.label);
@@ -674,6 +771,15 @@
         el("ul", { class: "list" }, projectRows),
         browsing && !projects.length ? el("p", { class: "hint", text: t("noProjects") }) : null,
       ]));
+    }
+    const quoted = found.filter(({ matches }) => matches.length);
+    if (quoted.length) {
+      parts.push(section("section-messages", t("inMessages"), [el("ul", { class: "list" }, quoted.map(({ session, matches }) => row({
+        title: session.title || t("untitled"),
+        meta: [{ text: matches[0].snippet }],
+        time: when(session.updatedAt),
+        onOpen: () => go(`#/s/${enc(session.id)}`),
+      })))]));
     }
     if (!parts.length) parts.push(emptyState(archived ? t("noArchived") : t("noMatches"), archived ? "archive" : "search"));
 
@@ -694,7 +800,7 @@
     if (state.query.project !== projectId) Object.assign(state.query, { sessions: "", project: projectId });
     const q = state.query.sessions.trim();
     const [items] = await Promise.all([
-      loadAll(`/v1/sessions?projectId=${enc(projectId)}&q=${enc(q)}${archived ? "&archived=1" : ""}`),
+      loadAll("session/catalog", { projectId, query: q, archived }),
       ensureProjectLabel(projectId),
     ]);
     if (token !== state.renderToken) return undefined;
@@ -721,20 +827,31 @@
     const role = roleLabel[item.role] ? item.role : "assistant";
     const classes = ["msg", role, extraClass].filter(Boolean).join(" ");
     const label = el("span", { class: "sr-only", text: `${t(roleLabel[role])}: ` });
-    const files = attachmentChips(item.attachments, t);
-    if (role === "assistant") return el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files]);
-    if (role === "tool") return el("div", { class: classes }, [label, icon("tool", "sm"), el("span", { text: item.text })]);
-    return el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    const files = attachmentGallery(item.attachments, t, media);
+    if (role === "tool") {
+      return el("div", { class: item.failed ? `${classes} failed` : classes }, [
+        label, icon("tool", "sm"), el("span", { class: "tool-name", text: item.text }),
+        item.summary ? el("code", { class: "tool-summary", text: item.summary }) : null,
+        item.failed ? el("span", { class: "tool-failed", text: t("stepFailed") }) : null,
+      ]);
+    }
+    const node = role === "assistant"
+      ? el("div", { class: `${classes} md` }, [label, window.LanMarkdown.render(item.text, markdownOptions), files])
+      : el("div", { class: classes }, [label, document.createTextNode(item.text), files]);
+    return extraClass ? node : gestures.message(node, item);
   }
-  /** Consecutive tool calls fold into one quiet step summary. */
+  /** Count operations, not the progress notes interleaved with them. */
   function steps(run, open) {
     if (run.length === 1) return message(run[0]);
-    const names = [...new Set(run.map((item) => item.text).filter(Boolean))];
+    const tools = run.filter((item) => item.role === "tool");
+    const failed = tools.filter((item) => item.failed).length;
+    const names = [...new Set(tools.map((item) => item.text).filter(Boolean))];
     const details = el("details", { class: "steps", open: open.has(run[0].id) }, [
       el("summary", {}, [
         icon("tool", "sm"),
-        el("span", { class: "steps-count", text: t("steps", { count: run.length }) }),
+        el("span", { class: "steps-count", text: tools.length === 1 ? t("oneStep") : t("steps", { count: tools.length }) }),
         el("span", { class: "steps-names", text: names.join(", ") }),
+        failed ? el("span", { class: "tool-failed", text: t("stepsFailed", { count: failed }) }) : null,
         icon("chevron", "sm"),
       ]),
       el("div", { class: "steps-list" }, run.map((item) => message(item))),
@@ -751,18 +868,50 @@
 
   function transcript(items, open, running, mark) {
     const nodes = [];
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      if (item.role === "tool") {
-        const run = [item];
-        while (items[i + 1]?.role === "tool") run.push(items[++i]);
-        nodes.push(mark(steps(run, open), `tool:${run[0].id}`));
+    for (let i = 0; i < items.length;) {
+      if (items[i].role === "user") {
+        const user = items[i++];
+        nodes.push(mark(message(user), user.id, user));
         continue;
       }
-      nodes.push(mark(message(item), item.id, item));
-      // Copy sits under the last answer of each exchange.
-      const next = items.slice(i + 1).find((candidate) => candidate.role !== "tool");
-      if (item.role === "assistant" && item.text && (next ? next.role === "user" : !running)) nodes.push(mark(copyButton(item.text), `copy:${item.id}`));
+      // Only fold through a tool followed by another assistant message.
+      // Keep the latest update and any unfinished work visible, even on interruption.
+      let end = i;
+      let lastTool = -1;
+      let foldThrough = -1;
+      let answer;
+      while (end < items.length && items[end].role !== "user") {
+        const item = items[end];
+        if (item.role === "tool") lastTool = end;
+        else {
+          foldThrough = lastTool;
+          answer = item;
+        }
+        end += 1;
+      }
+      const turnStart = i;
+      const appendSteps = (until) => {
+        nodes.push(mark(steps(items.slice(i, until), open), `tool:${items[i].id}`));
+        i = until;
+      };
+      if (foldThrough >= i) appendSteps(foldThrough + 1);
+      while (i < end) {
+        const item = items[i];
+        if (item.role === "tool") appendSteps(end);
+        else {
+          nodes.push(mark(message(item), item.id, item));
+          i += 1;
+        }
+      }
+      const generated = items
+        .slice(turnStart, end)
+        .filter((item) => item.role === "tool" && item.attachments?.length)
+        .flatMap((item) => item.attachments.filter((att) => att.kind === "image" && att.ref));
+      if (generated.length) {
+        const strip = attachmentGallery(generated, t, media);
+        if (strip) nodes.push(mark(el("div", { class: "msg-gallery" }, strip), `gallery:${items[turnStart].id}`));
+      }
+      if (answer?.text && (end < items.length || !running)) nodes.push(mark(copyButton(answer.text), `copy:${answer.id}`));
     }
     return nodes;
   }
@@ -799,45 +948,21 @@
     return left;
   }
 
-  const freshChat = () => ({ older: [], olderCursor: undefined, phase: null, open: new Set(), items: [], keys: null, pendingTexts: new Set(), hadLive: false });
+  const freshChat = () => ({ older: [], olderCursor: undefined, phase: null, open: new Set(), items: [], keys: null, pendingTexts: new Set(), hadLive: false, painted: null });
   const chatState = { sessionId: null, ...freshChat() };
-  const phaseText = { running: "running", "waiting-tool": "approvalNeeded", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
-  const approving = new Set();
-  function toolApprovalCard(sessionId, { requestId, turnId, toolName }) {
-    const route = state.route;
-    const stillOnPage = () => state.me && state.route === route;
-    const busy = approving.has(requestId);
-    const heading = `approval-title-${requestId}`;
-    const summary = `approval-summary-${requestId}`;
-    async function decide(event, decision) {
-      if (!event.currentTarget.isConnected || !stillOnPage() || !state.online || approving.has(requestId)) return;
-      approving.add(requestId);
-      card.setAttribute("aria-busy", "true");
-      for (const button of card.querySelectorAll("button")) button.disabled = true;
-      try {
-        await api("POST", `/v1/sessions/${enc(sessionId)}/tool-approvals/${enc(requestId)}`, { turnId, decision }, newKey());
-        if (stillOnPage()) notify(t(decision === "deny" ? "approvalDenied" : "approvalAllowed"));
-      } catch (error) {
-        if (stillOnPage()) fail(error);
-      } finally {
-        approving.delete(requestId);
-        if (stillOnPage()) await render({ refresh: true });
-      }
-    }
-    const button = (decision, label, className) => el("button", {
-      id: `approval-${decision}-${requestId}`, type: "button", class: className, text: t(label),
-      disabled: !state.online || busy, "data-mutation": true, "data-approval": requestId,
-      onclick: (event) => void decide(event, decision),
-    });
-    const card = el("section", { class: "notice approval-card", "aria-labelledby": heading, "aria-describedby": summary, "aria-busy": busy ? "true" : null }, [
-      el("div", { class: "approval-copy" }, [
-        el("h2", { id: heading, text: t("approvalNeeded") }),
-        el("p", { id: summary, text: `${t(`approvalTool${toolName}`)} · ${t("approvalDetailsOnDesktop")}` }),
-      ]),
-      el("div", { class: "approval-actions" }, [button("deny", "approvalDeny", "secondary"), button("allow-once", "approvalAllowOnce", "primary")]),
-    ]);
-    return card;
-  }
+  const phaseText = { running: "running", "waiting-tool": "approvalNeeded", "waiting-answer": "questionTitle", "waiting-approval": "waitingApproval", "waiting-input": "waitingInput", idle: "replyDone" };
+  const decisions = window.createLanDecisions({
+    t, newKey, fail, notify: (message) => notify(message), online: () => state.online,
+    call: (operation, params) => call(operation, params),
+    stale: () => new ApiError(409, "TOOL_APPROVAL_STALE"),
+    refresh: () => render({ refresh: true }),
+    /** Whether the page still shows what it showed when asked. */
+    current: () => {
+      const route = state.route;
+      return () => Boolean(state.me) && state.route === route;
+    },
+    markdown: (text) => window.LanMarkdown.render(text, markdownOptions),
+  });
   const nearBottom = () => {
     const scroller = document.scrollingElement;
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
@@ -847,10 +972,14 @@
     if (jump) jump.hidden = nearBottom();
   }
 
-  async function renderChat(token, sessionId, refresh) {
+  async function renderChat(token, sessionId, { refresh = false, background = false }) {
     if (chatState.sessionId !== sessionId) Object.assign(chatState, { sessionId, ...freshChat() });
-    const conversation = await api("GET", `/v1/sessions/${enc(sessionId)}`);
+    state.link?.watch(sessionId);
+    const conversation = await call("session/conversation", { sessionId });
     if (token !== state.renderToken) return undefined;
+    // Most notices change nothing shown here; leave the page and its scrolling alone.
+    const received = JSON.stringify(conversation);
+    if (background && received === chatState.painted && !state.pending.has(sessionId) && app.dataset.view === `chat:${sessionId}`) return false;
     const { session } = conversation;
     if (session.projectId && session.projectLabel) state.projects.set(session.projectId, session.projectLabel);
     const nextCursor = chatState.olderCursor === undefined ? conversation.messages.nextCursor : chatState.olderCursor;
@@ -866,6 +995,7 @@
     }
     chatState.items = items;
     const pending = reconcilePending(sessionId, items, conversation.queue);
+    chatState.painted = pending.length ? null : received;
     const running = Boolean(conversation.activeTurnId);
 
     const messages = el("div", { class: "messages" });
@@ -880,7 +1010,7 @@
         onclick: async () => {
           try {
             const before = scroller.scrollHeight;
-            const page = await api("GET", `/v1/sessions/${enc(sessionId)}/history?cursor=${enc(nextCursor)}`);
+            const page = await call("session/transcript", { sessionId, cursor: nextCursor });
             if (!stillOnPage()) return;
             chatState.older = [...page.items, ...chatState.older];
             chatState.olderCursor = page.nextCursor;
@@ -910,23 +1040,27 @@
       messages.append(mark(el("div", { class: "working" }, el("span", { class: "shimmer", text: t("working") })), "working"));
     }
     Object.assign(chatState, { keys, pendingTexts: new Set(pending.map((entry) => entry.text)), hadLive: Boolean(conversation.liveText) });
+    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!items.length && !pending.length && !conversation.liveText && !running) {
       messages.append(el("div", { class: "chat-empty" }, [
-        icon(session.projectId ? "folder" : "temporary", "lg"),
-        el("p", { class: "chat-empty-title", text: session.projectId ? session.projectLabel || state.projects.get(session.projectId) || "" : t("temporary") }),
-        conversation.modelLabel ? el("p", { class: "chat-empty-sub", text: conversation.modelLabel }) : null,
+        el("span", { class: "mascot", "aria-hidden": "true" }),
+        el("p", { class: "chat-empty-title" }, compose.greeting({
+          projectId: session.projectId ?? TEMP, label: session.projectLabel || state.projects.get(session.projectId) || t("projects"), editable: canChat,
+        })),
       ]));
     }
 
     // Announce actionable state changes, not every streamed token.
-    const phase = conversation.toolApproval ? "waiting-tool" : conversation.waiting ? `waiting-${conversation.waiting}` : running ? "running" : "idle";
+    const phase = conversation.toolApproval || conversation.proposal || conversation.confirmation ? "waiting-tool" : conversation.input ? "waiting-answer" : conversation.waiting ? `waiting-${conversation.waiting}` : running ? "running" : "idle";
     if (chatState.phase && chatState.phase !== phase) announce(t(phaseText[phase]));
     chatState.phase = phase;
 
     const notices = [];
-    if (conversation.toolApproval) notices.push(toolApprovalCard(sessionId, conversation.toolApproval));
+    const restoreDecision = decisions.hold();
+    const decision = decisions.card(conversation);
+    if (decision) notices.push(decision);
     else if (conversation.waiting === "approval") notices.push(notice({ dot: "waiting", text: t("waitingApproval") }));
-    if (conversation.waiting === "input") notices.push(notice({ dot: "waiting", text: t("waitingInput") }));
+    else if (conversation.waiting === "input") notices.push(notice({ dot: "waiting", text: t("waitingInput") }));
     // Name the record that must be restored; a parent archive is not the
     // session's own flag, and restoring the project leaves that flag alone.
     if (session.projectArchived) {
@@ -935,7 +1069,7 @@
     if (session.archived) {
       notices.push(notice({ icon: "archive", text: t("archivedSession"), action: { label: t("restore"), run: () => void organize("sessions", session, { archived: false }) } }));
     }
-    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t(session.readOnlyReason === "ptc" ? "readOnlyPtc" : "readOnlySession") }));
+    if (session.readOnly) notices.push(notice({ icon: "laptop", text: t("readOnlySession") }));
 
     const queue = conversation.queue.length
       ? el("div", { class: "queue" }, conversation.queue.map((entry) => el("div", { class: "queue-item" }, [
@@ -945,12 +1079,11 @@
             type: "button",
             class: "icon-btn",
             "aria-label": t("cancelQueued"),
-            onclick: () => api("POST", `/v1/turns/${enc(entry.id)}:cancel`, { sessionId }, newKey()).then(() => render({ refresh: true }), fail),
+            onclick: () => call("turn/cancel", { turnId: entry.id }).then(() => render({ refresh: true }), fail),
           }, icon("close", "sm")),
         ])))
       : null;
 
-    const canChat = !session.readOnly && !session.archived && !session.projectArchived;
     if (!conversation.canSelectModel || !canChat) modelPicker.dismiss();
     if (!canChat) {
       state.syncComposer = null;
@@ -963,10 +1096,11 @@
       menu: true,
       subtitle: [
         scopeMeta(session),
+        modeMeta(session),
         !conversation.canSelectModel && conversation.modelLabel ? { text: conversation.modelLabel, class: "model" } : null,
         sessionStatus(conversation.waiting ? "waiting" : running ? "running" : session.status),
       ].filter(Boolean),
-      actions: [contextCard.button(sessionId), moreButton(title, organizeActions("sessions", session))],
+      actions: [contextCard.button(sessionId), moreButton(title, grouped(...sessionActions(session), organizeActions("sessions", session)))],
     });
     const jump = el("button", {
       id: "jump-latest",
@@ -978,6 +1112,7 @@
     }, icon("down", "sm"));
     const dock = el("div", { class: "chat-dock" }, [jump, ...notices, queue, composer]);
     const changed = show(`chat:${sessionId}`, head, messages, dock);
+    restoreDecision();
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
     syncJump();
     contextCard.chatRendered(sessionId);
@@ -991,15 +1126,18 @@
         const trigger = document.getElementById("thinking-trigger");
         if (trigger) trigger.click();
         else if (conversation.canSelectModel) notify(t("thinkingFixed"));
-      } else document.getElementById("model-trigger")?.click();
+      } else document.getElementById(action === "task" ? "task-trigger" : "model-trigger")?.click();
     }
     return changed;
   }
 
   function buildComposer(sessionId, conversation) {
     const running = Boolean(conversation.activeTurnId);
+    // A decision that is still open holds new messages back like a reply does.
+    const queues = running || Boolean(conversation.waiting);
     const modelTrigger = conversation.canSelectModel ? modelPicker.trigger(sessionId, conversation.modelLabel) : null;
     const thinkingTrigger = conversation.canSelectModel ? thinkingPicker.trigger(sessionId, conversation.thinking) : null;
+    const taskTrigger = taskPicker.trigger(sessionId, conversation.session);
     const saving = () => modelPicker.isSaving(sessionId) || thinkingPicker.isSaving(sessionId);
     const route = state.route;
     const deviceId = state.me?.access.deviceId;
@@ -1010,13 +1148,13 @@
     const uploadStatus = el("p", { class: "upload-status", role: "status", text: t("uploadingAttachments"), hidden: true });
     const input = el("textarea", {
       id: "composer-input", rows: "1", "aria-label": t("composer"),
-      placeholder: running ? t("composerFollowUp") : t("composer"), enterkeyhint: "send", autocapitalize: "sentences",
+      placeholder: queues ? t("composerFollowUp") : taskPicker.placeholder(sessionId) ?? t("composer"), enterkeyhint: window.LanKit.enterHint(), autocapitalize: "sentences",
     });
     input.value = state.drafts.get(sessionId) || "";
     const send = el("button", {
       type: "button",
       class: "primary send",
-      "aria-label": running ? t("queueMessage") : t("send"),
+      "aria-label": queues ? t("queueMessage") : t("send"),
       onclick: () => void submit(),
     }, icon("send"));
     const stop = running
@@ -1024,7 +1162,7 @@
           type: "button",
           class: "stop",
           "aria-label": t("stop"),
-          onclick: () => api("POST", `/v1/turns/${enc(conversation.activeTurnId)}:interrupt`, { sessionId }, newKey()).then(() => render({ refresh: true }), fail),
+          onclick: () => call("turn/interrupt", { turnId: conversation.activeTurnId }).then(() => render({ refresh: true }), fail),
         }, icon("stop"))
       : null;
     // Show Send or Queue for either text or files; Stop stays available while running.
@@ -1036,6 +1174,7 @@
       send.disabled = state.sending || savingModel || !hasDraft || !state.online || (haveFiles && !limits);
       files.sync(!state.online || state.sending, state.sending);
       uploadStatus.hidden = state.uploadingSession !== sessionId;
+      if (taskTrigger) taskTrigger.disabled = queues || state.sending || !state.online;
       if (modelTrigger) {
         const busy = running || conversation.waiting || conversation.queue.length || state.sending;
         const restriction = !state.online ? "NETWORK" : busy ? "MODEL_BUSY" : null;
@@ -1059,7 +1198,7 @@
       const text = input.value.trim();
       const selected = attachmentDraft.list(sessionId);
       if (!sameChat() || (!text && !selected.length) || state.sending || saving() || !state.online || (selected.length && !limits)) return;
-      const attempt = selected.length ? attachmentDraft.attempt(sessionId, text, selected, running) : null;
+      const attempt = selected.length ? attachmentDraft.attempt(sessionId, text, selected, queues) : null;
       state.sending = true;
       state.uploadingSession = attempt ? sessionId : null;
       // Show the message at once; the Host record replaces it when it lands.
@@ -1076,8 +1215,9 @@
       chatState.keys?.add(`pending:${entry.messageId || text}`);
       document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;
       try {
-        const result = await api("POST", `/v1/sessions/${enc(sessionId)}/turns`,
-          attempt ? attachmentBody(attempt) : { text, queue: running }, attempt?.key ?? newKey());
+        const task = queues ? {} : await taskPicker.begin(sessionId);
+        const result = await sendTurn(sessionId, { ...(attempt ?? { text, queue: queues, key: newKey() }), ...task });
+        taskPicker.sent(sessionId);
         entry.turnId = result?.id;
         if (attempt && sameDevice()) attachmentDraft.forget(sessionId);
         entry.acked = Date.now();
@@ -1109,13 +1249,14 @@
     setTimeout(fit, 0);
     sync();
     const withFileControls = Boolean(limits || attachmentDraft.list(sessionId).length);
-    return el("div", { class: modelTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
+    return el("div", { class: modelTrigger || taskTrigger || withFileControls ? "composer has-model-picker" : "composer" }, [
       withFileControls ? files.tray : null, input, uploadStatus,
-      modelTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger]) : null,
+      modelTrigger || taskTrigger ? el("div", { class: "composer-pickers" }, [modelTrigger, thinkingTrigger, taskTrigger]) : null,
       el("div", { class: "actions" }, [files.add, stop, send]),
     ]);
   }
 
+  const desk = window.matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)");
   async function render(options = {}) {
     if (!state.me) return;
     const token = ++state.renderToken;
@@ -1127,20 +1268,25 @@
     const skeletonTimer = options.refresh || app.dataset.view === key ? null : setTimeout(() => {
       if (token === state.renderToken) show("loading", skeleton(route));
     }, 160);
+    state.rendering += 1;
     try {
       let changed;
       if (route.view === "compose") changed = await compose.render(token, route.projectId);
       else if (route.view === "home") changed = await renderHome(token, route.archived);
       else if (route.view === "sessions") changed = await renderSessions(token, route.projectId, route.archived);
-      else changed = await renderChat(token, route.sessionId, options.refresh === true);
+      else changed = await renderChat(token, route.sessionId, options);
       if (changed === undefined) return;
       rail.mark(routeKey(location.hash));
       if (route.view !== "chat" && !options.refresh) {
         const saved = options.restoreScroll ? state.scroll.get(routeKey(location.hash)) : undefined;
         window.scrollTo(0, saved ?? 0);
       }
-      // Move screen-reader focus to the new page title, never into a field.
+      // Move screen-reader focus to the new page title; a field would open a phone's keyboard.
       if (changed) document.getElementById("view-title")?.focus({ preventScroll: true });
+      // Beside a keyboard the page's one field is ready to type in. A live refresh
+      // may be what first shows a page, but never takes focus on one already shown.
+      const field = sheet.hidden && desk.matches && (route.view === "compose" ? "compose-input" : route.view === "home" && !route.archived ? "list-search" : "");
+      if (field && (changed || (!options.refresh && document.activeElement === document.body))) document.getElementById(field)?.focus({ preventScroll: true });
       syncScrolled();
     } catch (error) {
       if (token !== state.renderToken) return;
@@ -1152,6 +1298,11 @@
       fail(error);
     } finally {
       clearTimeout(skeletonTimer);
+      state.rendering -= 1;
+      if (!state.rendering && state.refreshAgain) {
+        state.refreshAgain = false;
+        scheduleRefresh();
+      }
     }
   }
 
@@ -1162,8 +1313,9 @@
       : el("button", { type: "button", class: "icon-btn back", "aria-label": t("back"), onclick: () => back("#/") }, icon("back"));
     const parts = route.view === "compose"
       ? [
-          el("div", { class: "header" }, [backButton, el("div", { class: "header-title center" }, [block("heading"), block("sub")])]),
+          el("div", { class: "header compose-bar" }, backButton),
           el("div", { class: "compose-hero" }, [block("avatar"), block("title-lg")]),
+          el("div", { class: "chat-dock compose-dock" }, block("composer-shape")),
         ]
       : route.view === "chat"
       ? [
@@ -1187,6 +1339,13 @@
     return value;
   }
 
+  /** A name Desktop's device list can tell apart; iPadOS calls itself a Mac. */
+  function deviceName() {
+    const found = /iPhone|iPad|Android|Macintosh|Windows|Linux/.exec(navigator.userAgent)?.[0];
+    if (found !== "Macintosh") return found ?? "Browser";
+    return navigator.maxTouchPoints > 1 ? "iPad" : "Mac";
+  }
+
   function showPair(message, prefill = "") {
     state.me = null;
     state.renderToken++;
@@ -1198,12 +1357,14 @@
       state.composeProject = null;
       state.query = { home: "", sessions: "", project: null };
       handoff = null;
-      closeSheet(false);
-      document.getElementById("sheet-actions").replaceChildren();
-      document.getElementById("sheet-title").textContent = "";
     }
+    closeSheet(false);
+    sheetReturn = null;
+    document.getElementById("sheet-actions").replaceChildren();
+    document.getElementById("sheet-title").textContent = "";
     rail.disable();
     attachmentDraft.clear();
+    media.clear();
     modelPicker.dismiss();
     contextCard.close(false);
     closeEvents();
@@ -1220,7 +1381,7 @@
       id: "pair-code", class: "code", inputmode: "numeric", autocomplete: "one-time-code",
       maxlength: "32", required: true, value: prefill, placeholder: "000000", "aria-describedby": "pair-status",
     });
-    const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || "Browser" });
+    const label = el("input", { id: "pair-label", maxlength: "60", autocomplete: "off", value: deviceName() });
     const status = el("p", { id: "pair-status", class: "pair-status", role: "status", text: message || "" });
     const submit = el("button", { type: "submit", class: "primary", text: t(password ? "signIn" : "pairSubmit") });
     const form = el("form", { class: "pair" }, [
@@ -1244,7 +1405,7 @@
       submit.disabled = true;
       status.textContent = t("pairConnecting");
       try {
-        const result = await api("POST", password ? "/login" : "/pair", {
+        const result = await http("POST", password ? "/login" : "/pair", {
           [password ? "password" : "code"]: value, label: label.value.trim(),
         });
         if (result?.state !== "paired") {
@@ -1266,7 +1427,7 @@
 
   async function signOut() {
     try {
-      await api("POST", "/v1/logout", {});
+      await http("POST", "/logout", {});
     } catch (error) {
       // A failed revocation must not look like a successful sign-out.
       fail(error);
@@ -1281,7 +1442,7 @@
 
   async function start(prefill = "", justPaired = false) {
     try {
-      state.me = await api("GET", "/v1/me");
+      state.me = await http("GET", "/session");
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "FAILED";
       const message = code === "UNAUTHORIZED" ? justPaired ? t(state.passwordLogin ? "loginCookieBlocked" : "pairCookieBlocked") : "" : errorText(code);
@@ -1290,7 +1451,8 @@
     }
     state.route = parseRoute();
     rail.enable();
-    openEvents();
+    // The first page waits for the socket; a failure keeps retrying behind the offline notice.
+    await openEvents().catch(() => setOffline(true));
     await render();
   }
 

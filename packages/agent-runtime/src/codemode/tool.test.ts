@@ -182,6 +182,28 @@ describe("codemode tool", () => {
     expect(max).toBe(1);
   });
 
+  it("hands scripts Host file results as objects with the raw file text", async () => {
+    const host = (name: string, result: unknown) => textTool(name, "parallel", async () =>
+      typeof result === "string" ? result : JSON.stringify(result, null, 2));
+    const window = { path: "a.log", tag: "1F2E", offset: 8, lineCount: 2, totalLines: 10, fileBytes: 90, truncated: false };
+    const { run } = harness([
+      host("Read", { ...window, content: "[a.log#1F2E]\n9:12:30 start\n10:[b.log#0000]" }),
+      host("Grep", "a hook replaced this result"),
+      host("Glob", { masked: true }),
+      host("Bash", { backgroundTaskId: "job-1", kind: "daemon" }),
+      host("plugin_report", { ok: true }),
+    ]);
+    const result = await run(`return [await tools.Read({}), await tools.Grep({}), await tools.Glob({}), await tools.Bash({}), await tools.plugin_report({}), await api("Read")];`);
+    const [read, grep, glob, bash, plugin, signature] = JSON.parse(text(result).split("Output:\n")[1] ?? "[]") as unknown[];
+    expect(read).toEqual({ ...window, content: "12:30 start\n[b.log#0000]\n" });
+    expect(bash).toEqual({ backgroundTaskId: "job-1", kind: "daemon" });
+    // Not the Host's result, or not a Host file tool: the text arrives unchanged.
+    expect(grep).toBe("a hook replaced this result");
+    expect(glob).toBe(JSON.stringify({ masked: true }, null, 2));
+    expect(plugin).toBe(JSON.stringify({ ok: true }, null, 2));
+    expect(signature).toContain("finalNewline?: false");
+  });
+
   it("rejects a failed call even when it carries structured content", async () => {
     const structured: AgentTool = {
       ...textTool("mcp_probe", "sequential", async () => "unused"),

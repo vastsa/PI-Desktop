@@ -406,6 +406,7 @@ Gold source: local Codex electron captures; latest row wins where rows conflict.
 | D346 | P0 international shell locales | **Amend D314: ship complete `de`, `es`, and `fr` shell catalogs with native names, resolving each regional variant to its base locale.** | Highest-value missing P0 coverage; the registry already scales. See ADR 0160, ADR 0183. |
 | D349 | Korean shell locale | **Amend D314: ship a complete `ko` shell and changelog catalog with native name 한국어, resolving `ko` and `ko-*` to it.** | Korean needs a distinct complete shell language. See ADR 0183, ADR 0185. |
 | D605 | Brazilian Portuguese (pt-BR) shell locale | **Amend D314: ship a complete `pt-BR` shell and changelog catalog named Português (Brasil), resolving `pt_BR` and regional `pt-*` to it.** | Brazilian users need a matching complete shell language. See ADR 0306, ADR 0160. |
+| D698 | Japanese shell locale | **Extend D314: use `ja` for the Japanese shell and in-app release notes, including `ja-JP` and `ja_JP`.** | [Japanese shell locale](../../adr/japanese-shell-locale.md) (#3344). |
 | D350 | Focus-aware native task notifications | **Amend D117 / ADR 0107: `notification/showNative` carries `kind` as `task` or `interactive`, and task banners stay suppressed while the main window is focused.** | Two notification kinds need different focus rules. See ADR 0187. |
 | D358 | Show provider retry causes in the active-turn status | **Amend ADR 0175: `AgentActivity.retrying` may carry bounded redacted error details, revealed on hover or focus without creating transcript error rows.** | Users need the retry cause in place. See ADR 0196. |
 | D359 | Summarize first-turn session titles with a main-owned one-shot *(superseded by D652)* | **Historical: the core once applied a first-prompt fallback, then ran `session/summarizeTitle` from Electron after `agent_end`. D652 removes both automatic title paths and moves optional generation to a standalone plugin.** | A truncated first prompt was a poor sidebar label, but title generation must not block the turn or expose credentials to the renderer. |
@@ -516,7 +517,7 @@ section mirrors only marketplace/catalog items still blocking nothing.
 |---|---|---|---|
 | D126 | Three-platform release delivery (lifts D010) | *(amended by D364 / D603)* **Tag builds publish every artifact the matrix produces to the GitHub Release: macOS dmg/zip (arm64), Windows NSIS x64, Linux AppImage + deb (x64), each with blockmaps and the platform's `latest*.yml` electron-updater feed. Publishing the feeds activates D120's in-app update lanes for Windows NSIS and Linux AppImage; macOS stays in notify-and-link mode until a signed channel is qualified. The NSIS artifact name is pinned space-free (`PI-Desktop-Setup-${version}.${ext}`) because GitHub asset URLs mangle spaces. D010's macOS-only scope is lifted per the baseline-bump rule (baseline `0.4.7`); the release pipeline itself was qualified end-to-end on v0.1.1-rc.1/v0.1.1.** | The pipeline builds and validates all three platforms on every tag anyway; keeping installers as expiring Actions artifacts (90-day retention) withheld them from users without adding safety. Publishing the update feeds is the point of shipping: platforms with in-app lanes update silently, and future platform regressions surface through real installs instead of unused artifacts. |
 | D364 | Windows portable exe without installer | *(superseded by D603)* **Amend D120 / D126 / ADR 0022: tag builds also publish a Windows portable executable that keeps notify-and-link updates and the existing data directory.** | Some environments whitelist only a single executable. See ADR 0197. |
-| D603 | Windows portable delivery uses a normal ZIP | *(amended by D628)* **Amend D364 / ADR 0197: the portable target becomes a user-extracted ZIP kept out of `latest.yml`, launched directly as `PI-Desktop.exe` with notify-and-link updates.** | The self-extracting wrapper triggered administrator prompts. See ADR 0197. |
+| D603 | Windows portable delivery | **Keep the extracted ZIP and the standalone EXE restored in `63d518dbb`. Both use notify-and-link updates by default and stay out of `latest.yml`.** | The ZIP avoids wrapper prompts; the EXE supports single-file distribution. See ADR 0197 and E2E-211. |
 | D260 | Release documentation is a version surface | **A stable version bump must update every version-bearing surface before the tag: the shipped-locale in-app changelog and its test list, every workspace `package.json` including `docs/package.json` (a third workspace root `scripts/release.mjs` previously skipped), the Cargo workspace version and `host-core` lockfile entry, `APP_VERSION`, and the `<major>.<minor>.x` release line stated in `README.md` and `README.zh-CN.md`. `scripts/check-release-docs.mjs` verifies all of them; `scripts/release.mjs` runs it after bumping and refuses to commit or tag while any surface disagrees, with `--skip-docs-check` reserved for deliberate non-release bumps. Extends D164.** | The in-app changelog gate alone left published documentation behind: the READMEs still advertised the `0.5.x` line at `0.10.8`, and `docs/package.json` sat at `0.5.8`. A tag is irreversible, so the check runs before the tag exists rather than as review etiquette. |
 | D371 | Explicit unsigned macOS first-launch helper | *(amended by D406, D443, and D634)* **Every macOS distribution no longer ships the executable `PI-Desktop-macOS-open.command` helper, so quarantine guidance lives only in the documentation.** | Quarantine blocked unsigned builds with misleading errors. See ADR 0204, ADR 0309. |
 | D443 | Canonical application ID and macOS codesign identifier | **Amend D141 / D371 / ADR 0204: the application ID is `net.aiuo.pi-desktop`, with a `.dev` variant for development, and no adhoc signing of the unsigned pack.** | The owner domain binds the application identity. See ADR 0278, ADR 0204. |
@@ -5541,9 +5542,10 @@ See ADR 0344.
   is already running or already staged keeps its state (#2725). A check that was
   in flight during the switch settles first, and the download it started is
   cancelled before the new check runs.
-- The discovery cost of *Beta* is one 404 per check: the release ships
-  `latest*.yml` for stable and prerelease tags alike, so the `beta` channel file
-  is absent and the GitHub provider falls back to the platform's `latest*.yml`.
+- *Beta* checks eligible stable and beta tags in Atom feed order. A 404 for
+  `beta*.yml` falls back to the same tag's `latest*.yml`, which both kinds of
+  release ship. Each unfinished tag can add two 404s to a single check before
+  the provider moves on to the next candidate (#3339).
 - See `docs/spec/04-ux/09-interaction-patterns.md` §1.9, ADR 0022, and
   E2E-067D.
 
@@ -5630,3 +5632,23 @@ See ADR 0344.
   error-banner retry) show a confirmation dialog naming the permanent loss
   before dispatching; Cancel leaves transcript and artifacts untouched.
 - See [ADR: Remove answer versions](../../adr/remove-answer-revisions.md).
+
+## 2026-12-29 — One RACP contract for every client (D696)
+
+- Amend D373, D374, D375 and D448: the WebUI, the native app and Desktop use
+  `RACP-WS` `1.1`, an additive version without profiles. Desktop becomes a Host.
+  The WebUI's private REST and SSE surface ends with its migration, and
+  `RACP-HTTP` is reserved.
+- New devices, including LAN browsers and public password sign-ins, receive
+  `owner` by default. Existing devices move to the nearest role until
+  upgraded on Desktop. The product owner accepted the plaintext LAN browser risk.
+- Provider secrets become writable by an `owner` and are never readable.
+- The 28 desktop-shell channels and 6 retired mode channels get no operation.
+- See [ADR: Unified control](../../adr/racp-unified-control.md).
+
+## 2026-12-29 — Noise channel for native clients (D697)
+
+- Native clients authenticate the Host by a key from the pairing QR code and send
+  their token only inside `Noise_NK`. There is no plaintext fallback. Rotating
+  the Host key revokes the devices paired through it.
+- See [ADR: Native secure channel](../../adr/racp-native-secure-channel.md).

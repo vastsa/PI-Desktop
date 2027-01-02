@@ -38,6 +38,8 @@ pub(super) struct ReadWindow {
     pub clipped_lines: usize,
     pub budget_capped: bool,
     pub has_more: bool,
+    /// The window ends with a last line that has no line ending.
+    pub open_end: bool,
 }
 
 pub(super) fn read_window(
@@ -93,6 +95,7 @@ pub(super) fn read_window(
     let Some(scan) = scan else { return Ok(None) };
     window.content = format!("{}\n{}", section_header(display, &scan.tag), window.content);
     window.has_more = window.line_count < scan.total.saturating_sub(offset);
+    window.open_end = scan.open_end && window.line_count > 0 && !window.has_more;
     window.total = scan.total;
     window.file_bytes = scan.bytes;
     window.tag = scan.tag;

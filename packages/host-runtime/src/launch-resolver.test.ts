@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { createHeadlessLaunchResolver, type HostProviderRecord } from "./launch-resolver.js";
+import { createHeadlessLaunchResolver, resolveProviderEndpoint, type HostProviderRecord } from "./launch-resolver.js";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -168,5 +168,80 @@ describe("createHeadlessLaunchResolver", () => {
     await expect(resolver.resolve("s1", {}, {})).rejects.toMatchObject({ errorCode: "MODEL_NOT_CONFIGURED" });
     const offline = createHeadlessLaunchResolver({ getHost: () => null, dataDir: "/data", log: () => undefined });
     await expect(offline.resolve("s1", {}, {})).rejects.toMatchObject({ errorCode: "HOST_UNAVAILABLE" });
+  });
+
+  it("strips pasted operation suffixes and infers wire style from endpoint profiles and vendor presets", async () => {
+    expect(resolveProviderEndpoint({ vendorKey: "custom", baseUrl: "http://127.0.0.1:9000/v1/chat/completions" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiStyle: "chat_completions",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "custom", baseUrl: "http://127.0.0.1:9000/v1/responses" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiStyle: "responses",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "anthropic", baseUrl: "http://127.0.0.1:9000/v1/messages" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiStyle: "anthropic_messages",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "anthropic", baseUrl: "http://127.0.0.1:9000" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000",
+      apiStyle: "anthropic_messages",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "anthropic" })).toEqual({
+      baseUrl: "https://api.anthropic.com",
+      apiStyle: "anthropic_messages",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "google" })).toEqual({
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      apiStyle: "google_generative_ai",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "custom", baseUrl: "http://127.0.0.1:9000/v1/models" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiStyle: "chat_completions",
+    });
+    expect(resolveProviderEndpoint({ vendorKey: "openai", baseUrl: "http://127.0.0.1:9000/v1", apiStyle: "chat_completions" })).toEqual({
+      baseUrl: "http://127.0.0.1:9000/v1",
+      apiStyle: "chat_completions",
+    });
+
+    const pasted: HostProviderRecord = {
+      id: "p-anthropic",
+      name: "Anthropic Proxy",
+      vendorKey: "anthropic",
+      baseUrl: "http://127.0.0.1:9000/v1/messages",
+      models: [{ id: "claude-test", contextWindow: 200_000, maxTokens: 8_192, thinkingLevels: ["off"], defaultThinkingLevel: null }],
+      authKind: "api_key",
+      hasSecret: true,
+      enabled: true,
+    };
+    const { host } = hostWith([pasted], { "p-anthropic": "sk-ant" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    const launch = await resolver.resolve("s1", {}, {});
+    expect(launch.sidecarParams.provider.baseUrl).toBe("http://127.0.0.1:9000/v1");
+    expect(launch.sidecarParams.provider.apiStyle).toBe("anthropic_messages");
+  });
+
+  it("skips unrunnable providers when falling back and recovers from a stale defaultModelId", async () => {
+    const oauthRow: HostProviderRecord = { ...provider, id: "p-oauth", name: "OAuth", authKind: "oauth", hasSecret: true };
+    const emptyRow: HostProviderRecord = { ...provider, id: "p-empty", name: "Empty", models: [], defaultModelId: undefined, hasSecret: true };
+    const missingKeyRow: HostProviderRecord = { ...provider, id: "p-nokey", name: "NoKey", hasSecret: false };
+    const readyRow: HostProviderRecord = {
+      ...provider,
+      id: "p-ready",
+      name: "Ready",
+      models: [{ id: "live-model", contextWindow: 128_000, maxTokens: 8_192, thinkingLevels: ["off"], defaultThinkingLevel: null }],
+      defaultModelId: "live-model",
+      hasSecret: true,
+    };
+    const { host } = hostWith([oauthRow, emptyRow, missingKeyRow, readyRow], { "p-ready": "sk-ready" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+
+    const fallbackLaunch = await resolver.resolve("s1", {}, { defaultProviderId: "p-oauth", defaultModelId: "gpt-a" });
+    expect(fallbackLaunch.providerId).toBe("p-ready");
+    expect(fallbackLaunch.modelId).toBe("live-model");
+
+    const staleDefaultLaunch = await resolver.resolve("s1", {}, { defaultProviderId: "p-ready", defaultModelId: "removed-model" });
+    expect(staleDefaultLaunch.providerId).toBe("p-ready");
+    expect(staleDefaultLaunch.modelId).toBe("live-model");
   });
 });

@@ -347,7 +347,7 @@ test("cards that carry switches write the real settings", async () => {
 });
 
 test("no locale exposes retired presentation or scheduling controls", async () => {
-  const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "pt-BR", "tr"];
+  const locales = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ja", "ko", "pt-BR", "tr"];
   for (const locale of locales) {
     const catalog = await read(`../../../packages/i18n/src/locales/${locale}/index.ts`);
     assert.doesNotMatch(catalog, /sidebarRecentSessionsFoldable|sidebarRunningRail|radialMenu|autoCollapseSettledGroups|smoothStreaming|transcriptDisplayModeFlat|scheduledTasksDesc/, locale);

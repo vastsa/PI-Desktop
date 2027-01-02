@@ -109,6 +109,11 @@ export class TurnQueue {
     return [...(this.bySession.get(sessionId) ?? [])];
   }
 
+  /** Sessions that currently hold queued turns. */
+  sessionIds(): string[] {
+    return [...this.bySession.keys()];
+  }
+
   size(sessionId: string): number {
     return this.bySession.get(sessionId)?.length ?? 0;
   }

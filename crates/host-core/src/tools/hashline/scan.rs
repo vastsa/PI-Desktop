@@ -14,6 +14,8 @@ pub(super) struct Scan {
     pub total: usize,
     pub snapshot: Option<String>,
     pub bytes: u64,
+    /// The last line has text but no line ending.
+    pub open_end: bool,
 }
 
 pub(super) fn file(
@@ -138,6 +140,7 @@ fn scan(
         total,
         snapshot,
         bytes,
+        open_end: open_line,
     }))
 }
 

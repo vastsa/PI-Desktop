@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer, request } from "node:http";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { dirname, join } from "node:path";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
@@ -53,14 +58,14 @@ class FakeUpdater extends EventEmitter {
   quitAndInstall() {}
 }
 
-function createController({ updater, settings = {}, persist = async () => {} }) {
+function createController({ updater, settings = {}, persist = async () => {}, platform = "darwin" }) {
   const logger = { app: () => {} };
   const sent = [];
   const controller = new AppUpdaterController({
     logger,
     send: (channel, payload) => sent.push({ channel, payload }),
     currentVersion: "0.16.0",
-    platform: "darwin",
+    platform,
     isPackaged: true,
     autoUpdater: updater,
     readUpdateSettings: async () => settings,
@@ -394,4 +399,108 @@ test("returning to automatic waits for cancellation cleanup before starting anot
   assert.deepEqual(updater.downloadStarts, ["0.16.1", "0.16.1"]);
   assert.equal(controller.getState().status, "downloading");
   assert.equal(updater.autoInstallOnAppQuit, true);
+});
+
+async function cancelStalledNsisDownload(t) {
+  const requireUpdater = createRequire(import.meta.resolve("electron-updater/package.json"));
+  const { NsisUpdater } = requireUpdater("./out/NsisUpdater.js");
+  const { CancellationError, HttpExecutor } = requireUpdater("builder-util-runtime");
+  const dir = await mkdtemp(join(tmpdir(), "updater-range-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Download the first block, copy the middle one, then stall the second range.
+  const payload = Buffer.from("new middle end");
+  const sha512 = createHash("sha512").update(payload).digest("base64");
+  const blockMap = (version) => gzipSync(JSON.stringify({
+    version: "2", files: [{
+      name: "file", offset: 0, sizes: [3, 8, 3], checksums: [version, "middle", `${version}-end`],
+    }],
+  }));
+  const stalled = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const ranges = [];
+  const server = createServer((req, res) => {
+    ranges.push(req.headers.range);
+    res.writeHead(206, { "Content-Length": 3 });
+    if (req.headers.range === "bytes=0-2") return res.end(payload.subarray(0, 3));
+    assert.equal(req.headers.range, "bytes=11-13");
+    if (ranges.length > 2) return res.end(payload.subarray(11));
+    res.once("close", closed.resolve);
+    res.write(payload.subarray(11, 12)); // Never send the next chunk.
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const appUpdateConfigPath = join(dir, "app-update.yml");
+  // Let the packaged GitHub provider select its own range strategy.
+  const [publish] = createRequire(import.meta.url)("../package.json").build.publish;
+  await writeFile(appUpdateConfigPath, JSON.stringify({ ...publish, updaterCacheDirName: "cache" }));
+  await mkdir(join(dir, "cache"));
+  await writeFile(join(dir, "cache", "installer.exe"), "old middle eof");
+  await writeFile(join(dir, "cache", "current.blockmap"), blockMap("old"));
+  const updater = new NsisUpdater(null, {
+    version: "0.16.0", isPackaged: true, userDataPath: dir, baseCachePath: dir,
+    appUpdateConfigPath, whenReady: async () => {}, onQuit() {},
+  });
+  updater.httpExecutor = Object.assign(new HttpExecutor(), {
+    async request({ path }) {
+      if (path.endsWith(".atom")) return '<feed><entry><link href="/tag/v0.16.1"/></entry></feed>';
+      if (path.endsWith("/latest")) return JSON.stringify({ tag_name: "v0.16.1" });
+      assert.match(path, /\/download\/v0\.16\.1\/latest.*\.yml$/);
+      return JSON.stringify({ version: "0.16.1", files: [{ url: "setup.exe", size: payload.length, sha512 }] });
+    },
+    downloadToBuffer: async () => blockMap("new"),
+    download: () => assert.fail("Cancellation must not fall back to a full download"),
+    createRequest: ({ headers, path }, callback) => request({
+      hostname: "127.0.0.1", port: server.address().port, headers, path,
+    }, (response) => {
+      callback(response);
+      if (headers.range === "bytes=11-13") response.once("data", stalled.resolve);
+    }),
+  });
+  const { controller } = createController({ updater, platform: "win32" });
+  t.after(() => controller.dispose());
+  assert.equal((await controller.check()).status, "downloading");
+  await stalled.promise;
+  const cancelled = Promise.all([
+    closed.promise, once(updater, "update-cancelled"), assert.rejects(updater.downloadPromise, CancellationError),
+  ]);
+  controller.setPreference("manual");
+  return { controller, updater, cancelled, ranges, payload, pending: join(dir, "cache", "pending") };
+}
+
+async function assertNsisRetry({ controller, updater, ranges, payload }) {
+  await updater.downloadPromise; // The block map is saved after update-downloaded.
+  assert.equal(controller.getState().status, "downloaded");
+  assert.equal(controller.getState().availableVersion, "0.16.1");
+  assert.deepEqual(ranges, ["bytes=0-2", "bytes=11-13", "bytes=0-2", "bytes=11-13"]);
+  assert.deepEqual(await readFile(updater.installerPath), payload);
+}
+
+test("Automatic rechecks and retries a stalled GitHub NSIS download after Manual", { timeout: 10_000 }, async (t) => {
+  const fixture = await cancelStalledNsisDownload(t);
+  const { controller, updater, cancelled } = fixture;
+  const recheck = once(updater, "checking-for-update");
+  const downloaded = once(updater, "update-downloaded");
+  controller.setPreference("automatic");
+  await Promise.all([cancelled, recheck, downloaded]);
+  await assertNsisRetry(fixture);
+});
+
+test("explicit download retries a cancelled GitHub NSIS release without automatic download", { timeout: 10_000 }, async (t) => {
+  const fixture = await cancelStalledNsisDownload(t);
+  const { controller, updater, cancelled, pending } = fixture;
+  await cancelled;
+  assert.deepEqual(await readdir(pending), []);
+  // Dismiss the available version so the preference change only checks for it.
+  await controller.dismiss();
+  const available = once(updater, "update-available");
+  controller.setPreference("automatic");
+  await available;
+  assert.equal(controller.getState().status, "available");
+  assert.equal(updater.autoDownload, false);
+  await controller.download();
+  await assertNsisRetry(fixture);
 });

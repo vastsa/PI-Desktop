@@ -1,10 +1,11 @@
-// Issue #2173: real provider transport -> Task -> redundant TaskWait/TaskStop selectors.
+// Real provider transport -> Task -> scheduler report and targeted TaskStop.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DesktopAgentRuntime } from "../packages/agent-runtime/dist/runtime.js";
+import { SubagentScheduler } from "../packages/agent-runtime/dist/subagent-scheduler.js";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { createSession, configureSession, beginTurn, endTurn } from "./e2e/session.mjs";
 
@@ -15,6 +16,8 @@ const workspace = join(scratch, "workspace");
 await mkdir(workspace);
 const host = new Host(resolveHostBinary(), join(scratch, "data"), { quiet: true });
 const delegateStarted = Promise.withResolvers();
+const deliveryReady = Promise.withResolvers();
+const subagentScheduler = new SubagentScheduler({ onDeliveriesReady: deliveryReady.resolve });
 let runtime, turnId, fixtureFailure, job;
 let round = 0;
 const events = [];
@@ -47,36 +50,35 @@ const server = createServer(async (req, res) => {
       case 0:
         name = "Task"; args = { agent: "selector-fixture", task: "Return a selector report." };
         break;
-      case 1:
-        job = jobReference(body, "call-1");
-        assert.equal(job.kind, "delegation");
-        name = "TaskWait"; args = {
-          job, delegationIds: [job.id], mode: "all", minCompleted: 1, timeoutSeconds: 180,
-        };
+      case 1: {
+        const completed = jobReference(body, "call-1");
+        assert.equal(completed.kind, "delegation");
+        const sessionId = await deliveryReady.promise;
+        const reports = subagentScheduler.claimDeliveries(sessionId);
+        assert.equal(reports.length, 1);
+        assert.equal(reports[0].delegationId, completed.id);
+        assert.equal(reports[0].status, "completed");
+        assert.equal(reports[0].report, "Selector delegate report.");
+        subagentScheduler.ackDeliveries(sessionId, [completed.id]);
+        assert.deepEqual(subagentScheduler.claimDeliveries(sessionId), []);
+        name = "TaskList"; args = {};
         break;
+      }
       case 2:
-        assert(toolResult(body, "call-2").includes("Selector delegate report."));
-        name = "TaskWait"; args = {
-          job, delegationIds: [], mode: "any", minCompleted: 2, timeoutSeconds: 600,
-        };
-        break;
-      case 3:
-        assert(toolResult(body, "call-3").includes("Selector delegate report."));
+        assert(toolResult(body, "call-2").includes(jobReference(body, "call-1").id));
         name = "Task"; args = { agent: "selector-fixture", task: "selector-stop: wait for cancellation." };
         break;
-      case 4:
-        job = jobReference(body, "call-4");
+      case 3:
+        job = jobReference(body, "call-3");
         await delegateStarted.promise;
-        name = "TaskStop"; args = { job, delegationIds: [job.id] };
+        name = "TaskStop"; args = { delegationIds: [job.id] };
+        break;
+      case 4:
+        assert.match(toolResult(body, "call-4"), /stopped 1 subagent/i);
+        name = "TaskList"; args = {};
         break;
       case 5:
-        assert.match(toolResult(body, "call-5"), /stopped 1 subagent/i);
-        name = "TaskWait"; args = {
-          job, delegationIds: [], mode: "all", minCompleted: 1, timeoutSeconds: 180,
-        };
-        break;
-      case 6:
-        assert(toolResult(body, "call-6").includes("stopped"));
+        assert(toolResult(body, "call-5").split("\n").some(line => line.includes(job.id) && line.includes("stopped")));
         break;
       default: throw new Error("Unexpected provider round");
     }
@@ -119,22 +121,23 @@ try {
       supportsReasoning: false, supportedThinkingLevels: ["off"],
     },
     commandShell, thinkingLevel: "off",
+    subagentScheduler,
     subagents: [{
       name: "selector-fixture", description: "Exercise explicit delegation job controls.",
       prompt: "selector-delegate-fixture", tools: ["Read"], source: "builtin",
     }],
     onEvent: envelope => events.push(envelope.event),
   });
-  await runtime.prompt("Start, wait for and stop the selector fixtures.", "selector-user", turnId);
+  await runtime.prompt("Start, inspect and stop the selector fixtures.", "selector-user", turnId);
   if (fixtureFailure) throw fixtureFailure;
-  assert.equal(round, 7);
+  assert.equal(round, 6);
+  assert.equal(subagentScheduler.outstandingDeliveryCount(owner.id), 0, "TaskStop must not duplicate delivery");
   assert.equal(events.some(event => event.type === "error"), false);
   await endTurn(host, turnId);
   turnId = undefined;
   console.log(JSON.stringify({ ok: true, rounds: round, checks: [
-    "real Task and delegate provider loop", "matching delegation selectors",
-    "empty delegation selectors", "single-job wait options ignored",
-    "report re-read", "running delegate stopped", "stopped status re-read",
+    "real Task and delegate provider loop", "scheduler report delivered once",
+    "explicit delegation ID", "running delegate stopped", "stopped status re-read",
   ] }, null, 2));
 } finally {
   clearTimeout(deadline);

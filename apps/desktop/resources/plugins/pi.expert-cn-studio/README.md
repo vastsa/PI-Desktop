@@ -1,15 +1,11 @@
 # Chinese Expert Studio (`pi.expert-cn-studio`)
 
-Bundled Session Expert plugin providing two Chinese-labeled Experts used to verify CJK toolbar chip truncation, avatar image vs monogram fallback, small-window collapse behavior, and dual `agent` / `ptc` execution.
+Both Experts support `agent` and `ptc` (preferring `agent`). Switching between English and Simplified Chinese changes the names and descriptions, not the Chinese prompts.
 
 ## Contributed Experts
 
-- **`cn-sec-auditor` (6 CJK characters: `安全审计专家`)**:
-  - `1.0.0` (`latest`): Supports `agent` and `ptc` (prefers `agent`), declares private tool `sec_quick_check` (granted to `main`) and packaged SVG avatar `assets/cn-sec-auditor.svg`.
-  - Demonstrates the **5-character toolbar chip truncation** (`安全审计专…`) with the full name revealed in the portaled `<ExpertHoverCard />`, and **avatar-only collapse** at composer widths `<= 560px`.
-- **`cn-code-helper` (4 CJK characters: `代码助手`)**:
-  - `1.0.0` (`latest`): Supports `agent` and `ptc` (prefers `agent`), no `avatar` field.
-  - Demonstrates an **untruncated 4-character chip** and the **monogram fallback** avatar (`代`).
+- **Security Auditor / 安全审计专家** (`cn-sec-auditor`, `1.0.0`): Grants `sec_quick_check` to `main` and uses the packaged SVG avatar.
+- **Code Assistant / 代码助手** (`cn-code-helper`, `1.0.0`): Uses the first character of the localized name (`C` or `代`) as its avatar.
 
 ## File Walkthrough
 
@@ -31,4 +27,4 @@ Bundled Session Expert plugin providing two Chinese-labeled Experts used to veri
 
 ## Dev Load & Verification
 
-Loaded automatically as a bundled plugin from `apps/desktop/resources/plugins/pi.expert-cn-studio`. Exercise the 5-char truncation, hover card, monogram fallback, and `<= 560px` collapse behavior with `pnpm test:e2e:session-experts:composer-ux`.
+Loaded automatically as a bundled plugin from `apps/desktop/resources/plugins/pi.expert-cn-studio`. Verify locale-specific labels, hover-card descriptions, the SVG avatar, and monogram fallback with the relevant Session Expert UI tests.

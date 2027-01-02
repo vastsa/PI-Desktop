@@ -149,7 +149,7 @@ fn marketplace_install_refreshes_catalog_before_checksum_verification() {
         fs::write(
             mgr.market_cache_meta_path(),
             serde_json::to_string(&json!({
-                "fetchedAt": Utc::now().to_rfc3339()
+                "fetchedAt": utc_now()
             }))
             .unwrap(),
         )
@@ -1226,6 +1226,140 @@ fn view_contributions_validate_placement_and_scope() {
         json!({ "placement": "workPanel", "acceptsTranscriptSelection": true }),
     );
     assert!(PluginManager::read_manifest(&docked_selection).is_ok());
+}
+
+#[test]
+fn view_contributions_validate_layout_and_sidebar_entry() {
+    let dir = tempdir().unwrap();
+    let write_view = |name: &str, extra: Value| {
+        let root = dir.path().join(name);
+        let mut view = json!({ "id": "a", "title": "A", "entry": "views/a.html" });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": [view] }), json!(["ui.view"])),
+            &[("views/a.html", "<html></html>")],
+        );
+        root
+    };
+
+    for layout in ["focus", "wideSplit", "split"] {
+        let default = write_view(&format!("layout-{layout}"), json!({ "layout": layout }));
+        assert!(PluginManager::read_manifest(&default).is_ok());
+        let work_panel = write_view(
+            &format!("work-panel-{layout}"),
+            json!({ "placement": "workPanel", "layout": layout, "sidebarEntry": true }),
+        );
+        assert!(PluginManager::read_manifest(&work_panel).is_ok());
+        let sidebar_layout = write_view(
+            &format!("sidebar-layout-{layout}"),
+            json!({ "placement": "sidebar", "layout": layout }),
+        );
+        assert!(read_manifest_err(&sidebar_layout).contains("require workPanel placement"));
+    }
+
+    for (name, value) in [
+        ("bad-layout", json!("wide")),
+        ("typed-layout", json!(true)),
+        ("number-layout", json!(1)),
+        ("null-layout", json!(null)),
+        ("object-layout", json!({})),
+    ] {
+        let root = write_view(name, json!({ "layout": value }));
+        assert!(read_manifest_err(&root).contains("layout must be one of: focus, wideSplit, split"));
+    }
+    let bad_sidebar_entry = write_view("bad-sidebar-entry", json!({ "sidebarEntry": 1 }));
+    assert!(read_manifest_err(&bad_sidebar_entry).contains("sidebarEntry must be a boolean"));
+    let sidebar_entry = write_view(
+        "sidebar-entry",
+        json!({ "placement": "sidebar", "sidebarEntry": false }),
+    );
+    assert!(read_manifest_err(&sidebar_entry).contains("require workPanel placement"));
+}
+
+#[test]
+fn view_dock_target_is_sidebar_only_and_a_local_view_id() {
+    let dir = tempdir().unwrap();
+    let write_views = |name: &str, views: Value| {
+        let root = dir.path().join(name);
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "views": views }), json!(["ui.view"])),
+            &[
+                ("views/a.html", "<html></html>"),
+                ("views/side.html", "<html></html>"),
+            ],
+        );
+        root
+    };
+    let sidebar = |extra: Value| {
+        let mut view = json!({
+            "id": "side",
+            "title": "Side",
+            "entry": "views/side.html",
+            "placement": "sidebar"
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            view[key] = value.clone();
+        }
+        view
+    };
+    let work = json!({ "id": "main", "title": "Main", "entry": "views/a.html" });
+
+    for (name, extra) in [
+        ("dock-ok", json!({ "dockTarget": "main" })),
+        // The host resolves the target against available views at runtime.
+        ("dock-missing", json!({ "dockTarget": "notDeclared" })),
+    ] {
+        let root = write_views(name, json!([work.clone(), sidebar(extra)]));
+        assert!(PluginManager::read_manifest(&root).is_ok());
+    }
+
+    let work_panel = write_views(
+        "dock-work-panel",
+        json!([
+            work.clone(),
+            sidebar(json!({ "placement": "workPanel", "dockTarget": "main" }))
+        ]),
+    );
+    assert!(read_manifest_err(&work_panel).contains("dockTarget is only supported in the sidebar"));
+    let default_placement = write_views(
+        "dock-default",
+        json!([
+            work.clone(),
+            {
+                "id": "side",
+                "title": "Side",
+                "entry": "views/side.html",
+                "dockTarget": "main"
+            }
+        ]),
+    );
+    assert!(read_manifest_err(&default_placement)
+        .contains("dockTarget is only supported in the sidebar"));
+    for (name, value) in [
+        ("dock-empty", json!("")),
+        ("dock-bad", json!("1bad")),
+        ("dock-slash", json!("other/view")),
+        ("dock-cross", json!("pi.other/view")),
+        ("dock-null", json!(null)),
+        ("dock-number", json!(7)),
+    ] {
+        let root = write_views(
+            name,
+            json!([work.clone(), sidebar(json!({ "dockTarget": value }))]),
+        );
+        assert!(
+            read_manifest_err(&root).contains("dockTarget must be a valid view id of this plugin")
+        );
+    }
+    let self_target = write_views(
+        "dock-self",
+        json!([work.clone(), sidebar(json!({ "dockTarget": "side" }))]),
+    );
+    assert!(read_manifest_err(&self_target).contains("dockTarget cannot point to itself"));
 }
 
 #[test]
@@ -2783,6 +2917,17 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
             .collect()
     };
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
+    // Startup reconciles bundled rows (including timestamps). The rejected
+    // installs must not change any byte of the post-restart registry.
+    let after_restart = fs::read_to_string(&registry_path).unwrap();
+    let legacy = |text: &str| {
+        serde_json::from_str::<Vec<serde_json::Value>>(text)
+            .unwrap()
+            .into_iter()
+            .find(|row| row["id"] == "e2e.foo!bar")
+            .unwrap()
+    };
+    assert_eq!(legacy(&registry), legacy(&after_restart));
 
     for alias in ["e2e.foo_bar", "e2e.Foo_Bar"] {
         let second = dir.path().join(format!("src-{alias}"));
@@ -2801,7 +2946,7 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
 
     assert_eq!(fs::read_to_string(installed_main).unwrap(), "// first\n");
     assert_eq!(fs::read_to_string(owner_file).unwrap(), "legacy data");
-    assert_eq!(fs::read_to_string(&registry_path).unwrap(), registry);
+    assert_eq!(fs::read_to_string(&registry_path).unwrap(), after_restart);
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
 }
 
@@ -2884,6 +3029,7 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
     let experts = json!([{
         "id": "rust-reviewer",
         "label": "Rust Reviewer",
+        "i18n": {"en": {"label": "Review"}, "zh-CN": {"description": "检查代码"}},
         "latest": "1.0.0",
         "versions": {
             "1.0.0": { "prompt": "Review Rust code" }
@@ -2896,10 +3042,24 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
         "expected agent.expert error, got: {err}"
     );
 
-    write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+    write_expert_plugin(&pkg, json!(["agent.expert"]), experts.clone());
     let manifest = PluginManager::read_manifest(&pkg).unwrap();
     let caps = permissions::derive_capabilities(&manifest);
     assert!(caps.iter().any(|c| c == "experts"));
+
+    for invalid in [
+        json!([]),
+        json!({"en": null}),
+        json!({"en": {"label": 42}}),
+        json!({"fr": {"description": []}}),
+        json!({"constructor": {}}),
+    ] {
+        let mut malformed = experts.clone();
+        malformed[0]["i18n"] = invalid;
+        write_expert_plugin(&pkg, json!(["agent.expert"]), malformed);
+        let err = PluginManager::read_manifest(&pkg).unwrap_err();
+        assert!(err.to_string().contains("i18n"), "{err}");
+    }
 }
 
 #[test]

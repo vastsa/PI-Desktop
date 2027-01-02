@@ -286,7 +286,7 @@ pub fn recover(db: &Database) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scheduled::{begin_run, create_task, finish_run, update_task};
+    use crate::scheduled::{begin_run_with_ownership, create_task, finish_run, update_task};
 
     #[test]
     fn legacy_tasks_are_not_armed_and_explicit_schedule_survives_edits() {
@@ -315,13 +315,13 @@ mod tests {
         let task = create_task(&db, &json!({"prompt":"check", "cadence":"hourly", "schedule":{"hour":9,"minute":0,"weekday":0}})).unwrap();
         let at = crate::db::ts_to_ms(task.next_run_at.as_ref().unwrap());
         assert_eq!(due(&db, at).unwrap(), vec![task.id.clone()]);
-        let run = begin_run(&db, &task.id, None).unwrap();
+        let run = begin_run_with_ownership(&db, &task.id, None, true).unwrap();
         assert!(due(&db, at).unwrap().is_empty());
         finish_run(&db, &run, "completed", None).unwrap();
         assert!(due(&db, at + 3_600_000 + 90_001).unwrap().is_empty());
         update_task(&db, &json!({"id":task.id,"enabled":false})).unwrap();
         assert!(due(&db, at + 10 * 3_600_000).unwrap().is_empty());
-        let interrupted = begin_run(&db, &task.id, None).unwrap();
+        let interrupted = begin_run_with_ownership(&db, &task.id, None, true).unwrap();
         drop(db);
         let db = Database::open_in_dir(dir.path()).unwrap();
         recover(&db).unwrap();

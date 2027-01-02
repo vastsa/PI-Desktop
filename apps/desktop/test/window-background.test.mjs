@@ -43,21 +43,19 @@ test("constructor backgrounds use opaque macOS and Windows 11 surfaces", () => {
 });
 
 test("macOS surfaces follow the translucency flag", () => {
-  // Absent/false keeps the window out of WindowServer's per-frame
-  // recomposition path (issue #1064).
+  // Only an explicit opt-out removes the native material.
   assert.deepEqual(macosWindowSurfaceOptions(false, "#12345680"), {
     transparent: false,
     backgroundColor: "rgba(18, 52, 86, 0.5019607843137255)",
   });
-  // The opt-in restores the native `sidebar` material behind a transparent
-  // Electron surface.
+  // Native sidebar glass needs a clear backing, not a transparent window.
   assert.deepEqual(macosWindowSurfaceOptions(true, "#12345680"), {
     vibrancy: "sidebar",
     visualEffectState: "followWindow",
-    transparent: true,
+    transparent: false,
     backgroundColor: "#00000000",
   });
-  // The platform helper must not disagree with the default surface.
+  // The generic platform helper is the non-material fallback.
   assert.deepEqual(
     mainWindowBackgroundOptions("darwin", "#12345680"),
     macosWindowSurfaceOptions(false, "#12345680"),

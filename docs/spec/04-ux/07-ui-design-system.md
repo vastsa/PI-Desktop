@@ -647,7 +647,7 @@ floating layers where an edge is an elevation cue rather than a partition.
 | Dock | `--ds-bg-dock` (the column), `--ds-bg-dock-raised` (its header and viewer strips) | The work-panel column and the bars inside it. Both are tokens, not literals, so a contributed theme can move them (D419) |
 | Sidebar / settings rail | `--ds-bg-sidebar` (opaque fallback: light `#f3f3f3`, dark `#000000`), `--ds-bg-sidebar-image`, shared macOS glass tint/sheen | One `sidebar-surface` material for both navigation columns; content stays opaque |
 | Settings search | `--ds-settings-field-bg` (light `#ffffff`, dark `#212121`) | Search pill on the settings rail |
-| Active settings item | `--ds-settings-nav-active` (light 12% `#1a1c1f` mixed over white; dark 10% `--gray-0` over transparent) | Selected navigation pill |
+| Active settings item | `--ds-settings-nav-active` (light 12% `#1a1c1f` mixed over white; dark 10% `--gray-0` over transparent) | Selected navigation pill mixes 12% `--ds-accent` into this base in Oklab (D684) |
 | Inset search | `--ds-field-inset-bg`, `--ds-field-inset-focus-bg` (light `#f3f3f3` / white; dark 5% / 7% primary-text mix over transparent) | Plugin search and Agent capability search, including focus |
 | Prose keycap / thinking code | `--ds-prose-kbd-fg` (light `#303030`, dark `--ds-text-secondary`), `--ds-thinking-code-bg` (light `#f0f0f0`, dark 4.5% text mix) | Keycap ink and the thinking-prose code chip |
 | Code-card chrome | `--ds-code-head-bg`, `--ds-code-hover-bg` (light 3.5% / 6% `#1a1c1f` over the plate; dark 4% / 8% white) | The `.code-block` head band and its hover fills. The Shiki syntax plate and its ink are deliberately not tokens — see below |
@@ -890,10 +890,9 @@ are also explicitly suppressed or collapsed to a static state.
 - No continuous background animations (particles, waves); the bounded
   foreground mascot loop is the explicit empty-home exception
 - Use a simple fade-in for loading states and limit shimmer/skeleton loops to 1s.
-  Exception: the Thinking row's whole-word `TextShimmer` sweeps the label for
-  1.2s while that reasoning is still streaming. It is not a per-glyph loop, it
-  stops when the reasoning settles or the row opens, and it stays static under
-  reduced motion.
+  The live Thinking and current todo labels use one opacity-only pulse each
+  (1.2 s and 2.6 s respectively), never a moving gradient or duplicate text.
+  Settled labels and reduced motion use static ink.
 - No bounce effects
 - No multi-second boot theatrical sequences; splash exits as soon as ready (+ min dwell)
 
@@ -901,6 +900,16 @@ are also explicitly suppressed or collapsed to a static state.
 
 High-frequency workstation feedback must remain compositor-friendly and bounded:
 
+- In the main window, long-lived project, tool, delegate, thinking, and task
+  indicators share a 100 ms step grid on the document timeline. Freeze those
+  loops while the window is unfocused, hidden, or reduced motion is enabled.
+  New indicators obey the same policy. Resume on the shared grid, never by
+  replaying missed frames. Content updates, scrolling, and finite animations
+  (including exits that own cleanup) remain independent.
+- Live elapsed labels share one one-second clock per renderer. A hidden
+  document stops the clock and catches up from wall time on reveal. A visible
+  but unfocused window still shows elapsed time. Never gate actual task or
+  retry deadlines on presentation state.
 - Destination surfaces, the work panel, jump-to-latest control, and inline
   error notices enter once with `opacity` plus a maximum 8px
   `transform`/`scale` offset using `--motion-duration-normal` and

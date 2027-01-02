@@ -387,6 +387,40 @@ function validateVersionContrib(
   return undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateExpertTranslation(value: unknown, path: string): string | undefined {
+  if (!isRecord(value)) return `${path} must be an object`;
+  for (const [key, text] of Object.entries(value)) {
+    if (key !== "label" && key !== "description") return `${path} has unknown field "${key}"`;
+    if (typeof text !== "string") return `${path}.${key} must be a string`;
+  }
+  return undefined;
+}
+
+function validateExpertI18n(value: unknown, path: string): string | undefined {
+  if (!isRecord(value)) return `${path} must be an object`;
+  for (const [locale, entry] of Object.entries(value)) {
+    if (!locale.trim() || FORBIDDEN_KEYS.has(locale)) return `${path} has invalid locale "${locale}"`;
+    const error = validateExpertTranslation(entry, `${path}.${locale}`);
+    if (error) return error;
+  }
+  return undefined;
+}
+
+function validateExpertDisplay(expert: PluginExpertContrib): string | undefined {
+  if (typeof expert.label !== "string" || !expert.label.trim()) {
+    return `expert "${expert.id}" requires a non-empty label`;
+  }
+  if (expert.avatar !== undefined && !isValidExpertAvatarPath(expert.avatar)) {
+    return `expert "${expert.id}".avatar must be a safe relative image path (.png, .jpg, .jpeg, .webp, .gif, .svg)`;
+  }
+  if (expert.i18n !== undefined) return validateExpertI18n(expert.i18n, `expert "${expert.id}".i18n`);
+  return undefined;
+}
+
 /**
  * Validates the structural and security invariants of a plugin manifest's
  * `contributes.experts` array. Returns an error string on failure or `undefined` when valid.
@@ -414,12 +448,8 @@ export function validateExpertContributions(experts: unknown): string | undefine
       return `duplicate expert id "${expert.id}" in contributes.experts`;
     }
     expertIds.add(expert.id);
-    if (typeof expert.label !== "string" || !expert.label.trim()) {
-      return `expert "${expert.id}" requires a non-empty label`;
-    }
-    if (expert.avatar !== undefined && !isValidExpertAvatarPath(expert.avatar)) {
-      return `expert "${expert.id}".avatar must be a safe relative image path (.png, .jpg, .jpeg, .webp, .gif, .svg)`;
-    }
+    const displayError = validateExpertDisplay(expert);
+    if (displayError) return displayError;
     if (
       !expert.versions ||
       typeof expert.versions !== "object" ||

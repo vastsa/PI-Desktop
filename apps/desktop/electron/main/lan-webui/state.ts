@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import type { LanDevice } from "@pi-desktop/shared";
+import { DEVICE_ACCESS_LEVELS, RACP_ROLES, mayApprove, normalizePublicUrl, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import type { PasswordVerifier } from "./public-auth";
+
+/** One outstanding app pairing; only the hash of its single-use token is kept. */
+export type AppPairing = { uri: string; tokenHash: string; expiresAt: number };
 
 export const MAX_DEVICES = 16;
 export const LABEL_MAX = 60;
@@ -31,17 +34,28 @@ function parseBinding(value: unknown): LanBinding | null {
   return { address: value.address, port: value.port };
 }
 
+export const isRoles = (value: unknown): value is RacpRole[] =>
+  Array.isArray(value) && value.length > 0 && value.length <= RACP_ROLES.length && value.every((role) => RACP_ROLES.includes(role as RacpRole));
+
+/** `toolApprovals` lets a build from before roles read the file after a downgrade. */
+export const savedDevice = ({ id, label, lastActiveAt, tokenHash, expiresAt, kind, roles }: LanPairedDevice) =>
+  ({ id, label, lastActiveAt, tokenHash, expiresAt, kind, roles, toolApprovals: mayApprove(roles) });
+
 function parseDevice(value: unknown): LanPairedDevice {
   if (!isRecord(value) || typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)
     || typeof value.label !== "string" || !value.label.length || value.label.length > LABEL_MAX
     || typeof value.tokenHash !== "string" || !/^[0-9a-f]{64}$/.test(value.tokenHash)
     || (value.toolApprovals !== undefined && typeof value.toolApprovals !== "boolean")
+    || (value.roles !== undefined && !isRoles(value.roles))
     || !isSafeInteger(value.lastActiveAt) || !isSafeInteger(value.expiresAt) || value.expiresAt <= value.lastActiveAt) {
     throw new Error("Invalid saved LAN WebUI device");
   }
   return {
     id: value.id, label: value.label, tokenHash: value.tokenHash,
-    lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt, toolApprovals: value.toolApprovals,
+    lastActiveAt: value.lastActiveAt, expiresAt: value.expiresAt,
+    kind: value.kind === "app" ? "app" : "browser",
+    // Pairings from before roles keep their approval preference as the nearest role.
+    roles: value.roles ? [...value.roles] : [...DEVICE_ACCESS_LEVELS[value.toolApprovals === false ? "operate" : "approve"]],
   };
 }
 
@@ -95,7 +109,11 @@ export function createLanStateStore(dataDir: string) {
   return localStore(dataDir, "lan-webui.json", emptyState, decode);
 }
 
-export type PublicWebUiConfig = PasswordVerifier & { port: number };
+export type PublicWebUiConfig = PasswordVerifier & {
+  port: number;
+  publicUrl?: string;
+  devices?: readonly LanPairedDevice[];
+};
 
 export function createPublicStateStore(dataDir: string) {
   return localStore<PublicWebUiConfig | null>(dataDir, "public-webui.json", null, (value) => {
@@ -104,6 +122,27 @@ export function createPublicStateStore(dataDir: string) {
         typeof value.hash !== "string" || !/^[a-f0-9]{64}$/.test(value.hash)) {
       throw new Error("Invalid public WebUI configuration");
     }
-    return { port: value.port, salt: value.salt, hash: value.hash };
+    let publicUrl: string | undefined;
+    if (value.publicUrl !== undefined) {
+      const normalized = typeof value.publicUrl === "string" ? normalizePublicUrl(value.publicUrl) : null;
+      if (!normalized || normalized !== value.publicUrl) throw new Error("Invalid public WebUI URL");
+      publicUrl = normalized;
+    }
+    let devices: LanPairedDevice[] | undefined;
+    if (value.devices !== undefined) {
+      if (!Array.isArray(value.devices) || value.devices.length > MAX_DEVICES) throw new Error("Invalid saved public WebUI devices");
+      devices = value.devices.map(parseDevice).filter(({ kind }) => kind === "app");
+      if (new Set(devices.map(({ id }) => id)).size !== devices.length
+        || new Set(devices.map(({ tokenHash }) => tokenHash)).size !== devices.length) {
+        throw new Error("Duplicate saved public WebUI devices");
+      }
+    }
+    return {
+      port: value.port,
+      salt: value.salt,
+      hash: value.hash,
+      ...(publicUrl ? { publicUrl } : {}),
+      ...(devices?.length ? { devices } : {}),
+    };
   });
 }

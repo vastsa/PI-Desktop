@@ -11,6 +11,8 @@ ADR 记录那些不应被静默改变的架构选择。中文入口与英文索�
 
 | 决策 | 说明 |
 |---|---|
+| [浏览器、App 与桌面端共用一份 RACP 协议](/adr/racp-unified-control) | 协议 1.1 只增不改、取消分档；桌面端成为 Host；新设备默认完全控制；密钥只写不读 |
+| [原生 RACP 客户端的 Noise 加密通道](/adr/racp-native-secure-channel) | App 扫码取得主机公钥，令牌只在加密后发送；不提供明文回退 |
 | [解耦的异步后台任务与跨回合子代理调度](/adr/async-background-task-and-subagent-scheduling) | 移除阻塞式 Wait 工具；后台 Bash 与进程级 SubagentScheduler 独立跨回合运行并自动推送续跑，采用双层停止语义与三标签 TaskDock |
 | [插件远程工作区读取](/adr/plugin-remote-workspace-reads) | 通过独立 owner-only 服务保留插件文件范围；只读预览和工作区切换隔离 |
 | [配置同步中的本机项目列表](/adr/device-local-project-lists-in-config-sync) | 移除 projects 类别，忽略旧项目实体，保留云端历史及项目级能力的本地映射 |

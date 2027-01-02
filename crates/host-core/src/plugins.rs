@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 
+pub(crate) use crate::timestamps::utc_now;
 pub(crate) use anyhow::{anyhow, bail, Context, Result};
-pub(crate) use chrono::Utc;
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use serde_json::{json, Value};
 pub(crate) use sha2::{Digest, Sha256};

@@ -1,9 +1,13 @@
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import {
   classifyIpLiteral,
+  classifyProxyRoute,
   isAcceptableUserEndpointAddress,
   isCloudMetadataAddress,
   isProxyFakeIpAddress,
+  isUserSuppliedHostname,
+  type PublicNetworkRoute,
 } from "@pi-desktop/shared";
 import { Agent, fetch as fetchPinned } from "undici";
 
@@ -11,11 +15,24 @@ export const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 export type ImageDownloadOptions = {
   /** Explicitly permits router/TUN benchmark fake-IP answers. */
   allowFakeIp?: boolean;
-  /** Proxy-aware transport used when a fake-IP answer must be resolved by the proxy. */
+  /** Proxy-aware transport used when a URL routes through a proxy or allowed fake-IP. */
   fetchImpl?: typeof fetch;
+  /** Session proxy decision for the download URL (`Session.resolveProxy`). */
+  routeImpl?: (url: string) => Promise<string>;
 };
 export function imageError(code: string): Error & { errorCode: string } {
   return Object.assign(new Error(code), { errorCode: code });
+}
+
+/** An image host can fail after generation succeeded; never expose transport details. */
+function throwDownloadFailure(error: unknown, signal: AbortSignal): never {
+  signal.throwIfAborted();
+  if (error && typeof error === "object" && "errorCode" in error &&
+    (error.errorCode === "IMAGE_TOO_LARGE" || error.errorCode === "IMAGE_EMPTY_RESPONSE" ||
+      error.errorCode === "IMAGE_DOWNLOAD_FAILED")) throw error;
+  // The generation fetch wrapper can also throw IMAGE_AUTH_FAILED or
+  // IMAGE_HTTP_*. Those describe this download, not the generation account.
+  throw imageError("IMAGE_DOWNLOAD_FAILED");
 }
 
 export async function boundedBytes(
@@ -58,26 +75,82 @@ export async function boundedBytes(
  * multicast, reserved, documentation, benchmark — a fake-IP answer is a proxy
  * placeholder, not a host this process dials).
  */
-export function publicImageAddress(address: string): boolean {
+export function publicImageAddress(
+  address: string,
+  route: PublicNetworkRoute = "direct",
+): boolean {
   if (typeof address !== "string" || !address) return false;
   if (isCloudMetadataAddress(address)) return false;
-  return isAcceptableUserEndpointAddress(address, classifyIpLiteral(address), "direct");
+  return isAcceptableUserEndpointAddress(address, classifyIpLiteral(address), route);
+}
+
+type DownloadRouteDecision = {
+  route: PublicNetworkRoute;
+  /** True when Chromium's proxy list names at least one proxy chain. */
+  usesProxy: boolean;
+};
+
+async function resolveDownloadRoute(
+  url: string,
+  routeImpl?: (url: string) => Promise<string>,
+): Promise<DownloadRouteDecision> {
+  if (!routeImpl) return { route: "unknown", usesProxy: false };
+  let raw: string;
+  try {
+    raw = await routeImpl(url);
+  } catch {
+    return { route: "unknown", usesProxy: false };
+  }
+  const route = classifyProxyRoute(raw);
+  if (route === "proxied") return { route, usesProxy: true };
+  if (route === "direct") return { route, usesProxy: false };
+  // A PAC rule such as `PROXY 127.0.0.1:7890; DIRECT` stays `unknown` for
+  // address relaxation (ADR 0272), but still routes through the proxy first.
+  if (typeof raw === "string") {
+    const entries = raw.split(";").map((entry) => entry.trim()).filter(Boolean);
+    let hasProxy = false;
+    let valid = entries.length > 0;
+    for (const entry of entries) {
+      if (/^DIRECT$/i.test(entry)) continue;
+      if (classifyProxyRoute(entry) === "proxied") {
+        hasProxy = true;
+        continue;
+      }
+      valid = false;
+      break;
+    }
+    if (valid && hasProxy) return { route: "unknown", usesProxy: true };
+  }
+  return { route: "unknown", usesProxy: false };
+}
+
+async function downloadViaFetch(
+  url: URL,
+  signal: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<Uint8Array> {
+  try {
+    const response = await (fetchImpl ?? fetch)(url, {
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
+    return await boundedBytes(response, MAX_IMAGE_BYTES);
+  } catch (error) {
+    throwDownloadFailure(error, signal);
+  }
 }
 
 /**
- * Pin the checked DNS answer to the connection; never forward provider headers.
+ * Download a generated image URL; never forward provider headers or redirects.
  *
  * Plain `http` and any port are accepted because the realistic target is a
  * self-hosted generator on the user's own machine or LAN, where TLS and port
- * 443 are the exception. `@pi-desktop/agent-runtime` has no access to the app's
- * network policy (it must not import Electron main-process modules), so a
- * plaintext hop to a private address cannot be gated on the user's choice here;
- * the trade-off is accepted because the endpoint this dials is the one the user
- * configured, and the response is still size-capped and stripped of
- * provider-supplied headers.
- *
- * An explicitly opted-in fake-IP answer is the one exception: it goes through the
- * global fetch instead, which resolves the hostname again at connect time.
+ * 443 are the exception. Direct routes pin the checked DNS answer to the
+ * connection; when the session resolves a proxy route (system, custom, or PAC)
+ * or an explicitly opted-in fake-IP answer applies, the download uses the
+ * proxy-aware `fetchImpl` so it obeys the configured proxy instead of dialing
+ * the destination IP directly.
  */
 export async function downloadGeneratedImage(
   raw: string,
@@ -98,23 +171,37 @@ export async function downloadGeneratedImage(
     throw imageError("IMAGE_INVALID_URL");
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  const answers = await lookup(hostname, { all: true });
+  if (!isUserSuppliedHostname(hostname)) {
+    throw imageError("IMAGE_UNSAFE_URL");
+  }
+  const { route, usesProxy } = await resolveDownloadRoute(url.href, options.routeImpl);
   signal.throwIfAborted();
-  const hasUnsafeAddress = answers.some((answer) => !publicImageAddress(answer.address));
+  let answers: LookupAddress[];
+  try {
+    answers = await lookup(hostname, { all: true });
+  } catch {
+    signal.throwIfAborted();
+    if (route === "proxied") {
+      return await downloadViaFetch(url, signal, options.fetchImpl);
+    }
+    throw imageError("IMAGE_DOWNLOAD_FAILED");
+  }
+  signal.throwIfAborted();
+  if (!answers.length) {
+    if (route === "proxied") {
+      return await downloadViaFetch(url, signal, options.fetchImpl);
+    }
+    throw imageError("IMAGE_UNSAFE_URL");
+  }
+  const hasUnsafeAddress = answers.some((answer) => !publicImageAddress(answer.address, route));
   const hasFakeIp = answers.some((answer) => hasFakeIpAddress(answer.address));
   const onlyFakeIp = answers.length > 0 && answers.every((answer) => hasFakeIpAddress(answer.address));
   if (
-    !answers.length ||
-    (hasUnsafeAddress && !(options.allowFakeIp === true && hasFakeIp && onlyFakeIp))
+    hasUnsafeAddress && !(options.allowFakeIp === true && hasFakeIp && onlyFakeIp)
   )
     throw imageError("IMAGE_UNSAFE_URL");
-  if (options.allowFakeIp === true && hasFakeIp) {
-    const response = await (options.fetchImpl ?? fetch)(url, {
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
-    return await boundedBytes(response, MAX_IMAGE_BYTES);
+  if (usesProxy || (options.allowFakeIp === true && hasFakeIp)) {
+    return await downloadViaFetch(url, signal, options.fetchImpl);
   }
   const address = answers[0];
   const dispatcher = new Agent({
@@ -129,6 +216,8 @@ export async function downloadGeneratedImage(
     const response = await fetchPinned(url, { signal, redirect: "error", dispatcher });
     if (!response.ok) throw imageError("IMAGE_DOWNLOAD_FAILED");
     return await boundedBytes(response as unknown as Response, MAX_IMAGE_BYTES);
+  } catch (error) {
+    throwDownloadFailure(error, signal);
   } finally {
     await dispatcher.destroy();
   }

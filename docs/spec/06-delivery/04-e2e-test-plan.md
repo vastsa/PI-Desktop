@@ -26,6 +26,11 @@ that owns its domain; keep its ID unique across all files.
 | UI Shell | [`e2e/ui-shell.md`](e2e/ui-shell.md) |
 | Live Sessions and Remote Control | [`e2e/live-and-remote.md`](e2e/live-and-remote.md) |
 
+For a new UI language, verify live selection and Auto detection in
+[E2E-091](e2e/conversation.md#e2e-091-appearance-card-selects-searchable-theme-and-language-pickers)
+and localized release notes in
+[E2E-067B](e2e/release-and-platform.md#e2e-067b-shipped-locale-update-notes-and-full-changelog-dialog-d164-d345-d349).
+
 Desktop model hot switching uses [E2E-MODEL-active-request-switch](e2e/providers-and-models.md#e2e-model-active-request-switch)
 and `node scripts/e2e-model-hot-switch.mjs`: a real Composer selection while an
 actual Bash tool waits at a loopback barrier, through Main, Rust and sidecar.
@@ -75,7 +80,7 @@ levels does not waive the relevant E2E gate.
 
 | Tool | Purpose | Status |
 |---|---|---|
-| **Vitest** | Unit + integration (TS side) | Active (`pnpm test`, shared package) |
+| **Vitest** | Unit + integration (TS side) | Active (`pnpm test`; Desktop only: `pnpm --filter @pi-desktop/desktop test:vitest`) |
 | **Rust #[test]** | Host-core unit tests | Active (`cargo test -p host-core`) |
 | **Protocol smoke** | Host RPC + tools + plugins headless | Active (`test:e2e`, 22 checks) |
 | **Electron probes** | Boot bridge, session-list responsiveness, and crash supervision | Active (`test:e2e:boot`, `test:e2e:supervision`) |
@@ -84,6 +89,23 @@ levels does not waive the relevant E2E gate.
 > Decision: protocol smoke and Electron probes are active validation assets;
 > broader desktop journeys remain scenario-specific and must be recorded as
 > environment-limited when their required platform is unavailable.
+
+### CI test discovery
+
+- `pnpm test:repo` runs the top-level `scripts/*.test.mjs` and release-card
+  skill tests. CI requires `CHROME_BIN` to point to an executable Chrome for
+  the headless layout probe. The JS job also runs Desktop Vitest once. Shared
+  and Plugin SDK run their source suites without the generated `dist` copies.
+- Desktop's Node shards run both `test/*.test.mjs` and `electron/test/*.test.mjs`
+  from `apps/desktop` under Xvfb and Openbox with the Electron sandbox enabled.
+  Files run serially per display so focus and clipboard state cannot race.
+  `PI_TEST_XVFB=1` maps frame-driven fixture windows on this virtual display
+  so hidden-window throttling cannot stall animation-frame synchronization.
+  The fixtures stay hidden by default outside this lane.
+  A local Linux run without `DISPLAY` skips renderer probes and is not equivalent.
+- The macOS job covers Finder metadata, development branding, release and signing
+  fixtures, and reviewed-file paths. Windows exercises storage migration link
+  types. Platform-specific skips on other runners do not prove these paths.
 
 ---
 
@@ -162,6 +184,13 @@ prevent pnpm from automatically installing into the linked layout (PowerShell:
 `$env:pnpm_config_verify_deps_before_run='false'`).
 
 Use the root `package.json` as the source of truth for executable commands.
+CI schedules independent Electron probes in extensions, interactions and
+transcript lanes. Each lane builds its own Desktop once; the transcript probes
+need the built renderer and workspace packages but not a running native Host.
+All lanes must pass, including both Session Experts Electron shards. A failing
+shard does not cancel its siblings. This scheduling does not narrow the local
+suite selection or change any scenario's assertions.
+
 The minimum selection is:
 
 - Cross-cutting runtime, host, or IPC: `pnpm test:e2e`.
@@ -266,6 +295,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / Quality — Model limit presets and list layout | E2E-MODELS-list-layout |
 | C / E / Security / Quality — Gemini work setup | E2E-LIVE-VOICE-gemini-work-schema |
 | C / Quality — Continue after malformed tool output | E2E-RUNTIME-malformed-tool-call-continue-recovery |
+| B / Quality — Provider client restriction guidance | E2E-PROVIDER-client-restriction-guidance |
 | B / Security / Quality — Optional provider client certificate requests | E2E-PROVIDER-optional-client-certificate |
 | C / E / F / Quality / Security — Session Todo checklist | E2E-CHAT-session-todo-checklist |
 | C / E / Security / Quality — Live Voice four-stage interaction | E2E-LIVE-VOICE-four-stage-ui |
@@ -293,10 +323,12 @@ are partially automated; each distinguishes desktop checks from the automated su
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
 | B / C — Model switching during a running turn | E2E-MODEL-active-request-switch |
+| C / Quality — Delegation preferences | E2E-SUBAGENT-delegation-preferences |
 | B / C / Quality — Task thinking override | E2E-SUBAGENT-task-thinking-override |
 | B / C / Quality — Gemini 3+ unsigned tool-call thought signature fallback | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | B / C / Quality — Gemini Pro unsupported minimal thinking level | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | B / C / Quality — Deterministic client request errors fail without retry | E2E-PROVIDER-non-retriable-client-request-errors |
+| C / Quality — Local request preparation failure diagnostics | E2E-PROVIDER-local-preparation-diagnostics |
 | B / C / Quality — Gemini tool schema required-only `$ref` loops | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | B / C / Quality — Anthropic thinking synthetic completion user delivery | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
@@ -331,6 +363,9 @@ are partially automated; each distinguishes desktop checks from the automated su
 | Quality (Skill residency and IME slash alias) | E2E-254, E2E-255 |
 | C / E / F / Quality — Built-in skill activation | E2E-SKILL-builtin-activation |
 | Quality — Market catalog retry recovery | E2E-MARKET-CATALOG-RETRY |
+| G / Quality — Marketplace paging, retry and stale answers | E2E-PLUGIN-market-browse |
+| C / G / Quality — Sidebar worker picker and plugin unload | E2E-SESSION-collaboration-sidebar |
+| C / D / G — Positioned conversation files in File Manager | E2E-262 |
 | C — Conversation & stream (plugin session import visibility) | E2E-257 |
 | F — Persistence (plugin session import visibility) | E2E-257 |
 | G — Plugins (session import visibility) | E2E-257 |
@@ -354,7 +389,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / Quality / Security (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | G — Plugins (Chat file references) | E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
 | Quality (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it, E2E-PLUGIN-file-view-collapse-persists |
-| C / Quality (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| C / Quality (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | G — Plugins (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Security (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Quality (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
@@ -366,6 +401,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C — Conversation & stream (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | E — Tools & permissions (disclosure reading position) | E2E-CHAT-disclosure-toggle-keeps-reading-position |
 | D (surfaces) / Quality — Remote-host Add and Pair form disclosure | E2E-REMOTE-HOST-settings-compact-inventory |
+| A / E — WebUI and remote host localization (M6+) | [E2E-RACP-renderer-locales](e2e/live-and-remote.md#e2e-racp-renderer-locales-webui-and-remote-controls-follow-the-app-language) |
 | E — Tools & permissions (capability level move) | E2E-CAPABILITY-move-across-levels |
 | F — Persistence (capability level move) | E2E-CAPABILITY-move-across-levels |
 | Quality (capability level move) | E2E-CAPABILITY-move-across-levels |
@@ -385,10 +421,12 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6 | E2E-104, E2E-105, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-117, E2E-118, E2E-119, E2E-120, E2E-103, E2E-172 |
 | M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
 | M6+ | E2E-011f, E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation, E2E-QUEUE-send-now-wakes-subagents |
+| M6+ (Delegation preferences) | E2E-SUBAGENT-delegation-preferences |
 | M6+ (Task thinking override) | E2E-SUBAGENT-task-thinking-override |
 | M6+ (Gemini 3+ thought signature fallback) | E2E-PROVIDER-gemini3-synthetic-tool-thought-signature |
 | M6+ (Gemini Pro unsupported minimal thinking level) | E2E-PROVIDER-gemini-pro-unsupported-minimal-thinking-level |
 | M6+ (Non-retriable client request errors) | E2E-PROVIDER-non-retriable-client-request-errors |
+| M6+ (Local preparation diagnostics) | E2E-PROVIDER-local-preparation-diagnostics |
 | M6+ (Gemini tool schema required-only `$ref` loops) | E2E-PROVIDER-gemini-tool-schema-required-ref-loops |
 | M6+ (Anthropic thinking synthetic completion) | E2E-PROVIDER-anthropic-thinking-synthetic-completion |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
@@ -399,14 +437,14 @@ are partially automated; each distinguishes desktop checks from the automated su
 | M6+ (Windows updater cache) | E2E-260 |
 | M6+ (Independent session communication) | E2E-SESSION-independent-top-level-communication, E2E-SESSION-hover-card-model-and-links |
 | M5 (Chat file references) | E2E-CHAT-shorthand-file-ref-opens-the-matching-file, E2E-CHAT-file-ref-opens-the-surface-that-owns-it |
-| M5 (Composer deep file mentions) | E2E-COMPOSER-deep-file-mentions |
+| M5 (Composer file mentions) | E2E-COMPOSER-deep-file-mentions, E2E-COMPOSER-complete-index-file-lazy-load |
 | M5 (Conversation MP4 attachments) | E2E-CHAT-mp4-attachment-opens-in-system-player |
 | M6+ (Chat file references) | E2E-PLUGIN-file-view-collapse-persists |
 | M6+ (project folder roots) | E2E-PLUGIN-file-view-switches-folder-per-project |
 | Post-MVP | E2E-022A, E2E-022B, E2E-022C, E2E-024I, E2E-024J, E2E-024K, E2E-024L, E2E-024M (plugin roadmap R2/R3/R6) |
 | Post-baseline local automation | E2E-220 |
 | Post-baseline local automation (MCP `pi_session_get` large compaction) | E2E-MCP-session-get-projects-large-compaction |
-| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-HOST-settings-compact-inventory |
+| Post-MVP remote control | E2E-221, E2E-222, E2E-223, E2E-224, E2E-225, E2E-226, E2E-227, E2E-228, E2E-229, E2E-230, E2E-231, E2E-232, E2E-REMOTE-DEVICE-REVOKE, E2E-REMOTE-HOST-settings-compact-inventory |
 | [LAN WebUI MVP](../01-product/03-lan-webui-mvp.md) (M6+, partially automated) | [LAN companion scenarios](e2e/live-and-remote.md#lan-webui-mvp-acceptance): E2E-269, E2E-270, E2E-271, E2E-272, E2E-273, E2E-274, E2E-275, E2E-276 |
 | Trusted extensions (R7 v1) | E2E-DIALOG-long-text-boundaries, E2E-241, E2E-242, E2E-HOOKS-prompt-chain, E2E-HOOKS-context-every-request, E2E-HOOKS-context-strategy, E2E-HOOKS-cancel-and-dispose, E2E-TRUSTED-EXTENSION-custom-agent-stream-and-binding, E2E-243, E2E-TRUSTED-EXTENSION-temporary-session-cwd-is-scratch, E2E-244, E2E-245, E2E-PLUGIN-imported-pi-package-skills, E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency, E2E-PLUGIN-declared-provider-appears-in-the-native-provider-list, E2E-PLUGIN-provider-catalog-add-service |
 | Trusted extensions (R7 v1 npm recovery) | E2E-PLUGIN-import-extension-recovers-missing-npm |
@@ -463,10 +501,12 @@ The session background jobs E2E (`scripts/e2e-session-background-jobs.mjs`)
 also covers ordinary Bash with a real Host and a deterministic local provider.
 A short command returns its original exit code. A longer command returns a
 running job, allows another tool call, and runs exactly once before
-`TaskWait` receives the terminal output and exit code. The original deadline
+`BashOutput` reads the terminal output and exit code. The original deadline
 and explicit stop are exercised after the initial return.
 
-The vendored File Manager journeys exercise the production view:
+The extensions lane runs `pnpm test:e2e:file-manager-directory`,
+`pnpm test:e2e:file-manager-theme` and `pnpm test:e2e:file-manager-position`
+under Xvfb against the vendored File Manager view:
 `file-manager-directory-location-user-path.e2e.mjs` opens primary and sibling
 project directories, unchanged file targets, and rejected external directories;
 `file-manager-theme-user-path.e2e.mjs` checks editor controls in both themes.

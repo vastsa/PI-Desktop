@@ -32,6 +32,9 @@ test("renderer hook loads referenced image data URLs with a scoped bounded cache
   assert.match(hook, /dataUrlCache = new Map<string, string>\(\)/);
   assert.match(hook, /DATA_URL_CACHE_ENTRIES/);
   assert.match(hook, /DATA_URL_CACHE_MAX_BYTES/);
+  assert.match(hook, /const cacheScope = attachment \? "attachment" : scope/);
+  assert.match(hook, /cacheable \? dataUrlCache\.get\(requestedKey\) : undefined/);
+  assert.match(hook, /if \(next && cacheable\) rememberDataUrl/);
   assert.match(hook, /fsReadImageDataUrl\(normalizedRef, mimeType, sessionId\)/);
   assert.match(hook, /resolved\.key === requestedKey/);
   assert.match(hook, /result\.kind === "image" && result\.dataUrl/);
