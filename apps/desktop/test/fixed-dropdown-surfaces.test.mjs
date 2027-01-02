@@ -34,7 +34,6 @@ const dropdownSurfaces = [
   "model-default-menu",
   "provider-model-multi-menu",
   "provider-model-menu",
-  "notification-popover",
   "sidebar-row-menu",
   "sidebar-popover",
   "projects-menu",

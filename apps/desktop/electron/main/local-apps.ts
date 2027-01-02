@@ -20,6 +20,7 @@ import {
 } from "./local-apps-platform.ts";
 import { loadPlatformIcon } from "./local-app-icon.ts";
 import { joinPath } from "./local-app-parse.ts";
+import type { LauncherAppSource } from "@pi-desktop/shared";
 
 export {
   LOCAL_APP_ID_PREFIX,
@@ -33,7 +34,12 @@ export {
 } from "./local-apps-platform.ts";
 
 /** Where a discovered entry came from. */
-export type LocalAppSource = "start-menu" | "app-bundle" | "desktop-entry";
+export type LocalAppSource = LauncherAppSource;
+
+export type WindowsEntry =
+  | { key: string; name: string; source: "apps-folder" }
+  | { key: string; name: string; source: "shell-executable"; path: string }
+  | { key?: string; name?: string | null; source: "start-menu" | "desktop-shortcut"; path: string };
 
 /**
  * One launchable application.
@@ -50,6 +56,11 @@ export interface DiscoveredApp {
   source: LocalAppSource;
   launchTarget: string;
   iconPath?: string;
+  searchNames?: string[];
+  localized?: boolean;
+  shellKey?: string;
+  shortcutPath?: string;
+  iconIndex?: number;
   /**
    * Platform icon as a data URL, present only when one was produced and it
    * fitted the size budget. Icons are cached between scans, so a rescan does
@@ -80,6 +91,9 @@ export interface LocalAppDeps {
   platform: string;
   /** Windows Start Menu program directories, recursive. */
   startMenuDirs: string[];
+  windowsEntries?(): Promise<{ entries: WindowsEntry[]; complete: boolean }>;
+  activatePackage?(key: string): Promise<void>;
+  windowsIcon?(app: DiscoveredApp): Promise<string | null>;
   /** macOS bundle roots (`/Applications`, ...) or Linux `.desktop` roots. */
   appDirectories: string[];
   /** Immediate children of a directory, as absolute paths (files + dirs). */
@@ -111,6 +125,7 @@ export interface LocalAppCatalogOptions {
 
 export interface LocalAppScan {
   apps: DiscoveredApp[];
+  incomplete: boolean;
   /** Non-fatal I/O problems collected while scanning. */
   diagnostics: string[];
   scannedAt: number;
@@ -123,7 +138,9 @@ export interface LocalAppCatalog {
   refresh(): Promise<DiscoveredApp[]>;
   /** Launch a previously discovered id; never accepts a caller-supplied path. */
   launch(appId: string): Promise<void>;
+  icon(appId: string): Promise<string | null>;
   isScanning(): boolean;
+  isIncomplete(): boolean;
   /** Diagnostics of the most recent scan. */
   diagnostics(): string[];
 }
@@ -201,7 +218,11 @@ function dedupeById(apps: DiscoveredApp[]): DiscoveredApp[] {
     const shorter = app.name.length !== existing.name.length
       ? app.name.length < existing.name.length
       : app.name < existing.name;
-    if (shorter) byId.set(app.id, app);
+    const prefer = Boolean(app.localized) !== Boolean(existing.localized) ? app.localized : shorter;
+    const chosen = prefer ? app : existing;
+    const names = new Set([existing.name, ...(existing.searchNames ?? []), app.name, ...(app.searchNames ?? [])]);
+    names.delete(chosen.name);
+    byId.set(app.id, { ...chosen, searchNames: [...names].slice(0, 16) });
   }
   return [...byId.values()];
 }
@@ -273,9 +294,10 @@ export async function scanLocalApps(
     diagnostics.push(`local app scan failed: ${errorMessage(error)}`);
     discovered = [];
   }
-  const apps = dedupeById(discovered)
-    .sort(compareByName)
-    .slice(0, resolved.maxEntries);
+  const unique = dedupeById(discovered).sort(compareByName);
+  if (unique.length > resolved.maxEntries) diagnostics.push("application catalog truncated");
+  const apps = unique.slice(0, resolved.maxEntries);
+  const incomplete = unique.length > resolved.maxEntries || (deps.platform === "win32" && diagnostics.length > 0);
   await attachIcons(
     apps.slice(0, resolved.maxIcons),
     deps,
@@ -284,7 +306,7 @@ export async function scanLocalApps(
     iconCache,
   );
   if (iconCache) pruneIconCache(iconCache, apps, resolved.maxIcons);
-  return { apps, diagnostics, scannedAt: Date.now() };
+  return { apps, incomplete, diagnostics, scannedAt: Date.now() };
 }
 
 /**
@@ -301,8 +323,8 @@ export function createLocalAppCatalog(
   const ttlMs = options.ttlMs ?? LOCAL_APP_TTL_MS;
   const now = options.now ?? (() => Date.now());
   const limits: ScanLimits = {
-    maxEntries: options.maxEntries ?? LOCAL_APP_MAX_ENTRIES,
-    maxIcons: options.maxIcons ?? LOCAL_APP_MAX_ICONS,
+    maxEntries: options.maxEntries ?? (deps.windowsEntries ? 4096 : LOCAL_APP_MAX_ENTRIES),
+    maxIcons: deps.windowsIcon ? 0 : options.maxIcons ?? LOCAL_APP_MAX_ICONS,
     maxIconBytes: options.maxIconBytes ?? LOCAL_APP_MAX_ICON_BYTES,
   };
 
@@ -316,6 +338,7 @@ export function createLocalAppCatalog(
     const scan = scanLocalApps(deps, limits, iconCache)
       .catch((error: unknown): LocalAppScan => ({
         apps: [],
+        incomplete: true,
         diagnostics: [`local app scan failed: ${errorMessage(error)}`],
         scannedAt: now(),
       }))
@@ -359,6 +382,10 @@ export function createLocalAppCatalog(
     const scan = cache ?? (await ensureScan(false));
     const app = scan.apps.find((candidate) => candidate.id === appId);
     if (!app) throw new Error(`Unknown application id: ${appId}`);
+    if (app.source === "apps-folder") {
+      if (!deps.activatePackage || !app.shellKey) throw new Error("Package activation unavailable");
+      return deps.activatePackage(app.shellKey);
+    }
     const present = await deps.pathExists(app.launchTarget);
     if (!present) {
       if (cache) {
@@ -380,7 +407,13 @@ export function createLocalAppCatalog(
     list,
     refresh,
     launch,
+    async icon(appId) {
+      const entry = cache?.apps.find((app) => app.id === appId);
+      if (!entry) return null;
+      return entry.iconDataUrl ?? deps.windowsIcon?.(entry) ?? null;
+    },
     isScanning: () => inFlight !== null,
+    isIncomplete: () => cache?.incomplete ?? true,
     diagnostics: () => [...(cache?.diagnostics ?? [])],
   };
 }
@@ -506,7 +539,9 @@ export async function createDefaultLocalAppDeps(): Promise<LocalAppDeps> {
       return loadPlatformIcon(platform, target, {
         thumbnail: (path, size) =>
           nativeImage.createThumbnailFromPath(path, { width: size, height: size }),
-        fileIcon: (path) => app.getFileIcon(path, { size: "small" }),
+        fileIcon: (path) => platform === "win32"
+          ? app.getFileIcon(path, { size: "normal" })
+          : app.getFileIcon(path, { size: "small" }),
       });
     },
     async openPath(target) {

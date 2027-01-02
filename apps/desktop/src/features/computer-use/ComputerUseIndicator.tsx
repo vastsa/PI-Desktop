@@ -21,9 +21,10 @@ export function ComputerUseIndicator({
   sessionId,
   abort,
 }: {
-  sessionId: string | null;
+  /** `undefined` when no conversation is shown: Stop then ends the grant's own turn. */
+  sessionId: string | null | undefined;
   /** Aborts the active session's turn. Stop is not just a revoke. */
-  abort: () => Promise<void>;
+  abort: (sessionId: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   // Read the switch here rather than threading it through the composer: the
@@ -61,7 +62,7 @@ export function ComputerUseIndicator({
       setGrant(null);
       // Only the turn the user is looking at: aborting someone else's session
       // from this button would stop work they never asked to stop.
-      if (grant && sessionId && grant.sessionId === sessionId) await abort().catch(() => undefined);
+      if (grant && (sessionId === undefined || (sessionId && grant.sessionId === sessionId))) await abort(grant.sessionId).catch(() => undefined);
     } finally {
       setBusy(false);
     }

@@ -1,4 +1,5 @@
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
+import { useElapsedClock } from "../../../hooks/use-elapsed-clock";
 import { useTranslation } from "react-i18next";
 import { formatCompactTokenCount } from "@pi-desktop/shared";
 import { IconBot } from "../../../components/icons";
@@ -8,27 +9,16 @@ import { formatToolDuration } from "../../../lib/tool-display";
 import { ContextGroupFrame } from "./ContextGroup";
 import { delegateElapsedMs, delegateSpeed, type ContextDelegate } from "./session-delegates";
 
-/** One clock per group, ticking only while the card shows a running delegate. */
-function useClock(active: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [active]);
-  return now;
-}
-
-const DelegateRow = memo(function DelegateRow({ delegate, now, onOpen }: {
+const DelegateRow = memo(function DelegateRow({ delegate, visible, onOpen }: {
   delegate: ContextDelegate;
-  now: number;
+  visible: boolean;
   onOpen: (delegate: ContextDelegate) => void;
 }) {
   const { t } = useTranslation();
   const status = delegate.creating ? "creating" : delegate.status;
   const statusLabel = delegate.creating ? t("chat.subagentCreating") : t(`chat.subagentStatus.${delegate.status}`);
   const name = delegate.agent || t("chat.subagentUnnamed");
+  const now = useElapsedClock(visible && (delegate.runningSince !== null || delegate.creating));
   const elapsed = delegateElapsedMs(delegate, now);
   const speed = delegateSpeed(delegate, elapsed);
   const metrics = [
@@ -72,16 +62,13 @@ export const DelegateGroup = memo(function DelegateGroup({ delegates, visible, o
   onOpen: (delegate: ContextDelegate) => void;
 }) {
   const { t } = useTranslation();
-  const hasRunning = visible && delegates.some(delegate => delegate.runningSince !== null || delegate.creating);
-  const now = useClock(hasRunning);
   return <ContextGroupFrame title={t("settings.subagents")} icon={<IconBot size={14} />} className="session-context-delegates"
     aside={<span className="session-context-count"><span aria-hidden>{delegates.length}</span>
       <span className="sr-only">{t("chat.subagentCount", { count: delegates.length })}</span></span>}>
     {(id, expanded) => <ul id={id} className="session-context-roster session-context-delegate-list" hidden={!expanded}>
-      {expanded && delegates.map(delegate => {
-        const live = delegate.runningSince !== null || delegate.creating;
-        return <DelegateRow key={delegate.id} delegate={delegate} now={live ? now : 0} onOpen={onOpen} />;
-      })}
+      {expanded && delegates.map(delegate => (
+        <DelegateRow key={delegate.id} delegate={delegate} visible={visible} onOpen={onOpen} />
+      ))}
     </ul>}
   </ContextGroupFrame>;
 });

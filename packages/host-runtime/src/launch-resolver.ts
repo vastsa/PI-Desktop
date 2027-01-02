@@ -5,9 +5,13 @@ import {
   CODEX_CONTEXT_STRATEGY,
   DEFAULT_CONTEXT_STRATEGY,
   ErrorCodes,
+  NAMED_ENDPOINT_PRESETS,
   OAUTH_AUTH_KIND,
+  inferEndpointProfile,
   isActiveInProject,
   isCommandShellCatalog,
+  modelWireIdsEqual,
+  normalizeApiStyle,
   normalizeMode,
   normalizeProviderRetryRules,
   resolveBindingLimits,
@@ -15,6 +19,7 @@ import {
   type CommandShellCatalog,
   type ModelBinding,
   type Mode,
+  type NamedEndpointPreset,
   type SessionThinkingLevel,
   type UserSkillRecord,
   type UserSubagentRecord,
@@ -35,6 +40,7 @@ import {
 } from "@pi-desktop/agent-runtime";
 
 import type { HostRpc } from "./host-ports.js";
+import type { LanThinkingTarget } from "./session-catalog/thinking.js";
 
 /** A provider row as `providers.list` returns it. */
 export type HostProviderRecord = {
@@ -82,6 +88,10 @@ export interface LaunchResolver {
   ): Promise<ResolvedLaunch>;
 }
 
+export type HeadlessLaunchResolver = LaunchResolver & {
+  modelTarget(session: { providerId?: string | null; modelId?: string | null }): Promise<LanThinkingTarget | null>;
+};
+
 export type ModelCatalogPort = {
   /** Catalog metadata for a provider model, or `undefined` for a generic shape. */
   modelConfig(
@@ -115,6 +125,65 @@ function isHostUnavailable(error: unknown): boolean {
   return (error as { errorCode?: string } | null)?.errorCode === ErrorCodes.HOST_UNAVAILABLE;
 }
 
+function presetForVendorKey(vendorKey?: string | null): NamedEndpointPreset | undefined {
+  const key = vendorKey?.trim().toLowerCase();
+  if (!key || key === "custom") return undefined;
+  return NAMED_ENDPOINT_PRESETS.find(
+    (preset) =>
+      preset.vendorKey.toLowerCase() === key ||
+      preset.id.toLowerCase() === key ||
+      preset.aliases?.some((alias) => alias.toLowerCase() === key),
+  );
+}
+
+/**
+ * Resolve the effective base URL and wire API style for a stored provider row.
+ * Strips pasted operation suffixes (`/chat/completions`, `/responses`,
+ * `/messages`, `/models`), fills missing base URLs for named presets, and
+ * infers the wire protocol when `apiStyle` was not saved explicitly.
+ */
+export function resolveProviderEndpoint(
+  provider: Pick<HostProviderRecord, "vendorKey" | "baseUrl" | "apiStyle">,
+): { baseUrl: string | undefined; apiStyle: string | undefined } {
+  const preset = presetForVendorKey(provider.vendorKey);
+  const rawBaseUrl = provider.baseUrl?.trim() || preset?.baseUrl;
+  const explicitApiStyle = provider.apiStyle?.trim() || undefined;
+  if (!rawBaseUrl) {
+    return { baseUrl: undefined, apiStyle: explicitApiStyle ?? preset?.apiStyle };
+  }
+  const profile = inferEndpointProfile({
+    baseUrl: rawBaseUrl,
+    apiStyle: explicitApiStyle ? normalizeApiStyle(explicitApiStyle) : undefined,
+    explicitApiStyle: Boolean(explicitApiStyle),
+    providerKey: provider.vendorKey,
+    providerApiStyle: preset?.apiStyle,
+  });
+  return {
+    baseUrl: profile?.effectiveBaseUrl ?? rawBaseUrl,
+    apiStyle: explicitApiStyle ?? profile?.apiStyle ?? preset?.apiStyle,
+  };
+}
+
+function firstModelIdOf(provider: HostProviderRecord): string | undefined {
+  return provider.models?.find((binding) => binding.id.trim())?.id.trim()
+    || provider.defaultModelId?.trim()
+    || undefined;
+}
+
+function isRunnableHeadlessProvider(provider: HostProviderRecord): boolean {
+  return provider.enabled !== false &&
+    provider.authKind !== OAUTH_AUTH_KIND &&
+    (provider.hasSecret === true || provider.authKind === "none") &&
+    Boolean(firstModelIdOf(provider));
+}
+
+function providerHasModel(provider: HostProviderRecord, modelId: string): boolean {
+  if (provider.models?.length) {
+    return provider.models.some((binding) => modelWireIdsEqual(binding.id, modelId));
+  }
+  return Boolean(provider.defaultModelId && modelWireIdsEqual(provider.defaultModelId, modelId));
+}
+
 /**
  * Launch resolution for a headless Host. It is the desktop's
  * `resolveAgentRuntimeLaunch` minus the surfaces a headless machine does not
@@ -123,7 +192,7 @@ function isHostUnavailable(error: unknown): boolean {
  * command shell, project instructions and memory, the user's skills and
  * subagent definitions — comes from the same host-core registries.
  */
-export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOptions): LaunchResolver {
+export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOptions): HeadlessLaunchResolver {
   const { getHost, dataDir, log } = options;
 
   function requireHost(): HostRpc {
@@ -210,6 +279,62 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     return secret?.value;
   }
 
+  /** The provider and model a session's next turn runs; plugin agents cannot run here. */
+  function selectModel(
+    providers: HostProviderRecord[],
+    session: Record<string, unknown>,
+    settings: Record<string, unknown>,
+    overrides: LaunchOverrides = {},
+  ) {
+    const sessionProviderId = typeof session.providerId === "string" ? session.providerId : undefined;
+    const sessionModelId = typeof session.modelId === "string" ? session.modelId : undefined;
+    const requestedProviderId = overrides.providerId ?? sessionProviderId;
+    if (requestedProviderId && trustedExtensionAgentKeyFromProviderId(requestedProviderId)) {
+      throw launchError("Plugin agents are not available on a headless host", ErrorCodes.MODEL_NOT_CONFIGURED);
+    }
+    const defaultProviderId = typeof settings.defaultProviderId === "string" ? settings.defaultProviderId : undefined;
+    const defaultModelId = typeof settings.defaultModelId === "string" ? settings.defaultModelId : undefined;
+    const requested = requestedProviderId
+      ? providers.find((item) => item.id === requestedProviderId)
+      : undefined;
+    const defaultProvider = defaultProviderId
+      ? providers.find((item) => item.id === defaultProviderId)
+      : undefined;
+    const provider =
+      requested ||
+      (defaultProvider && isRunnableHeadlessProvider(defaultProvider) ? defaultProvider : undefined) ||
+      providers.find(isRunnableHeadlessProvider) ||
+      defaultProvider ||
+      providers.find((item) => item.authKind !== OAUTH_AUTH_KIND && (item.hasSecret || item.authKind === "none")) ||
+      providers[0];
+    const validDefaultModelId =
+      provider && provider.id === defaultProviderId && defaultModelId && providerHasModel(provider, defaultModelId)
+        ? defaultModelId
+        : undefined;
+    const modelId = provider && (
+      (provider.id === requestedProviderId ? overrides.modelId ?? sessionModelId : undefined) ||
+      validDefaultModelId ||
+      firstModelIdOf(provider)
+    );
+    return { provider, modelId, requestedProviderId };
+  }
+
+  /** What the next turn's model can do, without reading its key. */
+  async function modelTarget(session: { providerId?: string | null; modelId?: string | null }): Promise<LanThinkingTarget | null> {
+    const [{ providers }, settings] = await Promise.all([
+      requireHost().call<{ providers: HostProviderRecord[] }>("providers.list", { includeDisabled: false }),
+      requireHost().call<Record<string, unknown>>("settings.get"),
+    ]);
+    const { provider, modelId } = selectModel(providers, session, settings);
+    if (!provider || !modelId) return null;
+    const endpoint = resolveProviderEndpoint(provider);
+    const { capabilities, storedModel } = effectiveModelConfig(provider, modelId, endpoint.baseUrl);
+    return {
+      providerId: provider.id, modelId, supportsReasoning: capabilities.supportsReasoning,
+      supportedThinkingLevels: capabilities.supportedThinkingLevels, defaultThinkingLevel: storedModel?.defaultThinkingLevel,
+    };
+  }
+
   async function resolve(
     sessionId: string,
     session: Record<string, unknown>,
@@ -228,19 +353,7 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     const providers = await host.call<{ providers: HostProviderRecord[] }>("providers.list", {
       includeDisabled: false,
     });
-    const sessionProviderId = typeof session.providerId === "string" ? session.providerId : undefined;
-    const sessionModelId = typeof session.modelId === "string" ? session.modelId : undefined;
-    const requestedProviderId = overrides.providerId ?? sessionProviderId;
-    if (requestedProviderId && trustedExtensionAgentKeyFromProviderId(requestedProviderId)) {
-      throw launchError("Plugin agents are not available on a headless host", ErrorCodes.MODEL_NOT_CONFIGURED);
-    }
-    const defaultProviderId = typeof settings.defaultProviderId === "string" ? settings.defaultProviderId : undefined;
-    const defaultModelId = typeof settings.defaultModelId === "string" ? settings.defaultModelId : undefined;
-    const provider =
-      providers.providers.find((item) => item.id === requestedProviderId) ||
-      providers.providers.find((item) => item.id === defaultProviderId) ||
-      providers.providers.find((item) => item.hasSecret || item.authKind === "none") ||
-      providers.providers[0];
+    const { provider, modelId, requestedProviderId } = selectModel(providers.providers, session, settings, overrides);
     if (!provider) throw launchError("No provider configured", ErrorCodes.MODEL_NOT_CONFIGURED);
     if (provider.authKind === OAUTH_AUTH_KIND) {
       throw launchError(
@@ -252,14 +365,10 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     if (!secretValue && provider.authKind !== "none") {
       throw launchError("Provider API key missing", ErrorCodes.PROVIDER_SECRET_MISSING);
     }
-    const modelId =
-      (provider.id === requestedProviderId ? overrides.modelId ?? sessionModelId : undefined) ||
-      (provider.id === defaultProviderId ? defaultModelId : undefined) ||
-      provider.models?.[0]?.id ||
-      provider.defaultModelId;
     if (!modelId) throw launchError("No model selected for provider", ErrorCodes.MODEL_NOT_CONFIGURED);
 
-    const { modelConfig, capabilities, storedModel } = effectiveModelConfig(provider, modelId, provider.baseUrl);
+    const endpoint = resolveProviderEndpoint(provider);
+    const { modelConfig, capabilities, storedModel } = effectiveModelConfig(provider, modelId, endpoint.baseUrl);
     const thinkingLevel = clampThinkingLevel(
       capabilities,
       normalizeThinkingLevel(
@@ -321,18 +430,26 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
       userDocuments: await activeUserSubagentDocuments(projectPath),
       disabledBuiltins: await disabledBuiltinSubagents(),
     });
+    const resolvedProviders = providers.providers.map((row) => {
+      const resolvedEndpoint = resolveProviderEndpoint(row);
+      return {
+        ...row,
+        ...(resolvedEndpoint.baseUrl ? { baseUrl: resolvedEndpoint.baseUrl } : {}),
+        ...(resolvedEndpoint.apiStyle ? { apiStyle: resolvedEndpoint.apiStyle } : {}),
+      };
+    });
     const subagentBindings = await resolveSubagentProviders({
       definitions: subagentCatalog.definitions,
-      providers: providers.providers,
+      providers: resolvedProviders,
       getSecret,
       resolveModel: async (pinned, pinnedModelId) => {
-        const row = providers.providers.find((candidate) => candidate.id === pinned.id);
-        const resolved = effectiveModelConfig(row ?? { ...pinned, models: [] }, pinnedModelId, pinned.baseUrl);
+        const row = resolvedProviders.find((candidate) => candidate.id === pinned.id);
+        const resolved = effectiveModelConfig(row ?? { ...pinned, models: [] }, pinnedModelId, row?.baseUrl ?? pinned.baseUrl);
         return { modelConfig: resolved.modelConfig, capabilities: resolved.capabilities };
       },
     });
     const subagentModelKeys: string[] = [];
-    for (const row of providers.providers) {
+    for (const row of resolvedProviders) {
       if (!row.enabled) continue;
       for (const binding of row.models ?? []) {
         if (!binding.availableForSubagents) continue;
@@ -401,11 +518,11 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
           id: provider.id,
           name: provider.name,
           vendorKey: provider.vendorKey,
-          baseUrl: provider.baseUrl,
+          baseUrl: endpoint.baseUrl,
           modelId,
           apiKey: secretValue || "",
           authKind: provider.authKind,
-          apiStyle: provider.apiStyle,
+          apiStyle: endpoint.apiStyle,
           ...optionalProviderHeaders(provider.headers),
           supportsReasoning: capabilities.supportsReasoning,
           supportsVision: visionFromModelConfig(modelConfig),
@@ -422,5 +539,5 @@ export function createHeadlessLaunchResolver(options: HeadlessLaunchResolverOpti
     };
   }
 
-  return { resolve };
+  return { resolve, modelTarget };
 }

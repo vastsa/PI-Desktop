@@ -270,6 +270,10 @@ fn resolve_with_existing_ancestor(normalized: PathBuf) -> Result<PathBuf, String
 ///    nonexistent parents cannot hide behind an uncanonicalizable path.
 /// 2. Canonicalization of the deepest existing ancestor, so symlinks inside
 ///    the workspace cannot smuggle a target outside it.
+///
+/// Projects are stored by their real path, so an absolute input may spell the
+/// same folder through a link (macOS `/var`, a linked home). Only its real
+/// location decides whether it is inside.
 pub fn resolve_in_workspace(workspace_root: &Path, input: &str) -> Result<PathBuf, String> {
     let root = simple_canonicalize(workspace_root)
         .map_err(|e| format!("workspace canonicalize failed: {e}"))?;
@@ -281,7 +285,13 @@ pub fn resolve_in_workspace(workspace_root: &Path, input: &str) -> Result<PathBu
 
     let normalized = normalize_lexical(&candidate);
     if !path_is_within(&root, &normalized) {
-        return Err("PATH_OUTSIDE_WORKSPACE".into());
+        if !Path::new(input).is_absolute() {
+            return Err("PATH_OUTSIDE_WORKSPACE".into());
+        }
+        return resolve_with_existing_ancestor(normalized)
+            .ok()
+            .filter(|resolved| path_is_within(&root, resolved))
+            .ok_or_else(|| "PATH_OUTSIDE_WORKSPACE".into());
     }
 
     // Canonicalize the deepest existing ancestor (resolves symlinks), then
@@ -433,6 +443,42 @@ mod tests {
         let p = resolve_in_workspace(root, "newdir/sub/file.txt").unwrap();
         assert!(p.starts_with(simple_canonicalize(root).unwrap()));
         assert!(p.ends_with("newdir/sub/file.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolute_path_through_a_link_to_the_workspace_is_inside() {
+        let parent = tempdir().unwrap();
+        let real = parent.path().join("real");
+        let link = parent.path().join("link");
+        let outside = parent.path().join("outside");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(real.join("a.txt"), "x").unwrap();
+        fs::write(outside.join("secret.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, real.join("escape")).unwrap();
+        // The stored project path is the real one; the link is only an alias.
+        let root = simple_canonicalize(&real).unwrap();
+        let resolve = |path: PathBuf| {
+            resolve_tool_path(&root, &ContainedRoots::new(), path.to_str().unwrap())
+        };
+
+        for name in ["a.txt", "new/b.txt"] {
+            assert_eq!(
+                resolve(link.join(name)).unwrap(),
+                (root.join(name), ToolRoot::Workspace)
+            );
+        }
+        for path in [
+            link.join("escape/secret.txt"),
+            link.join("escape/new.txt"),
+            link.join("../outside/secret.txt"),
+            outside.join("secret.txt"),
+            outside.join("new.txt"),
+        ] {
+            assert_eq!(resolve(path).unwrap_err(), "PATH_OUTSIDE_WORKSPACE");
+        }
     }
 
     #[cfg(unix)]

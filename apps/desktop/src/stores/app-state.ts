@@ -23,6 +23,7 @@ import type {
   PluginSummary,
   PluginTheme,
   PluginViewMeta,
+  ProjectGroupRecord,
   ProjectWorkspace,
   ProviderPublic,
   ReviewRollbackResult,
@@ -291,6 +292,7 @@ export type AppState = {
   /** Return one waiting row to the composer as an editable draft. */
   editQueuedPrompt: (promptId: string) => void;
   sendQueuedNow: (promptId: string) => Promise<void>;
+  sendFirstQueuedNow: (sessionId: string) => Promise<void>;
   refreshQueuedPrompts: (sessionId: string) => Promise<void>;
   applyQueueChanged: (event: AgentQueueChangedEvent) => void;
   compactContext: () => Promise<void>;
@@ -367,6 +369,10 @@ export type AppState = {
   setSessionView: (view: Partial<SessionView> | boolean) => void;
   setShowArchived: (show: boolean) => void;
   renameProject: (path: string, name: string) => void;
+  applyEditedProjectGroup: (
+    previousPath: string,
+    group: ProjectGroupRecord,
+  ) => Promise<void>;
   toggleProjectPinned: (path: string, pinned?: boolean) => void;
   toggleProjectArchived: (path: string) => void;
   restoreProject: (path: string) => void;

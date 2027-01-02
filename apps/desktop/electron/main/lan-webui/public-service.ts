@@ -1,17 +1,19 @@
-import { PUBLIC_WEBUI_DEFAULT_PORT, type PublicWebUiAction, type PublicWebUiView } from "@pi-desktop/shared";
-import { LanError } from "./ports";
+import { PUBLIC_WEBUI_DEFAULT_PORT, normalizePublicUrl, publicRacpEndpoint, type PublicWebUiAction, type PublicWebUiView } from "@pi-desktop/shared";
+import { LanError } from "@pi-desktop/host-runtime";
 import { makeVerifier } from "./public-auth";
-import { createLanServer, type LanAsset, type LanServer, type LanServerHandler } from "./server";
+import { createLanServer, type LanAsset, type LanServer, type RacpEdge } from "./server";
 import { createPublicStateStore, type PublicWebUiConfig } from "./state";
 
 export function createPublicWebUi(deps: {
   dataDir: string;
-  handler: LanServerHandler;
   assets: () => ReadonlyMap<string, LanAsset>;
   onChange: () => void;
   disposing: () => boolean;
   warn: (code: string) => void;
   now?: () => number;
+  racp?: RacpEdge;
+  lanEndpoint?: () => string | null;
+  onResetAppKey?: () => void;
 }) {
   const store = createPublicStateStore(deps.dataDir);
   let config: PublicWebUiConfig | null = null;
@@ -35,7 +37,17 @@ export function createPublicWebUi(deps: {
 
   async function open(settings: PublicWebUiConfig, remember: boolean) {
     if (server || deps.disposing()) throw new LanError(409, "NOT_RUNNING");
-    const next = createLanServer({ handler: deps.handler, assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings, now: deps.now });
+    const next = createLanServer({
+      assets: deps.assets(), onChange: deps.onChange, publicVerifier: settings, now: deps.now, racp: deps.racp,
+      pairings: {
+        devices: settings.devices ?? [],
+        save: (devices) => {
+          if (!config) return;
+          const apps = devices.filter(({ kind }) => kind === "app");
+          save({ ...config, ...(apps.length ? { devices: apps } : { devices: undefined }) });
+        },
+      },
+    });
     try {
       await next.start("127.0.0.1", settings.port);
       if (deps.disposing()) throw new LanError(409, "NOT_RUNNING");
@@ -72,19 +84,34 @@ export function createPublicWebUi(deps: {
         return;
       case "password": {
         if (!config || !server) throw new LanError(409, "NOT_RUNNING");
-        const next = { port: config.port, ...await makeVerifier(action.password) };
+        const next = { ...config, ...await makeVerifier(action.password) };
         if (deps.disposing()) throw new LanError(409, "NOT_RUNNING");
         save(next);
         server.changePassword(next);
         return;
       }
+      case "issueAppPairing": {
+        if (!config || !server) throw new LanError(409, "NOT_RUNNING");
+        const publicUrl = normalizePublicUrl(action.publicUrl);
+        if (!publicUrl) throw new LanError(400, "INVALID_PUBLIC_URL");
+        save({ ...config, publicUrl });
+        const primary = publicRacpEndpoint(publicUrl);
+        const lan = deps.lanEndpoint?.();
+        const endpoints = lan && lan !== primary ? [primary, lan] : [primary];
+        server.issueAppPairing(endpoints);
+        return;
+      }
+      case "resetAppKey":
+        if (!server) throw new LanError(409, "NOT_RUNNING");
+        if (deps.onResetAppKey) deps.onResetAppKey();
+        else server.resetApps();
+        return;
       case "revoke":
-      case "setToolApprovals":
+      case "setRoles":
         if (!server) throw new LanError(409, "NOT_RUNNING");
         if (typeof action.id !== "string") throw new LanError(400, "INVALID_ARGUMENT");
-        if (action.action === "revoke") return server.revoke(action.id);
-        if (typeof action.enabled !== "boolean") throw new LanError(400, "INVALID_ARGUMENT");
-        return server.setToolApprovals(action.id, action.enabled);
+        if (action.action === "revoke") return void server.revoke(action.id);
+        return server.setRoles(action.id, action.roles);
       default:
         throw new LanError(400, "INVALID_ARGUMENT");
     }
@@ -111,9 +138,12 @@ export function createPublicWebUi(deps: {
     view(): PublicWebUiView {
       return {
         enabled: config !== null, running: server !== null, port: config?.port ?? PUBLIC_WEBUI_DEFAULT_PORT,
+        publicUrl: config?.publicUrl ?? null,
+        appPairing: server?.appPairing() ?? null,
         devices: server?.devices() ?? [], error,
       };
     },
+    server: () => server,
     close,
   };
 }

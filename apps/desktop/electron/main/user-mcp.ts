@@ -78,6 +78,26 @@ type Entry = {
   lastUsedAt: number;
 };
 
+type Workspace = {
+  projectPath: string | null;
+  keys: string[];
+  /** Local directory a stdio server runs in for this workspace. */
+  spawnRoot: string;
+  /** The identity belongs to a remote session, never a local folder. */
+  remote: boolean;
+};
+
+/**
+ * How a workspace registers its user MCP servers.
+ *
+ * `remote` marks an identity that belongs to a remote session: an opaque
+ * `remote-project:<id>` or the remote directory of a legacy session. Its
+ * stdio servers run on this machine from home, never from the identity path.
+ */
+export type UserMcpWorkspaceOptions = {
+  remote?: boolean;
+};
+
 /**
  * Servers whose processes may be alive at once.
  *
@@ -104,7 +124,7 @@ export class UserMcpRuntime {
   // Which of those servers host-core reported active in each workspace. Every
   // workspace keeps its own answer, because a global server can be switched off
   // per project and a project server can override a global one.
-  private workspaces = new Map<string, { projectPath: string | null; keys: string[] }>();
+  private workspaces = new Map<string, Workspace>();
   // Servers left above the active cap at the last session assembly, keyed like
   // `workspaces`. They were excluded from that workspace's session (a shared
   // HTTP connection may still serve another workspace), and the flag must be
@@ -128,15 +148,24 @@ export class UserMcpRuntime {
    * the server, or when no workspace lists it any more, so the next call
    * re-handshakes against what the user actually saved.
    */
-  setRecords(records: McpServerRecord[], projectPath: string | null = null): void {
+  setRecords(
+    records: McpServerRecord[],
+    projectPath: string | null = null,
+    options: UserMcpWorkspaceOptions = {},
+  ): void {
     const keys: string[] = [];
     for (const record of records) {
       const key = recordKey(record);
       if (!isDeepStrictEqual(this.records.get(key), record)) this.records.set(key, { ...record });
       keys.push(key);
     }
-    this.workspaces.set(workspaceIdentity(projectPath), { projectPath, keys });
-    const skipped = this.skippedOverCap.get(workspaceIdentity(projectPath));
+    const identity = workspaceIdentity(projectPath);
+    const remote = options.remote ?? this.workspaces.get(identity)?.remote ?? Boolean(projectPath?.startsWith("remote-project:"));
+    // #3351: a remote project is an opaque identity, not a local directory to
+    // spawn in; its user-level stdio servers run on this machine from home.
+    const spawnRoot = remote || !projectPath ? homedir() : resolve(projectPath);
+    this.workspaces.set(identity, { projectPath, keys, spawnRoot, remote });
+    const skipped = this.skippedOverCap.get(identity);
     if (skipped) {
       for (const key of skipped) {
         if (!keys.includes(key)) skipped.delete(key);
@@ -166,6 +195,13 @@ export class UserMcpRuntime {
   /** The workspaces that hold their own list, for refreshing them all at once. */
   listedWorkspaces(): (string | null)[] {
     return [...this.workspaces.values()].map((workspace) => workspace.projectPath);
+  }
+
+  /** Whether a workspace identity belongs to a remote session, never a local folder. */
+  isRemoteWorkspace(projectPath: string | null | undefined): boolean {
+    if (!projectPath) return false;
+    if (projectPath.startsWith("remote-project:")) return true;
+    return this.workspaces.get(workspaceIdentity(projectPath))?.remote === true;
   }
 
   listRecords(projectPath: string | null = null): McpServerRecord[] {
@@ -288,7 +324,9 @@ export class UserMcpRuntime {
     admitted.forEach((record, index) => {
       for (const tool of lists[index]) {
         out.push({
-          binding: toolBinding(record, projectPath, tool.name),
+          // #3351: bindings follow the canonical workspace identity, so catalog
+          // assembly and dispatch in the same remote session agree on the tool.
+          binding: toolBinding(record, workspaceIdentity(projectPath), tool.name),
           fullName: userMcpToolName(record.id, tool.name),
           serverId: record.id,
           toolName: tool.name,
@@ -336,7 +374,7 @@ export class UserMcpRuntime {
     beforeDispatch?: () => void,
   ): Promise<unknown> {
     const found = this.findTool(fullName, projectPath);
-    if (!found || (binding !== undefined && binding !== toolBinding(found.record, projectPath, found.toolName))) {
+    if (!found || (binding !== undefined && binding !== toolBinding(found.record, workspaceIdentity(projectPath), found.toolName))) {
       throw Object.assign(new Error(`unknown mcp tool: ${fullName}`), {
         errorCode: "TOOL_NOT_FOUND",
       });
@@ -644,9 +682,10 @@ export class UserMcpRuntime {
         ? record.timeoutSeconds * 1000
         : undefined;
     const client = this.options.createClient({
-      // Stdio servers inherit the session workspace as their cwd. HTTP
-      // transports do not spawn a child and keep the existing home default.
-      rootPath: record.transport === "stdio" ? workspacePath(projectPath) : homedir(),
+      // Stdio servers inherit the session workspace's local directory as their
+      // cwd; a remote workspace's identity is not a local path, so its servers
+      // run from home. HTTP transports do not spawn a child and keep home.
+      rootPath: record.transport === "stdio" ? this.spawnRoot(projectPath) : homedir(),
       commandPolicy: "trusted",
       server: {
         id: record.id,
@@ -684,6 +723,13 @@ export class UserMcpRuntime {
     return entry;
   }
 
+  private spawnRoot(projectPath: string | null | undefined): string {
+    const workspace = this.workspaces.get(workspaceIdentity(projectPath));
+    if (workspace) return workspace.spawnRoot;
+    if (!projectPath || projectPath.startsWith("remote-project:")) return homedir();
+    return resolve(projectPath);
+  }
+
   private makeRoom(): boolean {
     if (this.entries.size < MAX_CACHED_CONNECTIONS) return true;
     const candidate = [...this.entries.values()]
@@ -700,13 +746,17 @@ export class UserMcpRuntime {
   }
 }
 
-function workspacePath(projectPath: string | null | undefined): string {
-  return projectPath ? resolve(projectPath) : homedir();
-}
-
+/**
+ * Canonical workspace identity for activation keys, connection caches and tool
+ * bindings. A `remote-project:` id is opaque: resolving or case-folding it would
+ * manufacture a local path or merge distinct remote hosts, so it is kept
+ * verbatim as host-core does. The process cwd is resolved separately when a
+ * stdio client is created.
+ */
 function workspaceIdentity(projectPath: string | null | undefined): string {
-  const rootPath = workspacePath(projectPath);
-  return process.platform === "win32" ? rootPath.toLowerCase() : rootPath;
+  if (projectPath?.startsWith("remote-project:")) return projectPath;
+  const identity = !projectPath ? homedir() : resolve(projectPath);
+  return process.platform === "win32" ? identity.toLowerCase() : identity;
 }
 
 /**

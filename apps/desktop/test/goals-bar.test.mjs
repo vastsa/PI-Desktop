@@ -282,7 +282,7 @@ test("pause and clear name the revision and the session", async () => {
   });
 });
 
-test("every goal copy is present in all nine catalogs", async () => {
+test("goal copy is present in every shipped catalog", async () => {
   await withGoalBar(async ({ model }) => {
     const keys = [
       "region",

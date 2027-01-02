@@ -70,6 +70,11 @@ suspend/lock, provider change, disable and app quit stop media and close the
 adapter. If renderer media release is not confirmed, Main quarantines the
 microphone lease instead of reusing it blindly.
 
+A call may instead belong to a page of a paired owner device, which then holds the
+microphone and speaker ([ADR](../../adr/racp-live-voice.md)). The microphone lease,
+widget and window lifecycle above do not apply to it. Locking the computer leaves it
+alone; removing the device or 20 seconds of silence from it ends it.
+
 ## Interaction states
 
 Live Voice uses four presentation states without changing the call protocol or
@@ -195,6 +200,11 @@ settings and its Composer entry are hidden; existing `voice` values and the
 underlying Dictation capability remain unchanged and are not deleted or rewritten
 by the UI. Old settings with no `liveVoice` value read as disabled with no
 bindings.
+
+The retained Dictation service sends controller state and model download
+progress to the main window on `IPC.event.voiceStateChanged` and
+`IPC.event.voiceModelProgress`, respectively. Both use the existing preload
+allowlist; neither enables a hidden UI entry or a Live Voice session.
 
 When the hidden local Dictation capability loads an STT model, it releases the
 model after ten minutes in a terminal phase without a new recording. Starting a

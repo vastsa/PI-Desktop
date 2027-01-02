@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEventEnvelope, UiMessage } from "@pi-desktop/shared";
 
@@ -151,7 +155,7 @@ const launch: LaunchResolver = {
   },
 };
 
-function build() {
+function build(options: Partial<ConstructorParameters<typeof RuntimeService>[0]> = {}) {
   const host = new FakeHost();
   const sidecar = new FakeSidecar();
   const events: AgentEventEnvelope[] = [];
@@ -163,6 +167,7 @@ function build() {
     launch,
     log: (level, message) => logs.push({ level, message }),
     now: () => Date.parse("2026-09-18T00:00:00.000Z"),
+    ...options,
   });
   service.attachHost(host);
   service.attachSidecar(sidecar);
@@ -170,6 +175,42 @@ function build() {
   service.onTurnEnded((info) => ended.push(info));
   return { host, sidecar, service, events, ended, logs };
 }
+
+describe("RuntimeService prompt attachments", () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const prompt = async (supportsVision: boolean) => {
+    const dataDir = await realpath(await mkdtemp(join(tmpdir(), "pi-runtime-att-")));
+    const path = join(dataDir, "scratch", "s1", "photo.png");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, png);
+    const f = build({
+      dataDir,
+      launch: { async resolve(...args) {
+        const resolved = await launch.resolve(...args);
+        return { ...resolved, sidecarParams: { ...resolved.sidecarParams, provider: { ...resolved.sidecarParams.provider, supportsVision } } };
+      } },
+    });
+    await f.service.prompt({
+      sessionId: "s1", content: "look", effectivePermissionMode: "ask",
+      attachments: [{ path, name: "photo.png", kind: "image", mimeType: "image/png", size: png.byteLength }],
+    });
+    await rm(dataDir, { recursive: true, force: true });
+    return { path, sent: f.sidecar.calls.find((call) => call.method === "agent.prompt")!.params, stored: f.host.messages.get("s1")![0]! };
+  };
+
+  it("inlines an image for a vision model and records its content address", async () => {
+    const { sent, stored } = await prompt(true);
+    const ref = `attachments/${createHash("sha256").update(png).digest("hex")}`;
+    expect(stored.attachments).toMatchObject([{ kind: "image", name: "photo.png", ref }]);
+    expect(sent).toMatchObject({ content: "look", attachments: [{ path: ref, data: png.toString("base64") }] });
+  });
+
+  it("hands the file path to a model without vision", async () => {
+    const { path, sent } = await prompt(false);
+    expect(sent.attachments).toEqual([]);
+    expect(sent.content).toContain(path);
+  });
+});
 
 describe("RuntimeService manual compaction against a lost reply (#795)", () => {
   const timeout = () => new Error("sidecar RPC timeout: agent.compact");

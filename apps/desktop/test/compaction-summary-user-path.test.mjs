@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import tailwindcss from "@tailwindcss/vite";
 import { build } from "vite";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { repositoryRoot, resolveElectronBinary, showFrameFixture } from "../../../scripts/e2e/boot.mjs";
 
 // Run inside the fixture's isolated Electron main, never the Desktop host.
 async function exercise(win) {
@@ -69,7 +69,7 @@ test("checkpoint summaries backfill, toggle independently, respect scroll and re
       app.setPath('userData', join(__dirname, 'profile'));
       app.commandLine.appendSwitch('force-prefers-reduced-motion');
       app.whenReady().then(async () => {
-        const win = new BrowserWindow({ show: false, width: 760, height: 720, useContentSize: true,
+        const win = new BrowserWindow({ show: ${showFrameFixture}, width: 760, height: 720, useContentSize: true,
           webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
         win.webContents.on('console-message', e => console.error(e.message));
         await win.loadFile(join(__dirname, 'index.html'));

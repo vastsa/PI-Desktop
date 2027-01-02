@@ -157,6 +157,31 @@ describe("loadSubagentDefinitions", () => {
     expect(diagnostics.join("\n")).toContain('ignoring unknown tool "Nope"');
   });
 
+  it("binds private skill metadata only to the matching registry document, never to copied Markdown", async () => {
+    const skill = { id: "subagent:fixture", name: "Worker notes" };
+    const document = '---\ndescription: Test role.\nextensionLoading: {"skills":{"mode":"auto"}}\nprivateSkills: ["subagent:fixture"]\n---\nWork.\n';
+    const { definitions } = await loadSubagentDefinitions(null, { userDocuments: [
+      { id: "worker", document, privateSkills: [skill] }, { id: "copy", document },
+    ] });
+    expect(definitions.find(role => role.name === "worker")?.privateSkills).toEqual([skill]);
+    expect(definitions.filter(role => role.name !== "worker").every(role => !role.privateSkills)).toBe(true);
+  });
+
+  it("passes user extension loading through the catalog and rejects invalid rules without a legacy fallback", async () => {
+    const loading = { skills: { mode: "auto", include: [] }, mcp: { mode: "follow" }, plugins: { mode: "all", include: ["example.plugin"] } };
+    const document = (settings: unknown) => `---\ndescription: Configured delegate.\ntools: [Read]\nextensionLoading: ${JSON.stringify(settings)}\n---\nWork.\n`;
+    const { definitions, diagnostics } = await loadSubagentDefinitions(null, {
+      userDocuments: [
+        { id: "scoped", document: document(loading) },
+        { id: "broken", document: document({ skills: { mode: "always" } }) },
+      ],
+    });
+    expect(definitions.find(role => role.name === "scoped")?.extensionLoading).toEqual(loading);
+    expect(definitions.some(role => role.name === "broken")).toBe(false);
+    expect(definitions.filter(role => role.source === "builtin").every(role => role.extensionLoading === undefined)).toBe(true);
+    expect(diagnostics).toEqual([expect.stringContaining("extensionLoading.skills")]);
+  });
+
   it("does not read project directories and falls back to builtins", async () => {
     await writeFile(
       join(dir, "project-only.md"),

@@ -2,6 +2,27 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Abre los editores de complementos compatibles en una ventana independiente y vuelve a acoplarlos sin perder tus cambios.",
+      "Prueba el tema de un complemento durante 15 segundos. Si no confirmas que quieres conservarlo, se restaura el tema anterior.",
+      "Pega en tu mensaje el enlace de una sesión de otro proyecto local para compartir un fragmento de la conversación.",
+      "Previsualiza una habilidad antes de importarla para un solo subagente personalizado. Los demás roles no la heredan.",
+      "Gestiona modelos y cambia los ajustes de conversación y comportamiento desde un navegador vinculado con control total.",
+      "Haz más desde un navegador vinculado: revisa planes, gestiona proyectos, tareas programadas y complementos, y usa el navegador integrado del ordenador.",
+      "Las conexiones del navegador y de los hosts remotos se recuperan solas tras la suspensión o un cambio de red.",
+      "Con el cuadro de mensaje vacío, pulsa Alt+Enter (Option+Enter en Mac) para enviar el primer mensaje normal en cola.",
+      "Los hosts remotos salen de la fase experimental: vincula otro PI-Desktop o aiuo-host directamente mediante RACP cifrado desde la nueva configuración de hosts remotos.",
+      "La WebUI mantiene la densidad compacta de escritorio con ratón, conserva borradores en el móvil con gestos táctiles y renderiza imágenes de sesión, fórmulas LaTeX, notas al pie y código resaltado.",
+      "Alt+Space encuentra aplicaciones de Windows por nombre localizado, pinyin y ejecutable, con iconos más nítidos, hasta 64 elementos fijados y superficie translúcida en Windows y macOS.",
+      "Elige tamaño, calidad, fondo o formato al generar o editar imágenes en modelos compatibles y consulta mensajes de error del proveedor con datos sensibles redactados.",
+      "Elige 日本語 en Configuración → Apariencia → Idioma para usar la interfaz y las notas de la versión en japonés, con detección automática en sistemas en japonés.",
+      "Los menús, las tarjetas flotantes y las sesiones activas de Expertos de sesión siguen el idioma de la app cuando hay traducciones disponibles y se actualizan al instante al cambiar de idioma.",
+      "Desplázate o usa Flecha abajo más allá de las primeras 50 coincidencias de archivos @ para cargar el resto bajo demanda en espacios de trabajo locales completos; avisos más claros para claves API restringidas al cliente oficial y fallos de descarga de imágenes, y las pestañas compartidas del gestor de archivos permanecen inactivas hasta seleccionarlas.",
+      "Reemplazar una carpeta de proyecto existente ya no crea duplicados, el autocompletado de archivos @ ahora indexa y busca todas las carpetas de un grupo de proyectos, y las descargas de URL de imágenes generadas respetan las rutas proxy del sistema, personalizadas y PAC.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

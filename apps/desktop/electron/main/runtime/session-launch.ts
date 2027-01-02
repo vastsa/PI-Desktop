@@ -54,7 +54,7 @@ import type { PluginRuntime } from "../plugin-runtime";
 import { loadRemoteWorkspaceInstructions } from "../remote/remote-workspace-instructions.js";
 import { createUserSkillResolver } from "./user-skill-resolver";
 import { createSessionSkillScopes } from "./session-skill-scopes";
-import type { UserMcpRuntime } from "../user-mcp";
+import type { UserMcpRuntime, UserMcpWorkspaceOptions } from "../user-mcp";
 import type { RuntimeState } from "./context";
 import { probeModelList } from "../model-discovery";
 import type { RuntimeProvider } from "./provider-catalog";
@@ -129,14 +129,30 @@ export function createSessionLaunchRuntime({
     ErrorCodes.HOST_UNAVAILABLE;
   async function refreshUserMcp(
     projectPath: string | null | undefined = getWorkspacePath(),
+    options: UserMcpWorkspaceOptions = {},
   ): Promise<McpServerRecord[]> {
     if (!runtimeState.host?.isAvailable()) return [];
+    const identity = projectPath ?? null;
+    const remote = options.remote ?? userMcp.isRemoteWorkspace(identity);
     try {
-      const result = await runtimeState.host!.call<{ servers: McpServerRecord[] }>("mcp.active", {
-        projectPath: projectPath ?? null,
-      });
-      const servers = result.servers ?? [];
-      userMcp.setRecords(servers, projectPath ?? null);
+      let servers: McpServerRecord[];
+      if (remote && identity && !identity.startsWith("remote-project:")) {
+        // #3351: a legacy remote session stores the remote directory as its
+        // project identity. That names a scope, never a local folder: take the
+        // global servers enabled for it without scanning a local directory that
+        // happens to carry the same path.
+        const result = await runtimeState.host!.call<{ servers: McpServerRecord[] }>("mcp.list", {
+          level: "global",
+          projectPath: identity,
+        });
+        servers = (result.servers ?? []).filter((server) => server.enabled);
+      } else {
+        const result = await runtimeState.host!.call<{ servers: McpServerRecord[] }>("mcp.active", {
+          projectPath: identity,
+        });
+        servers = result.servers ?? [];
+      }
+      userMcp.setRecords(servers, identity, { remote });
       return servers;
     } catch (error) {
       if (!isHostUnavailable(error)) {
@@ -173,7 +189,10 @@ export function createSessionLaunchRuntime({
     const { readFile } = await import("node:fs/promises");
     for (const record of records) {
       try {
-        documents.push({ id: record.id, document: await readFile(record.path, "utf8"), filePath: record.path });
+        documents.push({
+          id: record.id, document: await readFile(record.path, "utf8"), filePath: record.path,
+          ...(record.privateSkills?.length ? { privateSkills: record.privateSkills } : {}),
+        });
       } catch (error) {
         logger.app("plugin", "warn", "subagent document unreadable", { data: { id: record.id, error: String(error) } });
       }
@@ -449,8 +468,14 @@ export function createSessionLaunchRuntime({
     // other one — not merely refused when called, since a tool the model can see
     // is a tool it will try.
     const userSkills = await activeUserSkills(projectPath, remoteWorkspace);
-    await refreshUserMcp(projectPath);
-    const userMcpTools = await userMcp.toolsForProject(projectPath ?? null);
+    // #3351: a remote session keeps its project identity for MCP scope and
+    // bindings, while its local stdio servers run on this machine from home:
+    // neither a `remote-project:` id nor a legacy remote directory is a local
+    // directory to spawn in.
+    const userMcpProject = projectPath ?? null;
+    const remoteUserMcp = Boolean(remoteWorkspace || userMcpProject?.startsWith("remote-project:"));
+    await refreshUserMcp(userMcpProject, { remote: remoteUserMcp });
+    const userMcpTools = await userMcp.toolsForProject(userMcpProject);
     // Skill catalog (D174): only id/name/description cross to the sidecar; the
     // document body is fetched on demand through the local `Skill` tool. Host
     // skills come first so a plugin's entry reads as a refinement of them, and

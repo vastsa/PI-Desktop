@@ -8,10 +8,13 @@ mod experts_rpc;
 mod file_batches;
 mod gen_ui;
 mod goals_rpc;
+#[cfg(windows)]
+mod launcher_windows;
 mod market_browse_rpc;
 mod market_install_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
+mod private_skill_rpc;
 mod project_group_rpc;
 mod project_remove_rpc;
 mod provider_preferences;
@@ -71,12 +74,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Mutex, Semaphore};
 
 use crate::agent_capabilities::CapabilityLevel;
-use crate::artifacts;
-use crate::audit;
-use crate::background_tasks;
-use crate::notifications;
 use crate::permissions::{PermissionDecision, PermissionEvaluationParams, PermissionManager};
-use crate::plans;
 use crate::plugin_sessions;
 use crate::plugin_usage;
 use crate::providers::{self, DiscoveredModelInput, ProviderCreateInput, ProviderUpdateInput};
@@ -90,6 +88,7 @@ use crate::turn_permissions;
 use crate::turn_queue;
 use crate::visualizations;
 use crate::workspace::{self, ContainedRoots, ToolRoot};
+use crate::{artifacts, audit, background_tasks, notifications, plans};
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -2092,6 +2091,8 @@ pub(crate) async fn handle_request(
                 }
             }))
         }
+        #[cfg(windows)]
+        "launcher.windows" => launcher_windows::handle(params).await,
         "window.setNativeCornerPreference" => window_corner_rpc::handle(params),
         "browser.chromeSafeStoragePassword" => browser_keychain_rpc::handle().await,
         "window.enableNativeSnap" => window_snap_rpc::handle(params),
@@ -5297,6 +5298,8 @@ pub(crate) async fn handle_request(
             Ok(json!({ "skill": skill }))
         }
 
+        "agents.previewPrivateSkill" => private_skill_rpc::preview(state, params).await,
+        "agents.readPrivateSkill" => private_skill_rpc::read(state, params).await,
         "agents.list" => {
             let mut st = state.lock().await;
             Ok(json!({ "subagents": st.user_subagents.list().map_err(subagent_err)? }))
@@ -7458,7 +7461,7 @@ mod tests {
         // usage_json token kinds, t1 carries none (zeros), and t4 belongs to a
         // soft-deleted session so it must never appear. Different ended_at
         // values make the ASC ordering and the cursor page observable.
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::db::now_ms();
         {
             let st = state.lock().await;
             let conn = st.db.conn();

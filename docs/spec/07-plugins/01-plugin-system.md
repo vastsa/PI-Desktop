@@ -546,6 +546,22 @@ Rules the control encodes:
   cannot leave later project sessions stuck on an earlier failure. Healthy
   connections in other projects, active tool calls, and ongoing handshakes are
   preserved. The returned test status describes the tested workspace.
+- Remote sessions keep their project identity for user MCP scope: an opaque
+  `remote-project:<id>` for a remote project, or the remote directory of a
+  legacy remote session. Activation, project enablement overrides, connection
+  caches and tool bindings key on that identity, so a server scoped to the
+  remote project stays active there and two remote projects never share
+  connections or bindings. A stdio server still executes on the desktop from
+  the user's home directory, never from the remote identity or path, and a
+  remote identity is isolated from the projectless home workspace. A legacy
+  remote session lists only enabled global servers for its identity; host-core
+  never scans a local directory that happens to carry the remote path. That
+  legacy identity is the remote directory itself, so a local project with the
+  identical path shares it; new remote projects use opaque ids and never collide.
+- A stdio spawn failure reports a missing working directory separately from a
+  missing command. Only `ENOENT` or `ENOTDIR` while reading the working
+  directory counts as missing; other `stat` failures keep the original error
+  message instead of being reported as a missing command.
 
 - A Streamable HTTP request that actually carried the session id obtained by
   `initialize` and receives HTTP `404` invalidates that cached session. The

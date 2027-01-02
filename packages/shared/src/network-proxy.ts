@@ -206,6 +206,32 @@ function formatProxyHref(parts: {
   return `${parts.scheme}://${auth}${host}${port}`;
 }
 
+/** Stands in for a saved proxy password wherever settings leave the Host. */
+export const REDACTED_PROXY_PASSWORD = "__pi_saved_password__";
+
+/** The settings a remote client may read. A URL that cannot be parsed is withheld whole. */
+export function redactNetworkProxy(settings: NetworkProxySettings): NetworkProxySettings {
+  if (!settings.url) return settings;
+  const parsed = parseProxyUrl(settings.url);
+  if (!parsed.ok) return { ...settings, url: "" };
+  if (!parsed.value.password) return settings;
+  return { ...settings, url: formatProxyHref({ ...parsed.value, password: REDACTED_PROXY_PASSWORD }) };
+}
+
+/**
+ * Put the saved password back into settings a remote client edited. `null` when
+ * the address or user changed: a saved password never goes to another proxy.
+ */
+export function restoreNetworkProxy(
+  incoming: NetworkProxySettings, saved: NetworkProxySettings | undefined,
+): NetworkProxySettings | null {
+  const next = incoming.url ? parseProxyUrl(incoming.url) : null;
+  if (!next?.ok || next.value.password !== REDACTED_PROXY_PASSWORD) return incoming;
+  const known = saved?.url ? parseProxyUrl(saved.url) : null;
+  if (!known?.ok || (["scheme", "host", "port", "username"] as const).some((part) => known.value[part] !== next.value[part])) return null;
+  return { ...incoming, url: known.value.href };
+}
+
 export function validateNetworkProxy(
   value: unknown,
 ): { ok: true; value: NetworkProxySettings } | { ok: false; error: string } {

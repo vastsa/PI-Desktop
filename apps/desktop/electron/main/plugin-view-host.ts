@@ -9,9 +9,10 @@ import { join, resolve } from "node:path";
 import { builtinWindowBackground } from "@pi-desktop/shared";
 import { PLUGIN_VIEW_ACTIVATE, PLUGIN_VIEW_STANDBY_QUERY } from "../shared/plugin-view-standby";
 import type { PluginViewSelection } from "@pi-desktop/plugin-sdk";
+import { BrowserBackingHost } from "./browser-backing-host";
 import { getModuleDirectory } from "./module-path";
 import { parseAllowedExternalUrl } from "./safe-open-external";
-import { PanelSenders, pageGoneWithin } from "./plugin-panel-senders";
+import { PanelSenders, pageGoneWithin, panelReadyWithin } from "./plugin-panel-senders";
 import { SESSION_SCOPED_EVENTS } from "./plugin-session-scope";
 import {
   PLUGIN_VIEW_LOCATION_EVENT,
@@ -103,6 +104,8 @@ export type PluginViewOpenRequest = {
   instance?: string;
   /** The project or conversation the page serves; written into its entry URL. */
   context?: PluginViewContext;
+  /** A page of its own for a paired device, never shown on this computer. */
+  remote?: { id: string; width: number; height: number };
 };
 
 export type { PluginViewBounds };
@@ -135,6 +138,7 @@ type LiveView = {
   redocking?: boolean;
   trial?: boolean;
   editor?: boolean;
+  remote?: boolean;
   selection?: PluginViewOpenRequest["selection"];
 };
 
@@ -148,7 +152,11 @@ function liveViewKey(pluginId: string, viewId: string, instance?: string): strin
   return instance ? `${base}#${instance}` : base;
 }
 
+const remoteViewKey = (id: string) => `remote:${id}`;
+
 export class PluginViewHost {
+  /** Keeps the pages of paired devices rendering without a window. */
+  private readonly backing = new BrowserBackingHost();
   private views = new Map<string, LiveView>();
   private window: BrowserWindow | null = null;
   /** The one view currently attached to the window, if any. */
@@ -205,7 +213,7 @@ export class PluginViewHost {
     const dockedOnly = SESSION_SCOPED_EVENTS.has(event);
     const channel = `pi-plugin-panel-event:${event}`;
     for (const entry of this.views.values()) {
-      if (entry.standby || (dockedOnly && entry.panel)) continue;
+      if (entry.standby || (dockedOnly && (entry.panel || entry.remote))) continue;
       if (filter && !filter(entry.pluginId)) continue;
       const wc = entry.view.webContents;
       if (wc.isDestroyed()) continue;
@@ -437,6 +445,30 @@ export class PluginViewHost {
     return this.senders.pluginFor(senderId);
   }
 
+  /** Open a page for a paired device and wait, bounded, until it has loaded. */
+  async openRemote(request: PluginViewOpenRequest & { remote: NonNullable<PluginViewOpenRequest["remote"]> }): Promise<void> {
+    this.createEntry(request, false);
+    const { view } = this.views.get(remoteViewKey(request.remote.id))!;
+    const { width, height } = request.remote;
+    view.setBounds({ x: 0, y: 0, width, height });
+    view.webContents.setBackgroundThrottling(false);
+    this.backing.attach(view, { width, height });
+    await panelReadyWithin(new Promise<void>((resolve, reject) => {
+      view.webContents.once("did-finish-load", () => resolve());
+      view.webContents.once("did-fail-load", (_event, _code, description) => reject(new Error(description)));
+      view.webContents.once("destroyed", () => reject(new Error("the plugin page closed while loading")));
+    }), request.pluginId);
+  }
+
+  remotePage(id: string): WebContents | null {
+    const contents = this.views.get(remoteViewKey(id))?.view.webContents;
+    return contents && !contents.isDestroyed() ? contents : null;
+  }
+
+  closeRemote(id: string): void {
+    this.destroy(remoteViewKey(id));
+  }
+
   /** Allocate and load trusted chrome without a location, sender grant or attachment. */
   prewarm(request: Omit<PluginViewOpenRequest, "location" | "selection" | "requestId" | "restoreOnly">): void {
     if (this.views.size < MAX_LIVE_VIEWS && !this.has(request.pluginId, request.viewId)) this.createEntry(request, true);
@@ -486,9 +518,10 @@ export class PluginViewHost {
   }
 
   private createEntry(request: PluginViewOpenRequest, standby: boolean): void {
-    const key = liveViewKey(request.pluginId, request.viewId, request.instance);
+    const key = request.remote ? remoteViewKey(request.remote.id) : liveViewKey(request.pluginId, request.viewId, request.instance);
     const view = this.createView(request);
     const entry: LiveView = {
+      ...(request.remote ? { remote: true } : {}),
       key,
       pluginId: request.pluginId,
       viewId: request.viewId,
@@ -648,7 +681,7 @@ export class PluginViewHost {
   private applyZoomToAll(zoom: number): void {
     this.appliedZoom = zoom;
     for (const entry of this.views.values()) {
-      this.applyZoom(entry.view.webContents, zoom);
+      if (!entry.remote) this.applyZoom(entry.view.webContents, zoom);
     }
   }
 
@@ -765,6 +798,7 @@ export class PluginViewHost {
     if (this.wantedKey === key) this.wantedKey = null;
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
+    if (entry.remote) this.backing.detach(entry.view);
     const panel = entry.panel;
     entry.panel = undefined;
     if (panel && !panel.isDestroyed()) panel.destroy();
@@ -820,10 +854,10 @@ export class PluginViewHost {
   private evictBeyondLimit(): void {
     // Detached windows have their own lifetime. They must neither evict the
     // next docked page being created nor be evicted by browsing other tabs.
-    while ([...this.views.values()].filter(entry => !entry.panel).length > MAX_LIVE_VIEWS) {
+    while ([...this.views.values()].filter(entry => !entry.panel && !entry.remote).length > MAX_LIVE_VIEWS) {
       const candidates = [...this.views.values()]
         .filter((entry) => entry.key !== this.visibleKey)
-        .filter(entry => !entry.panel && !entry.editor && entry.usedAt !== this.clock)
+        .filter(entry => !entry.panel && !entry.remote && !entry.editor && entry.usedAt !== this.clock)
         .sort((a, b) => a.usedAt - b.usedAt);
       const oldest = candidates[0];
       if (!oldest) return;
@@ -869,14 +903,16 @@ export class PluginViewHost {
     // A docked view gets exactly one web contents. `window.open` would mint a
     // chromeless window outside the egress policy applied above.
     wc.setWindowOpenHandler(({ url }) => {
-      const allowed = parseAllowedExternalUrl(url);
+      // A link tapped on a phone must not open a browser window here.
+      const allowed = request.remote ? null : parseAllowedExternalUrl(url);
       if (allowed) void shell.openExternal(allowed);
       return { action: "deny" };
     });
     // A page renders at 100% until the host can touch it, so set the factor now
     // and again on each fresh document: the first paint is already sized.
-    this.applyZoom(wc, this.viewZoom());
-    wc.on("dom-ready", () => this.applyZoom(wc, this.viewZoom()));
+    const zoom = () => (request.remote ? 1 : this.viewZoom());
+    this.applyZoom(wc, zoom());
+    wc.on("dom-ready", () => this.applyZoom(wc, zoom()));
     return view;
   }
 }

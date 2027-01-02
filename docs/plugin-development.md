@@ -1641,6 +1641,7 @@ export default defineExpert({
 | `id` | `string` | Required | `^[a-z][a-z0-9._-]{0,63}$`; unique per plugin; prototype keys (`__proto__`, `constructor`, `prototype`) forbidden; max **16** Experts per plugin |
 | `label` | `string` | Required | Non-empty display label shown in the `+` menu and hover card (toolbar chip compacts to 5 chars; avatar-only at `<= 560px`) |
 | `description` | `string` | Optional | Short explanation shown in the hover card and picker tooltip |
+| `i18n` | `Record<string, { label?: string; description?: string }>` | Optional | Display text shared by all versions. Use `en` and `zh-CN`; missing or blank fields fall back to the Expert's own `label` or `description`. The source plugin name comes from `manifest.i18n`. |
 | `avatar` | `string` | Optional | Safe plugin-relative path ending in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, or `.svg`, max **256 KiB** (`262144` bytes). No remote URLs, absolute paths, `..`, or escaping symlinks. Host validates magic bytes and rejects active/external SVG content; omitted or invalid avatars fall back to the monogram |
 | `latest` | `string` | Required | Must be an own key present in `versions`; new sessions only see `latest` |
 | `versions` | `Record<string, Version>` | Required | 1..**16** entries; version keys match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; prototype keys forbidden |

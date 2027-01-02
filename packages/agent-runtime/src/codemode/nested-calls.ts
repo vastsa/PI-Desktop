@@ -127,7 +127,7 @@ export interface NestedToolHost {
    */
   emit(event: NestedToolEvent, nestedParentToolCallId: string, ts?: number): void;
   /** Track/untrack a running nested call (steering guard, activity). */
-  track(toolCallId: string, info: { toolName: string; args: unknown; startedAt: number }): void;
+  track(toolCallId: string, info: { toolName: string; args: unknown; startedAt: number; callerId: string }): void;
   untrack(toolCallId: string): void;
   /** Release Host batch state that a one-call nested batch may have registered. */
   settleBatch(message: AssistantMessage): void;
@@ -199,7 +199,7 @@ export class NestedToolRunner {
         let started = false;
         try {
           message = this.host.issuingMessage(toolCall);
-          this.host.track(toolCall.id, { toolName: name, args: toolCall.arguments, startedAt });
+          this.host.track(toolCall.id, { toolName: name, args: toolCall.arguments, startedAt, callerId });
           this.host.emit({ type: "tool_start", toolCallId: toolCall.id, toolName: name, args: toolCall.arguments }, callerId, startedAt);
           started = true;
           const checkBinding = () => {

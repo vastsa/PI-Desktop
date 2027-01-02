@@ -505,7 +505,15 @@ fn package_root(
     Ok(Some(root.to_path_buf()))
 }
 
-fn package_relative_path(root: &Path, path: &Path) -> Result<String> {
+pub(crate) fn parse_import_document(
+    path: &Path,
+    raw: &str,
+) -> Option<(String, Option<String>, String)> {
+    let (metadata, body) = workspace::parse_document(path, raw, &mut HashSet::new())?;
+    Some((metadata.name, metadata.description, body))
+}
+
+pub(crate) fn package_relative_path(root: &Path, path: &Path) -> Result<String> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| anyhow::anyhow!("SKILL_INVALID: package path escapes its root"))?;

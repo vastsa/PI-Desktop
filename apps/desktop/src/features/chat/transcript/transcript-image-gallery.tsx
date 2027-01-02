@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useOpenChatFileRef, useRevealChatFileRef } from "../../../hooks/use-preview-target";
 import { imageDownloadName } from "../../../lib/image-download-name";
 import { openHttpUrl } from "../../../lib/open-http-url";
+import { ReferencedImageScope } from "../../../lib/use-referenced-image-data-url";
 import { ImageViewer } from "./ImageViewer";
 import type { ImageViewerItem } from "./ImageViewerThumbnail";
 
@@ -111,18 +112,20 @@ export function TranscriptImageGallery({ children }: { children: ReactNode }) {
     };
   });
   return (
-    <GalleryContext.Provider value={gallery}>
-      {children}
-      {viewer && items ? (
-        <ImageViewer
-          items={items}
-          selectedIndex={viewer.index}
-          onSelect={(index) => setViewer((current) => current && { ...current, index })}
-          onClose={() => setViewer(null)}
-          focusReturnRef={focusReturnRef}
-        />
-      ) : null}
-    </GalleryContext.Provider>
+    <ReferencedImageScope>
+      <GalleryContext.Provider value={gallery}>
+        {children}
+        {viewer && items ? (
+          <ImageViewer
+            items={items}
+            selectedIndex={viewer.index}
+            onSelect={(index) => setViewer((current) => current && { ...current, index })}
+            onClose={() => setViewer(null)}
+            focusReturnRef={focusReturnRef}
+          />
+        ) : null}
+      </GalleryContext.Provider>
+    </ReferencedImageScope>
   );
 }
 

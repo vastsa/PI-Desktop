@@ -37,6 +37,11 @@ instructions, plugin installation intent, scheduled automations,
 and optional project memory. Credentials are opt-in. Provider API keys and MCP
 environment variables/headers are included only when the credential category
 is selected; OAuth access/refresh tokens and cookies are never exported.
+Private skills imported by a custom subagent are device-local. Capture omits
+package contents, ownership metadata and private selection IDs. Apply ignores
+import tickets and remote private IDs, and preserves local exclusions when
+merging public Skill rules. Syncing a role never installs its private packages.
+
 The instruction adapter reads only the fixed global `~/.pi/agent/AGENTS.md`
 and each registered project's root `AGENTS.md`; it does not scan nested
 repositories or arbitrary files. Imported instruction files are written only
@@ -270,6 +275,11 @@ network attempts use bounded exponential retry with jitter; paused, locked,
 incompatible, authentication, and wrong-password states do not spin retry
 loops. The worker is cancelled with the host; there is no extra daemon after
 the app exits.
+
+An import that waits for approval does not shorten that interval: a check that
+finds it unchanged counts as a run. The host keeps the decoded bundle in memory
+while it is staged and reads it again only when the file changes, because state
+reads and scheduler ticks need it under the application lock.
 
 ## 6. Durability and compatibility
 

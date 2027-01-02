@@ -93,10 +93,9 @@ test("a matching session/effective mode leaves the sidecar call without an overr
   );
 });
 
-test("a narrower per-turn ceiling forwards permissionMode without refusing the turn", async () => {
-  // The default policy `remoteMaxPermissionMode` is `ask`, so a non-paired
-  // controller on an `auto` session must run under `ask`. The narrower ceiling
-  // rides through as a `permissionMode` override on the sidecar prompt.
+test("a remote turn runs under the recorded auto ceiling and Desktop's own turn has none", async () => {
+  // Desktop policy (D696) lets the live session mode decide for every device,
+  // while the recorded ceiling keeps the queue and continuation safeguards.
   const { bridge, prompts } = fixture({ sessionPermissionMode: "auto" });
   const remoteController = {
     subject: "remote-controller",
@@ -110,9 +109,12 @@ test("a narrower per-turn ceiling forwards permissionMode without refusing the t
   assert.ok(promptCall, "sidecar prompt must be invoked");
   assert.equal(
     promptCall.request.permissionMode,
-    "ask",
-    "a narrower effective mode must attach as a per-turn override",
+    "auto",
+    "the ceiling must reach the Host so it binds the durable turn",
   );
+  const own = fixture({ sessionPermissionMode: "auto" });
+  await callStart(own.bridge, DESKTOP_PRINCIPAL);
+  assert.equal(own.prompts.find((entry) => entry.channel === IPC.invoke.agentPrompt).request.permissionMode, undefined);
 });
 
 test("an unbound turn still checks for a widening mode before dispatch", async () => {
@@ -163,7 +165,7 @@ test("a LAN-like subject alone still carries the remote ceiling when the session
   const outcome = await callStart(bridge, lanPhone);
   assert.ok(outcome?.turn, "the phone turn starts");
   const promptCall = prompts.find((entry) => entry.channel === IPC.invoke.agentPrompt);
-  assert.equal(promptCall.request.permissionMode, "ask");
+  assert.equal(promptCall.request.permissionMode, "auto");
 });
 
 test("a queued remote turn keeps its ceiling in the durable queue record", async () => {
@@ -176,7 +178,7 @@ test("a queued remote turn keeps its ceiling in the durable queue record", async
     context: { requestId: "req-queued" },
   });
   assert.equal(queued.turn.status, "queued");
-  assert.equal(pushed.at(-1)?.permissionCeiling, "ask");
+  assert.equal(pushed.at(-1)?.permissionCeiling, "auto");
   assert.equal(prompts.length, 0, "nothing runs while the session is busy");
 });
 
@@ -227,6 +229,22 @@ test("restoring a queued reference reports the missing excerpt, not a fresh read
   assert.deepEqual(result, []);
   assert.ok(!methods.includes("session.get"));
   assert.match(withReferenceStatus(request.content, request, result), /session_reference_unavailable/);
+});
+
+test("manual compaction holds ordinary and immediate drafts through checkpoint release", async () => {
+  const { bridge, prompts, dispatched } = fixture({ sessionPermissionMode: "ask" });
+  const release = bridge.queue.holdForCompaction("s1");
+  await bridge.queue.push({ sessionId: "s1", content: "later" });
+  await bridge.queue.push({ sessionId: "s1", content: "first", immediateSend: true });
+  bridge.ingest({ sessionId: "s1", ts: 1, event: { type: "compaction_end", reason: "manual", ok: true, willRetry: false } });
+  assert.deepEqual(bridge.queue.list("s1").map(row => row.content), ["first", "later"]);
+  assert.deepEqual(prompts, []);
+  release();
+  await dispatched;
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].request.content, "first");
+  assert.equal(prompts[0].request[PROMOTED_PROMPT], true);
+  assert.deepEqual(bridge.queue.list("s1").map(row => row.content), ["later"]);
 });
 
 test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {

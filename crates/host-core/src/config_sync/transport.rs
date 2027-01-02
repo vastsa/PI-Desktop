@@ -13,6 +13,10 @@ pub(crate) mod tests;
 
 const MAX_REMOTE_OBJECT_BYTES: usize = 64 * 1024 * 1024;
 
+fn signing_timestamp(now: jiff::Timestamp) -> String {
+    now.strftime("%Y%m%dT%H%M%SZ").to_string()
+}
+
 // Deliberately not Debug: connection credentials must never enter logs.
 pub struct S3Config {
     pub endpoint: String,
@@ -213,7 +217,7 @@ impl S3Transport {
             &self.credentials,
             &body,
             &mut headers,
-            &chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string(),
+            &signing_timestamp(jiff::Timestamp::now()),
         )?;
         // reqwest derives Host / HTTP/2 :authority from this same URL. Keep it
         // in the signature, but do not emit a second explicit authority field.

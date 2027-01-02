@@ -203,6 +203,128 @@ test("a stdio server runs from and is reused only within its session workspace",
   );
 });
 
+test("remote projects run user stdio servers from home in isolated workspaces (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  const remoteProject = "remote-project:0d6a3c4e-6f0e-4a4e-9c6d-2f1b8a2d9e11";
+  const otherRemote = "remote-project:7b1e2f3a-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+  const record = stubRecord(serverDir, { env: { STUB_REPORT_CWD: "1" } });
+  rt.setRecords([record], null);
+  rt.setRecords([record], remoteProject);
+  rt.setRecords([record], otherRemote);
+
+  const tools = await rt.toolsForProject(remoteProject);
+  assert.ok(tools.some((tool) => tool.fullName === "mcp_stub_cwd"));
+  const home = await rt.callTool("mcp_stub_cwd", {}, null);
+  const remoteResult = await rt.callTool("mcp_stub_cwd", {}, remoteProject);
+  const otherResult = await rt.callTool("mcp_stub_cwd", {}, otherRemote);
+  for (const result of [home, remoteResult, otherResult]) {
+    assert.equal(result.content[0].text.split("|")[0], realpathSync(homedir()));
+  }
+  const pid = (result) => result.content[0].text.split("|")[1];
+  assert.notEqual(pid(remoteResult), pid(home), "a remote project keeps its own connection");
+  assert.notEqual(pid(remoteResult), pid(otherResult), "remote projects never share connections");
+  assert.notEqual(pid(otherResult), pid(home), "another remote project keeps its own connection");
+  // A PTC binding from one remote project cannot dispatch through another.
+  await assert.rejects(
+    rt.callTool(tools[0].fullName, {}, otherRemote, "ptc", tools[0].binding),
+    { errorCode: "TOOL_NOT_FOUND" },
+  );
+  await rt.callTool(tools[0].fullName, {}, remoteProject, "ptc", tools[0].binding);
+});
+
+test("a server scoped to a remote project is active there and hidden elsewhere (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  const remoteProject = "remote-project:0d6a3c4e-6f0e-4a4e-9c6d-2f1b8a2d9e11";
+  const otherRemote = "remote-project:7b1e2f3a-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+  const scoped = stubRecord(serverDir, { scope: { mode: "projects", projects: [remoteProject] } });
+  rt.setRecords([scoped], remoteProject);
+  rt.setRecords([], otherRemote);
+  rt.setRecords([], null);
+
+  assert.equal((await rt.toolsForProject(remoteProject)).length, 2);
+  assert.match(JSON.stringify(await rt.callTool("mcp_stub_lookup", {}, remoteProject)), /lookup/);
+  assert.deepEqual(await rt.toolsForProject(otherRemote), []);
+  assert.deepEqual(await rt.toolsForProject(null), []);
+  await assert.rejects(rt.callTool("mcp_stub_lookup", {}, otherRemote), { errorCode: "TOOL_NOT_FOUND" });
+  await assert.rejects(rt.callTool("mcp_stub_lookup", {}, null), { errorCode: "TOOL_NOT_FOUND" });
+});
+
+test("a remote server hidden by scope is refused even while its tool name is cached (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  const remoteProject = "remote-project:0d6a3c4e-6f0e-4a4e-9c6d-2f1b8a2d9e11";
+  const otherRemote = "remote-project:7b1e2f3a-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+  rt.setRecords([stubRecord(serverDir)], remoteProject);
+  await rt.toolsForProject(remoteProject);
+  assert.equal(rt.hasTool("mcp_stub_lookup"), true);
+
+  rt.setRecords([stubRecord(serverDir, { scope: { mode: "projects", projects: [otherRemote] } })], remoteProject);
+  assert.equal(rt.hasTool("mcp_stub_lookup"), true, "the cached name survives as a routing hint");
+  assert.deepEqual(await rt.toolsForProject(remoteProject), []);
+  await assert.rejects(rt.callTool("mcp_stub_lookup", {}, remoteProject), (error) => {
+    assert.equal(error.errorCode, "TOOL_NOT_FOUND");
+    assert.match(error.message, /not active for this session/);
+    return true;
+  });
+});
+
+test("same-id project servers stay isolated across remote and home workspaces (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  const remoteProject = "remote-project:0d6a3c4e-6f0e-4a4e-9c6d-2f1b8a2d9e11";
+  const otherRemote = "remote-project:7b1e2f3a-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+  const localProject = projectDir("local");
+  rt.setRecords([projectStubRecord(serverDir, remoteProject, { env: { STUB_TAG: "remote" } })], remoteProject);
+  rt.setRecords([projectStubRecord(serverDir, otherRemote, { env: { STUB_TAG: "other" } })], otherRemote);
+  rt.setRecords([projectStubRecord(serverDir, localProject, { env: { STUB_TAG: "local" } })], localProject);
+
+  assert.deepEqual(rt.listRecords(remoteProject).map((record) => record.projectPath), [remoteProject]);
+  assert.deepEqual(rt.listRecords(otherRemote).map((record) => record.projectPath), [otherRemote]);
+  assert.deepEqual(rt.listRecords(localProject).map((record) => record.projectPath), [localProject]);
+  for (const project of [remoteProject, otherRemote, localProject]) {
+    assert.equal((await rt.toolsForProject(project)).length, 2);
+  }
+  assert.match(JSON.stringify(await rt.callTool("mcp_stub_lookup", {}, remoteProject)), /remote:lookup/);
+  assert.match(JSON.stringify(await rt.callTool("mcp_stub_lookup", {}, otherRemote)), /other:lookup/);
+  assert.match(JSON.stringify(await rt.callTool("mcp_stub_lookup", {}, localProject)), /local:lookup/);
+
+  rt.setRecords([], remoteProject);
+  assert.deepEqual(await rt.toolsForProject(remoteProject), []);
+  assert.equal((await rt.toolsForProject(otherRemote)).length, 2);
+  assert.equal((await rt.toolsForProject(localProject)).length, 2);
+  await assert.rejects(rt.callTool("mcp_stub_lookup", {}, remoteProject), { errorCode: "TOOL_NOT_FOUND" });
+});
+
+test("a legacy remote path runs user stdio servers from home, not from that path (#3351)", async (t) => {
+  const serverDir = stubDir();
+  const rt = runtime(t);
+  const legacyRemote = "/srv/legacy-workspace";
+  rt.setRecords([stubRecord(serverDir, { env: { STUB_REPORT_CWD: "1" } })], null);
+  rt.setRecords([stubRecord(serverDir, { env: { STUB_REPORT_CWD: "1" } })], legacyRemote, { remote: true });
+
+  assert.equal(rt.isRemoteWorkspace(legacyRemote), true);
+  const tools = await rt.toolsForProject(legacyRemote);
+  assert.ok(tools.some((tool) => tool.fullName === "mcp_stub_cwd"));
+  const remoteResult = await rt.callTool("mcp_stub_cwd", {}, legacyRemote);
+  const homeResult = await rt.callTool("mcp_stub_cwd", {}, null);
+  assert.equal(remoteResult.content[0].text.split("|")[0], realpathSync(homedir()));
+  assert.equal(homeResult.content[0].text.split("|")[0], realpathSync(homedir()));
+  assert.notEqual(
+    remoteResult.content[0].text.split("|")[1],
+    homeResult.content[0].text.split("|")[1],
+    "a legacy remote identity never borrows the home workspace connection",
+  );
+  await rt.callTool(tools[0].fullName, {}, legacyRemote, "ptc", tools[0].binding);
+  // A later settings refresh without options keeps the workspace remote and
+  // its home spawn root.
+  rt.setRecords([stubRecord(serverDir, { env: { STUB_REPORT_CWD: "1" } })], legacyRemote);
+  assert.equal(rt.isRemoteWorkspace(legacyRemote), true);
+  const refreshed = await rt.callTool("mcp_stub_cwd", {}, legacyRemote);
+  assert.equal(refreshed.content[0].text.split("|")[0], realpathSync(homedir()));
+});
+
 test("the stdio connection cache stays bounded and evicted workspaces reconnect", async (t) => {
   let active = 0;
   let peakActive = 0;
@@ -431,6 +553,12 @@ test("mcp.list reports over-cap flags for the queried project, not the open work
   rt.setRecords(servers, viewed);
   await rt.toolsForProject(viewed);
 
+  const originalRefresh = rt.refreshStatuses;
+  rt.refreshStatuses = () => assert.fail("picker must not refresh server connections");
+  const catalog = await handlers.get(IPC.invoke.mcpList)({ projectPath: viewed, catalogOnly: true });
+  assert.equal(catalog.servers.length, 17);
+  assert.ok(catalog.statuses.some(status => status.skippedOverCap));
+  rt.refreshStatuses = originalRefresh;
   const viewedList = await handlers.get(IPC.invoke.mcpList)({ projectPath: viewed });
   const viewedStatuses = viewedList.statuses.filter((status) => status.skippedOverCap).map((status) => status.serverId);
   assert.deepEqual(viewedStatuses, ["server-16"]);

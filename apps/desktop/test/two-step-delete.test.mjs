@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const LOCALE_IDS = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ko", "tr", "pt-BR"];
+const LOCALE_IDS = ["en", "zh-CN", "zh-TW", "de", "es", "fr", "ja", "ko", "tr", "pt-BR"];
 
 /** The label every locale arms its delete item with. */
 const CONFIRM_LABELS = {
@@ -16,6 +16,7 @@ const CONFIRM_LABELS = {
   de: "Löschen?",
   es: "¿Eliminar?",
   fr: "Supprimer ?",
+  ja: "削除しますか？",
   ko: "삭제할까요?",
   tr: "Silinsin mi?",
   "pt-BR": "Excluir?",

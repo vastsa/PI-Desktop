@@ -149,7 +149,7 @@ fn marketplace_install_refreshes_catalog_before_checksum_verification() {
         fs::write(
             mgr.market_cache_meta_path(),
             serde_json::to_string(&json!({
-                "fetchedAt": Utc::now().to_rfc3339()
+                "fetchedAt": utc_now()
             }))
             .unwrap(),
         )
@@ -2917,6 +2917,17 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
             .collect()
     };
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
+    // Startup reconciles bundled rows (including timestamps). The rejected
+    // installs must not change any byte of the post-restart registry.
+    let after_restart = fs::read_to_string(&registry_path).unwrap();
+    let legacy = |text: &str| {
+        serde_json::from_str::<Vec<serde_json::Value>>(text)
+            .unwrap()
+            .into_iter()
+            .find(|row| row["id"] == "e2e.foo!bar")
+            .unwrap()
+    };
+    assert_eq!(legacy(&registry), legacy(&after_restart));
 
     for alias in ["e2e.foo_bar", "e2e.Foo_Bar"] {
         let second = dir.path().join(format!("src-{alias}"));
@@ -2935,7 +2946,7 @@ fn a_valid_id_cannot_take_over_a_legacy_plugin_stored_under_its_sanitized_name()
 
     assert_eq!(fs::read_to_string(installed_main).unwrap(), "// first\n");
     assert_eq!(fs::read_to_string(owner_file).unwrap(), "legacy data");
-    assert_eq!(fs::read_to_string(&registry_path).unwrap(), registry);
+    assert_eq!(fs::read_to_string(&registry_path).unwrap(), after_restart);
     assert_eq!(ids(&mgr), ["e2e.foo!bar"]);
 }
 
@@ -3018,6 +3029,7 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
     let experts = json!([{
         "id": "rust-reviewer",
         "label": "Rust Reviewer",
+        "i18n": {"en": {"label": "Review"}, "zh-CN": {"description": "检查代码"}},
         "latest": "1.0.0",
         "versions": {
             "1.0.0": { "prompt": "Review Rust code" }
@@ -3030,10 +3042,24 @@ fn expert_contribution_requires_agent_expert_permission_and_derives_capability()
         "expected agent.expert error, got: {err}"
     );
 
-    write_expert_plugin(&pkg, json!(["agent.expert"]), experts);
+    write_expert_plugin(&pkg, json!(["agent.expert"]), experts.clone());
     let manifest = PluginManager::read_manifest(&pkg).unwrap();
     let caps = permissions::derive_capabilities(&manifest);
     assert!(caps.iter().any(|c| c == "experts"));
+
+    for invalid in [
+        json!([]),
+        json!({"en": null}),
+        json!({"en": {"label": 42}}),
+        json!({"fr": {"description": []}}),
+        json!({"constructor": {}}),
+    ] {
+        let mut malformed = experts.clone();
+        malformed[0]["i18n"] = invalid;
+        write_expert_plugin(&pkg, json!(["agent.expert"]), malformed);
+        let err = PluginManager::read_manifest(&pkg).unwrap_err();
+        assert!(err.to_string().contains("i18n"), "{err}");
+    }
 }
 
 #[test]

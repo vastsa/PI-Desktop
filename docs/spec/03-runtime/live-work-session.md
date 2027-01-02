@@ -20,6 +20,10 @@ target session's current model and permission policy.
   unbound and the user can list and select a target by voice. Main resolves the
   renderer's session hint against a fresh Desktop/Native Pi/Remote catalog and
   fails closed when it is missing or ambiguous.
+- After an asynchronous catalog read for a call-bound operation, Main checks
+  that the same grant still exists. Closing the call or replacing the grant
+  invalidates that read, even if a new call reuses the same IDs. This does
+  not cancel work the backend already admitted.
 - There is no per-call **Allow work requests** gate or mandatory preselection.
   A voice work request remains only a candidate: the target backend continues
   to enforce its existing identity, admission, permission, and approval rules.

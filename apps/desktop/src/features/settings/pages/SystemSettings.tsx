@@ -8,6 +8,7 @@
  */
 import type { AppSettings, ShortcutPlatform } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
+import { isRemoteClient } from "../../../lib/client-surface";
 import { SettingsToggle } from "../../../components/ui";
 import { NetworkProxySection } from "../../../components/settings/NetworkProxySection";
 import { LanWebUiSection } from "../../lan-webui/LanWebUiSection";
@@ -30,7 +31,8 @@ export function SystemSettings({
     <div className="settings-stack">
       <NetworkProxySection settings={settings} saveSettings={saveSettings} />
 
-      <LanWebUiSection />
+      {/* Devices are paired and revoked on the computer. */}
+      {isRemoteClient() ? null : <LanWebUiSection />}
 
       <StorageSettingsSection />
 
@@ -61,7 +63,7 @@ export function SystemSettings({
         </SettingsRow>
       </SettingsCard>
 
-      {platform !== "darwin" && <CloseBehaviorSection />}
+      {isRemoteClient() ? null : platform !== "darwin" && <CloseBehaviorSection />}
     </div>
   );
 }

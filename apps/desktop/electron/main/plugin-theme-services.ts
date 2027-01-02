@@ -1,5 +1,6 @@
 import { IPC } from "@pi-desktop/shared";
 import { previewTheme, releaseThemePreview } from "./plugin-theme-preview";
+import { disableThemeCanvas } from "./theme-canvas-protocol";
 import { createThemeTrial } from "./plugin-theme-trial";
 import type { HostProcess } from "./host-process";
 import type { PluginRuntime } from "./plugin-runtime";
@@ -38,6 +39,7 @@ export function wirePluginThemeRuntimeServices({
     previewTheme,
     releaseThemePreview(owner) {
       releaseThemePreview(owner);
+      disableThemeCanvas(owner);
       if (active?.theme.startsWith(`plugin:${owner}:`)) active.dispose();
     },
     async trialTheme(theme) {

@@ -5,7 +5,7 @@ import test from "node:test";
 import { loadStyles } from "./helpers/styles.mjs";
 
 const sidebarSource = await readFile(
-  new URL("../src/components/Sidebar.tsx", import.meta.url),
+  new URL("../src/components/SidebarResizeFrame.tsx", import.meta.url),
   "utf8",
 );
 const appSource = await readAppSource();

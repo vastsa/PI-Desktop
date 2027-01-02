@@ -1061,6 +1061,8 @@ journeys cover successful reads, saves and directory browsing.
   visible guest and A's tab keeps its URL. The agent's snapshot reopens A
   hidden with its mute choice and returns A's page. Selecting A reopens it in
   view. The selected page is never released, and B is released once hidden.
+  When all guests have closed or been released, no periodic sweep remains.
+  Successful restoration re-arms exactly one sweep, even across sessions.
 - **Automation**: `node scripts/e2e-browser-idle-pages.mjs` and
   `browser-idle-pages.test.mjs` (agent calls in flight, loading and audible
   pages, concurrent reopen, navigation actions, the sweep timer).
@@ -1278,6 +1280,10 @@ journeys cover successful reads, saves and directory browsing.
   renders across 20 text updates with 100 completed groups, checks changed tool
   content, checks cross-part Task terminal status/timing updates, and exercises
   the production smooth-text hook against deterministic 120 Hz animation frames.
+  Blur while a reply is advancing: twenty updates must appear in full with no
+  intermediate frame requests. Refocus, append and complete without replay.
+  Eight simultaneous elapsed labels share a clock, stop while hidden, catch up
+  on reveal and release the final timer when only an untimed hint remains.
   The page links the app's built stylesheet, which the runtime-status scenario
   below measures real geometry against; full provider streaming and shell
   responsiveness remain Draft.
@@ -3217,7 +3223,7 @@ permission-request UI below has isolated fixture automation.
 
 ## E2E-TOOLS-session-background-jobs
 
-- Split follow-up regression: cancel TaskStop during capability discovery (zero stop requests) and after dispatch (one stop request); late RPC failure stays observed.
+- Split follow-up regression: cancellation of a Bash control must not duplicate stop requests or leave late RPC failures unobserved.
 
 - Split follow-up regression: command previews retain a UTF-8 prefix with an independent truncation flag; old snapshots omit the flag and output still retains final errors.
 
@@ -3225,23 +3231,19 @@ permission-request UI below has isolated fixture automation.
   `PI_DESKTOP_HOST_BIN=<candidate-host> node scripts/e2e-session-background-jobs.mjs`.
 - Environment: isolated Host data and workspace, production runtime and pi tool
   loop, deterministic localhost HTTP provider. No external model account.
-- Sequence: start a background test, list it, wait for failure and Unicode
-  output tails; start a service, time out waiting, call default stop, then
-  explicitly stop and wait for the same job using plain `{job}` selectors.
-  Then re-read the failed job with empty `delegationIds`, `mode: all`, and
-  `minCompleted: 1`; start a second service, time out with `mode: any` and the
-  same defaults, stop with empty `delegationIds`, and confirm it is stopped.
-  Both plain and model-generated redundant forms retain independent coverage.
+- Sequence: start a background test, list it with `BashList` and inspect the
+  settled failure with `BashOutput`. Start a service, check its non-blocking
+  running snapshot and verify that default `TaskStop` does not stop it. Use
+  `BashStop` with the explicit ID, observe settlement, and re-read the failed
+  job. Start a second service and verify that `TaskList` does not return it.
+  The fixture synchronizes on Host notifications, not model-side polling.
 - Expected: correct exit code and both final tails, per-stream UTF-8 limits,
-  cross-session list/read/stop isolation, timeout and default stop preserve Bash,
+  cross-session list/read/stop isolation, snapshots and default `TaskStop` preserve Bash,
   explicit stop reaches terminal state, repeated reads and desktop output agree.
   Plan-mode access is rejected.
-- Runtime tests cover new input/parent abort during a pending Host wait, late
-  Host rejection, old Host/remote capability behavior, conflicting/malformed
-  delegation selectors, harmless Bash defaults and conflicting/malformed Bash
-  selector rejection, existing delegation controls and registration without a
-  subagent catalog. Plain-job timeout/abort cases remain intact; additional
-  cases exercise both `all` and `any` defaults through those same lifecycles.
+- Runtime tests cover aborts during Host RPC, old Host and remote capability
+  behavior, missing or malformed IDs, the legacy Bash job reference and
+  independent registration without a subagent catalog.
 - Host tests cover pre-settled observation, repeatable output, Unicode clipping,
   ownership lookup, idempotent stop and stop acknowledgement before termination.
   On macOS, after a successful group stop and child exit, check that a cleanup
@@ -3249,28 +3251,28 @@ permission-request UI below has isolated fixture automation.
   or still-present group must retain the cleanup failure.
   Existing Windows child/grandchild cleanup tests remain required; record native
   failures separately from protocol success.
-- Exercise a late stop with an already reaped child before the supervisor drains the pipes. Verify the original exit outcome, final output and stable elapsed time across reads. Stall capability discovery or the first Host observation to exercise the overall wait deadline. The Electron transcript fixture renders a pending Bash stop and a mixed job list.
+- Exercise a late stop with an already reaped child before the supervisor drains
+  the pipes. Verify the original exit outcome, final output and stable elapsed
+  time across reads. Historical mixed job rows remain renderable.
 
 ## E2E-ISSUE-2162
 
 Closing the connected Browser tab clears its connection. Subsequent session-only tools use that session's selected replacement page. Explicit closed targets fail; navigation never revives an invisible old tab. Verify close/reopen/snapshot/fill/click/navigate and final closure with `browser-background-session.test.mjs` and `BROWSER_CLOSE_CONNECTION_ONLY=1 node scripts/e2e-browser-background.mjs`.
 
-## E2E-ISSUE-2173: Redundant delegation job selectors
+## E2E-ISSUE-2173: Delegation delivery and targeted cancellation
 
 - Entry: build shared/agent-runtime/host-runtime and Host, then run
   `PI_DESKTOP_HOST_BIN=<candidate-host> node scripts/e2e-task-job-selectors.mjs`.
 - Preconditions: isolated Host data/workspace and a deterministic localhost
   provider; production parent and delegate loops, with no external model account.
-- Steps: start a delegate; wait with both its job reference and matching
-  delegationIds; re-read with empty delegationIds and single-job mode/minCompleted;
-  start another delegate, hold its provider response, stop it with both selectors,
-  and confirm its stopped state through TaskWait.
-- Expected: reports remain readable, redundant selectors do not cause errors,
-  single-job mode/minCompleted are ignored, and cancellation settles the target.
-  Unit tests also reject conflicting/malformed IDs and nonempty or malformed
-  Bash selectors; harmless empty/default Bash options remain accepted.
+- Steps: start a delegate, claim and acknowledge its scheduler report, and
+  check the ID in `TaskList`. Start another delegate, hold its provider
+  response, cancel using its `delegationIds` entry, and inspect `TaskList`.
+- Expected: the completed report matches the delegation ID and is delivered
+  once. The targeted delegate confirms cancellation, its stopped state stays
+  readable, and `TaskStop` does not queue a second delivery.
 - Specs: `03-runtime/02-agent-runtime.md`, Session job controls.
-- Acceptance: wait, report re-read and running-delegate cancellation complete
+- Acceptance: one-shot reporting and targeted running-delegate cancellation complete
   through the real tool loop. Milestone: maintenance. Status: automated.
 
 ## E2E-NATIVE-workspace-file-routing

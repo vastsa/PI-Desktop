@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { UiMessage } from "@pi-desktop/shared";
 import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
 import { api } from "../../../lib/api";
-import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
+import { ReferencedImageScope, useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
 import { toolResultPayload } from "../../../lib/tool-presentation";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { useAppStore } from "../../../stores/app-store";
@@ -83,6 +83,14 @@ function ImageResult({
 }
 
 export function GeneratedImages({ message }: { message: UiMessage }) {
+  return (
+    <ReferencedImageScope>
+      <GeneratedImageGallery message={message} />
+    </ReferencedImageScope>
+  );
+}
+
+function GeneratedImageGallery({ message }: { message: UiMessage }) {
   const { t } = useTranslation();
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
@@ -162,6 +170,8 @@ export function GeneratedImages({ message }: { message: UiMessage }) {
           <p key={index} role="status">
             {t("settings.imageGenerationFailed", { index: index + 1 })}{" "}
             {typeof item.errorCode === "string" ? item.errorCode : ""}
+            {typeof item.providerCode === "string" && ` · ${item.providerCode}`}
+            {typeof item.errorMessage === "string" && <> — <bdi>{item.errorMessage}</bdi></>}
           </p>
         );
       })}

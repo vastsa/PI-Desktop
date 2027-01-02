@@ -7,6 +7,8 @@ export * from "./types/common.js";
 export * from "./types/plans.js";
 export * from "./types/mode-runs.js";
 export * from "./types/session-goal.js";
+export * from "./types/background-tasks.js";
+export * from "./types/session-import.js";
 export * from "./types/models.js";
 export * from "./types/permissions.js";
 export * from "./types/messages.js";
