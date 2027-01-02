@@ -2987,9 +2987,12 @@ Windows drag-to-restore regression (issue #3382): on an interactive Windows
 down to restore it, keep dragging to a chosen position, and release. The
 window must stay where it is released — no jump to a work-area edge on
 pointer release — and a later ordinary drag keeps working. As the control
-case, restore the same window via the caption button, the taskbar, and
-Win+Down from a persisted off-screen restore rect; each must still pull the
-window back inside the work area (issue #544). The unmaximize refit skips
+case, maximize the window, change the display scale or the Windows
+accessibility "text size" while it is running so the recorded restore rect
+falls outside the new work area (a persisted off-screen rect is clamped at
+launch, so it cannot set this state up), then restore via the caption
+button, the taskbar, and Win+Down; each must still pull the window back
+inside the work area (issue #544). The unmaximize refit skips
 itself while the native move loop is active, which only Windows hardware can
 exercise; a macOS or Linux run does not qualify this scenario, and the
 guard's wiring is unit-covered only (`window-native-behavior.test.mjs`).
