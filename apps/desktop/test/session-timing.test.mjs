@@ -4,6 +4,7 @@ import {
   apportionPercentages,
   calculateSessionTimingBreakdown,
   calculateSessionTiming,
+  combineSessionTimingTotals,
   loadEarlierModelResponseDuration,
   loadEarlierSessionTiming,
   sumModelResponseDuration,
@@ -417,4 +418,40 @@ test("earlier timing pages include request, response, and tool metadata", async 
     end: Date.parse("2026-10-01T00:00:03.000Z"),
   }]);
   assert.deepEqual(reads.map((read) => read.messageBefore), [2_000, 1_000]);
+});
+
+test("an earlier history page of automatic completion rows aggregates into the tool totals (#3237)", () => {
+  const start = Date.parse("2026-10-01T00:00:00.000Z");
+  const at = (offsetMs) => new Date(start + offsetMs).toISOString();
+  const earlierPage = [
+    { role: "assistant", createdAt: at(0), providerWaitMs: 1_000, modelStreamDurationMs: 2_000 },
+    {
+      role: "tool",
+      createdAt: at(3_000),
+      toolStatus: "success",
+      status: "complete",
+      toolCallId: "background-completion-job-1",
+      toolName: "BashOutput",
+    },
+  ];
+  const recentPage = [
+    {
+      role: "tool",
+      createdAt: at(10_000),
+      toolCompletedAt: at(13_000),
+      toolDurationMs: 3_000,
+      toolStatus: "success",
+      toolCallId: "call-bash",
+      toolName: "Bash",
+    },
+  ];
+  // The consumer folds pages with combineSessionTimingTotals after summing
+  // each page separately; an automatic row on the earlier page must not make
+  // the combined tool row unavailable.
+  const combined = combineSessionTimingTotals(
+    sumSessionTiming(earlierPage, start + 4_000),
+    sumSessionTiming(recentPage, start + 15_000),
+  );
+  assert.equal(combined.toolMessageCount, 1);
+  assert.equal(combined.toolTimingCount, 1);
 });

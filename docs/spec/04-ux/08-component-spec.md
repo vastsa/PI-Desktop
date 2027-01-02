@@ -2516,7 +2516,14 @@ Single message render — either user (plaintext) or assistant (markdown streami
   Host-synthesized automatic completion rows (`BashOutput`/`TaskReport`
   deliveries without `tool_start`/`tool_end`) are not tool executions and stay
   out of the tool timing population, so one delivered completion never turns
-  the tool row unavailable. Older messages retain the
+  the tool row unavailable. The timing population identifies these rows by
+  tool name plus call-id prefix only — deliberately more lenient than the
+  model-projection rule, which also requires the `toolResult.details`
+  completion marker: rows persisted before the markers existed carry the
+  prefix without the marker and must still be excluded, so display timing
+  accepts the rarer false positive (a real tool call whose id collides with
+  the completion prefix is excluded, understating display time) over
+  reintroducing the unavailable state for older sessions. Older messages retain the
   existing response duration for the model row but cannot contribute request
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing
