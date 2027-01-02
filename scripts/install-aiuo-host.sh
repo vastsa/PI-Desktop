@@ -17,6 +17,7 @@ PUBLIC_URL="${AIUO_HOST_PUBLIC_URL:-}"
 SERVICE_MODE="auto" # auto | systemd | none
 START_SERVICE=1
 STABLE_ONLY=0
+FORCE_INSTALL=0
 BIND_HOST="0.0.0.0"
 BIND_PORT="9443"
 BROWSE_ROOT="$HOME"
@@ -41,6 +42,7 @@ Options:
   --no-service          Install the command only; do not configure or start a background service
   --no-systemd          Alias for --no-service
   --no-start            Configure systemd unit without starting it
+  --force               Re-download and reinstall even if the same version is installed
   -h, --help            Show this help
 EOF
 }
@@ -61,6 +63,7 @@ while [ $# -gt 0 ]; do
     --public-url)  PUBLIC_URL="${2:?missing value for --public-url}"; shift 2 ;;
     --browse-root) BROWSE_ROOT="${2:?missing value for --browse-root}"; shift 2 ;;
     --no-start)    START_SERVICE=0; shift ;;
+    --force)       FORCE_INSTALL=1; shift ;;
     -h|--help)     usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -195,7 +198,19 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 chmod 700 "$TMP_DIR"
 
+installed_version() {
+  local pkg="${INSTALL_DIR}/current/package.json"
+  [ -f "$pkg" ] || return 0
+  sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg" | head -n 1
+}
+
+runtime_launcher_ready() {
+  [ -x "${INSTALL_DIR}/current/bin/aiuo-host" ] || [ -x "${INSTALL_DIR}/current/bin/pi-host" ]
+}
+
 # 4. Obtain and verify archive
+SKIP_RUNTIME_INSTALL=0
+CURRENT_VER="$(installed_version)"
 if [ -n "$ARCHIVE" ]; then
   [ -f "$ARCHIVE" ] || die "Archive not found: $ARCHIVE"
   ARCHIVE_PATH="$(cd -- "$(dirname -- "$ARCHIVE")" && pwd -P)/$(basename -- "$ARCHIVE")"
@@ -211,11 +226,16 @@ if [ -n "$ARCHIVE" ]; then
 else
   if [ -n "$VERSION" ]; then
     ver="${VERSION#v}"
-    primary_url="https://github.com/${REPO}/releases/download/v${ver}/aiuo-host-${ver}-linux-${ARCH}.tar.gz"
-    legacy_url="https://github.com/${REPO}/releases/download/v${ver}/pi-host-${ver}-linux-${ARCH}.tar.gz"
-    if ! download_verified_asset "$primary_url"; then
-      warn "aiuo-host-${ver} asset not found; trying legacy pi-host-${ver} asset..."
-      download_verified_asset "$legacy_url" || die "Download failed for version ${ver}."
+    if [ "$FORCE_INSTALL" -eq 0 ] && [ "$CURRENT_VER" = "$ver" ] && runtime_launcher_ready; then
+      log "aiuo-host v${ver} is already installed (pass --force to reinstall)."
+      SKIP_RUNTIME_INSTALL=1
+    else
+      primary_url="https://github.com/${REPO}/releases/download/v${ver}/aiuo-host-${ver}-linux-${ARCH}.tar.gz"
+      legacy_url="https://github.com/${REPO}/releases/download/v${ver}/pi-host-${ver}-linux-${ARCH}.tar.gz"
+      if ! download_verified_asset "$primary_url"; then
+        warn "aiuo-host-${ver} asset not found; trying legacy pi-host-${ver} asset..."
+        download_verified_asset "$legacy_url" || die "Download failed for version ${ver}."
+      fi
     fi
   else
     api_url="https://api.github.com/repos/${REPO}/releases?per_page=20"
@@ -232,18 +252,17 @@ else
         | head -n 1 || true)"
     fi
     [ -n "$ASSET_URL" ] || die "No aiuo-host Linux ${ARCH} release asset found. Pass --version <ver> or --archive <file>."
-    download_verified_asset "$ASSET_URL" || die "Download failed: $ASSET_URL"
+    target_ver="$(basename "$ASSET_URL" | sed -E "s/^(aiuo|pi)-host-(.+)-linux-${ARCH}\.tar\.gz$/\2/")"
+    if [ "$FORCE_INSTALL" -eq 0 ] && [ -n "$target_ver" ] && [ "$CURRENT_VER" = "$target_ver" ] && runtime_launcher_ready; then
+      log "aiuo-host v${target_ver} is already installed (pass --force to reinstall)."
+      SKIP_RUNTIME_INSTALL=1
+    else
+      download_verified_asset "$ASSET_URL" || die "Download failed: $ASSET_URL"
+    fi
   fi
 fi
 
 # 5. Extract and run bundled verified installer
-EXTRACT_DIR="${TMP_DIR}/extract"
-mkdir -p "$EXTRACT_DIR"
-tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
-
-INSTALLER="$(find "$EXTRACT_DIR" -maxdepth 2 -type f -name install.sh | head -n 1 || true)"
-[ -n "$INSTALLER" ] || die "Bundled install.sh not found in archive."
-
 mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$BIN_DIR"
 chmod 700 "$DATA_DIR"
 INSTALL_DIR="$(cd -- "$INSTALL_DIR" && pwd -P)"
@@ -255,8 +274,17 @@ elif [ "$SERVICE_MODE" != "none" ]; then
   die "--browse-root directory does not exist: ${BROWSE_ROOT}"
 fi
 
-log "Installing runtime into ${INSTALL_DIR}..."
-AIUO_HOST_INSTALL_DIR="$INSTALL_DIR" PI_HOST_INSTALL_DIR="$INSTALL_DIR" sh "$INSTALLER"
+if [ "$SKIP_RUNTIME_INSTALL" -eq 0 ]; then
+  EXTRACT_DIR="${TMP_DIR}/extract"
+  mkdir -p "$EXTRACT_DIR"
+  tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
+
+  INSTALLER="$(find "$EXTRACT_DIR" -maxdepth 2 -type f -name install.sh | head -n 1 || true)"
+  [ -n "$INSTALLER" ] || die "Bundled install.sh not found in archive."
+
+  log "Installing runtime into ${INSTALL_DIR}..."
+  AIUO_HOST_INSTALL_DIR="$INSTALL_DIR" PI_HOST_INSTALL_DIR="$INSTALL_DIR" sh "$INSTALLER"
+fi
 
 if [ -x "${INSTALL_DIR}/current/bin/aiuo-host" ]; then
   TARGET_BIN="${INSTALL_DIR}/current/bin/aiuo-host"
@@ -337,7 +365,11 @@ start_detached_daemon() {
       if grep -qa "aiuo-host" "/proc/${old_pid}/cmdline" 2>/dev/null; then
         log "Stopping previous background aiuo-host (PID ${old_pid})..."
         kill "$old_pid" 2>/dev/null || true
-        sleep 1
+        local wait_i=0
+        while [ "$wait_i" -lt 25 ] && kill -0 "$old_pid" 2>/dev/null; do
+          sleep 0.2
+          wait_i=$((wait_i + 1))
+        done
       fi
     fi
     rm -f "$PID_FILE"
@@ -364,6 +396,11 @@ start_detached_daemon() {
     die "Failed to keep aiuo-host running in background."
   fi
   wait_for_admin_socket || true
+  if ! kill -0 "$pid" 2>/dev/null; then
+    warn "Background aiuo-host exited during startup; recent log:"
+    tail -n 20 "$LOG_FILE" >&2 || true
+    die "Failed to keep aiuo-host running in background."
+  fi
   BACKGROUND_KIND="daemon"
   log "Background daemon running (PID ${pid}), logs: ${LOG_FILE}"
 }
@@ -386,7 +423,11 @@ if [ "$SERVICE_MODE" != "none" ]; then
         wait_for_admin_socket || true
       fi
       BACKGROUND_KIND="systemd-system"
-      log "Systemd service configured and running: ${UNIT_PATH}"
+      if [ "$START_SERVICE" -eq 1 ]; then
+        log "Systemd service configured and running: ${UNIT_PATH}"
+      else
+        log "Systemd service configured (not started): ${UNIT_PATH}"
+      fi
     elif [ "$SERVICE_MODE" = "systemd" ]; then
       die "systemd is not running in this environment. Re-run without --systemd to use the background daemon fallback."
     else
@@ -410,12 +451,17 @@ if [ "$SERVICE_MODE" != "none" ]; then
         fi
         wait_for_admin_socket || true
       fi
+      CURRENT_USER="${USER:-$(id -un)}"
       if command -v loginctl >/dev/null 2>&1; then
-        loginctl enable-linger "$USER" >/dev/null 2>&1 || true
+        loginctl enable-linger "$CURRENT_USER" >/dev/null 2>&1 || true
       fi
       BACKGROUND_KIND="systemd-user"
-      log "User systemd service configured and running: ${UNIT_PATH}"
-      if [ ! -f "/var/lib/systemd/linger/${USER}" ]; then
+      if [ "$START_SERVICE" -eq 1 ]; then
+        log "User systemd service configured and running: ${UNIT_PATH}"
+      else
+        log "User systemd service configured (not started): ${UNIT_PATH}"
+      fi
+      if [ ! -f "/var/lib/systemd/linger/${CURRENT_USER}" ]; then
         log "To keep running after SSH logout, run once: sudo loginctl enable-linger \"\$USER\""
       fi
     elif [ "$SERVICE_MODE" = "systemd" ]; then

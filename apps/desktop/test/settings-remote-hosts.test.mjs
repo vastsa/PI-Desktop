@@ -94,4 +94,7 @@ test("remote host inventory renders non-binary connection states with localized 
   assert.match(page, /statusActionRequired/);
   assert.match(page, /statusOffline/);
   assert.match(page, /legacySshNotice/);
+  assert.match(page, /updateAvailable/);
+  assert.match(page, /copyUpdateCommand/);
+  assert.match(page, /isNewerVersion\(/);
 });

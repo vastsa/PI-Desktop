@@ -797,7 +797,8 @@ derive from it.
   `update`, `setSecret`, `delete`, `reorder`, `listModels`, `testConnection`,
   `lookupModel`, `setModelContextPercent`), project groups and project
   memory/instructions (confined to `browseRoot`), skills, reviews, usage, queue
-  order and devices. When no runnable default model is configured, saving a
+  order, notify-only update checks (`update/getState`, `update/check`,
+  `update/dismiss`), and devices. When no runnable default model is configured, saving a
   runnable non-OAuth provider on `aiuo-host` promotes its first model as the
   default, and headless launch resolves pasted operation suffixes and named
   preset endpoints. It does not offer MCP, plugins, vendor accounts, goals,

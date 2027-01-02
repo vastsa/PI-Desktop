@@ -65,7 +65,7 @@ export function createWorkspaceTools(getHost: () => HostRpc | null): NonNullable
       return catalog.effective;
     },
     async disconnect(connectionId) {
-      await Promise.all([...active.values()].filter(entry => entry.owner.connectionId === connectionId).map(abortEntry));
+      await Promise.allSettled([...active.values()].filter(entry => entry.owner.connectionId === connectionId).map(abortEntry));
     },
   };
 }

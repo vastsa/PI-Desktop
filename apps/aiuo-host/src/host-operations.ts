@@ -290,7 +290,7 @@ export function createHostOperations(
     workspaceFiles: createWorkspaceFiles({ getHost: deps.getHost, browseRoot, isRegisteredRoot }),
     workspacePluginFiles: createWorkspacePluginFiles({
       browseRoot,
-      protectedPaths: [deps.dataDir ?? join(homedir(), ".pi-desktop")],
+      protectedPaths: [deps.dataDir ?? join(homedir(), ".aiuo-host")],
       isRegisteredRoot,
     }),
     ...(deps.revokeDevice ? { revokeDevice: deps.revokeDevice } : {}),

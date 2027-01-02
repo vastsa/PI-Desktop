@@ -56,4 +56,39 @@ describe("owner workspace tools", () => {
     release?.(); await rejection;
     expect(methods).toEqual(["tools.workspaceExecute", "tools.workspaceAbort"]);
   });
+
+  it("disconnect aborts remaining calls even if one abort RPC rejects", async () => {
+    const dir = await directory();
+    const releases: Array<() => void> = [];
+    const aborted: string[] = [];
+    let startedCount = 0;
+    let allStarted!: () => void;
+    const ready = new Promise<void>((resolve) => { allStarted = resolve; });
+    const host: HostRpc = {
+      async call<T>(method: string, params: Record<string, unknown> = {}) {
+        if (method === "tools.workspaceExecute") {
+          startedCount += 1;
+          if (startedCount === 2) allStarted();
+          await new Promise<void>((resolve) => { releases.push(resolve); });
+          return { ok: true, content: "late" } as T;
+        }
+        if (method === "tools.workspaceAbort") {
+          const callId = String(params.toolCallId);
+          aborted.push(callId);
+          if (callId === "call-1") throw new Error("abort failed");
+          return { ok: true } as T;
+        }
+        return {} as T;
+      },
+    };
+    const tools = createWorkspaceTools(() => host);
+    const p1 = tools.execute({ ...input(dir), toolCallId: "call-1" }, owner);
+    const p2 = tools.execute({ ...input(dir), toolCallId: "call-2" }, owner);
+    await ready;
+    await expect(tools.disconnect(owner.connectionId)).resolves.toBeUndefined();
+    for (const release of releases) release();
+    await expect(p1).rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
+    await expect(p2).rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
+    expect(aborted.sort()).toEqual(["call-1", "call-2"]);
+  });
 });

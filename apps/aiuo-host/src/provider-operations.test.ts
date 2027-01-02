@@ -290,24 +290,27 @@ describe("aiuo-host provider and admin operations", () => {
     expect(String(leaked.error)).toContain("***");
   });
 
-  it("tests connections including Anthropic OPTIONS fallback, status mapping, OAuth refusal, and secret scrubbing", async () => {
+  it("tests connections including Anthropic OPTIONS fallback, /v1 candidate fallback, status mapping, OAuth refusal, and secret scrubbing", async () => {
     const pOk = makeProvider({ id: "p-ok", baseUrl: "https://ok.example.test/v1/chat/completions" });
+    const pFallback = makeProvider({ id: "p-fallback", baseUrl: "https://bare.example.test" });
     const pAnt = makeProvider({ id: "p-ant", vendorKey: "anthropic", baseUrl: "https://ant.example.test/v1/messages", apiStyle: undefined });
     const pUnauth = makeProvider({ id: "p-401", baseUrl: "https://unauth.example.test/v1" });
     const pRate = makeProvider({ id: "p-429", baseUrl: "https://rate.example.test/v1" });
     const pFail = makeProvider({ id: "p-fail", baseUrl: "https://fail.example.test/v1" });
     const pOauth = makeProvider({ id: "p-oauth", authKind: "oauth", hasSecret: true });
     const { host } = createFakeHost({
-      providers: [pOk, pAnt, pUnauth, pRate, pFail, pOauth],
-      secrets: { "p-ok": "sk-1", "p-ant": "sk-2", "p-401": "sk-3", "p-429": "sk-4", "p-fail": "sk-secret-5" },
+      providers: [pOk, pFallback, pAnt, pUnauth, pRate, pFail, pOauth],
+      secrets: { "p-ok": "sk-1", "p-fallback": "sk-fb", "p-ant": "sk-2", "p-401": "sk-3", "p-429": "sk-4", "p-fail": "sk-secret+5/=" },
     });
     const fetchFn: FetchLike = async (url, init) => {
       if (url === "https://ok.example.test/v1/models") return jsonResponse({ data: [{ id: "m1" }] });
+      if (url === "https://bare.example.test/models") return jsonResponse({}, 404);
+      if (url === "https://bare.example.test/v1/models") return jsonResponse({ data: [{ id: "m-bare" }] });
       if (url === "https://ant.example.test/v1/models?limit=1000") return jsonResponse({}, 404);
       if (url === "https://ant.example.test/v1/messages" && init?.method === "OPTIONS") return new Response(null, { status: 204 });
       if (url === "https://unauth.example.test/v1/models") return jsonResponse({}, 401);
       if (url === "https://rate.example.test/v1/models") return jsonResponse({}, 429);
-      throw new Error("boom sk-secret-5");
+      throw new Error(`boom sk-secret+5/= ${encodeURIComponent("sk-secret+5/=")}`);
     };
     const admin = createAiuoHostAdmin({
       getHost: () => host,
@@ -318,13 +321,15 @@ describe("aiuo-host provider and admin operations", () => {
     const owner = { subject: "owner", roles: ["owner"] as const };
 
     expect(await admin["provider/testConnection"]!({ id: "p-ok" }, owner)).toEqual({ ok: true, network: "ok", status: 200 });
+    expect(await admin["provider/testConnection"]!({ id: "p-fallback" }, owner)).toEqual({ ok: true, network: "ok", status: 200 });
     expect(await admin["provider/testConnection"]!({ id: "p-ant" }, owner)).toEqual({ ok: true, network: "ok", status: 204 });
     expect(await admin["provider/testConnection"]!({ id: "p-401" }, owner)).toMatchObject({ ok: false, network: "failed", status: 401, errorCode: "PROVIDER_UNAUTHORIZED" });
     expect(await admin["provider/testConnection"]!({ id: "p-429" }, owner)).toMatchObject({ ok: false, network: "failed", status: 429, errorCode: "PROVIDER_RATE_LIMITED" });
     expect(await admin["provider/testConnection"]!({ id: "p-oauth" }, owner)).toMatchObject({ ok: false, network: "failed", errorCode: "MODEL_NOT_CONFIGURED" });
     const failed = await admin["provider/testConnection"]!({ id: "p-fail" }, owner);
     expect(failed).toMatchObject({ ok: false, network: "failed", errorCode: "TIMEOUT" });
-    expect(failed.message).not.toContain("sk-secret-5");
+    expect(failed.message).not.toContain("sk-secret+5/=");
+    expect(failed.message).not.toContain(encodeURIComponent("sk-secret+5/="));
     expect(failed.message).toContain("***");
   });
 

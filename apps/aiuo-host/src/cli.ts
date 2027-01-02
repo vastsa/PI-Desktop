@@ -10,6 +10,43 @@ import { parseArgs, resolveConfig, resolveDataDir } from "./config.js";
  * Everything else is structured stderr.
  */
 async function main(): Promise<void> {
+  if (process.argv[2] === "--version" || process.argv[2] === "-v" || process.argv[2] === "version") {
+    const { APP_VERSION } = await import("@pi-desktop/shared");
+    process.stdout.write(`${APP_VERSION}\n`);
+    return;
+  }
+  if (process.argv[2] === "check-update") {
+    const checkArgs = parseArgs(process.argv.slice(3));
+    if (checkArgs.help === true) {
+      process.stdout.write("Usage: aiuo-host check-update [--channel stable|beta] [--json]\n");
+      return;
+    }
+    const rawChannel = typeof checkArgs.channel === "string" ? checkArgs.channel.trim() : undefined;
+    if (rawChannel && rawChannel !== "stable" && rawChannel !== "beta") {
+      process.stderr.write("Invalid --channel value. Use stable or beta.\n");
+      process.exitCode = 1;
+      return;
+    }
+    const channel = rawChannel === "stable" || rawChannel === "beta" ? rawChannel : undefined;
+    const { checkAiuoHostUpdate } = await import("./update-check.js");
+    const result = await checkAiuoHostUpdate({
+      ...(channel ? { channel } : {}),
+      repo: process.env.AIUO_HOST_REPO,
+    });
+    if (checkArgs.json === true) {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    } else if (result.status === "available" && result.availableVersion) {
+      process.stdout.write(`Update available: v${result.currentVersion} -> v${result.availableVersion}\n`);
+      process.stdout.write(`Release: ${result.releasesUrl}\n`);
+      process.stdout.write("Upgrade: curl -fsSL https://raw.githubusercontent.com/vastsa/PI-Desktop/main/scripts/install-aiuo-host.sh | bash\n");
+    } else if (result.status === "up-to-date") {
+      process.stdout.write(`aiuo-host v${result.currentVersion} is up to date (${result.channel}).\n`);
+    } else {
+      process.stderr.write(`Update check failed: ${result.error ?? "unknown error"}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (process.argv[2] === "provider-import") {
     const { runProviderImport } = await import("./provider-import.js");
     process.exitCode = await runProviderImport(process.argv.slice(3));
@@ -17,6 +54,10 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] === "pair") {
     const pairArgs = parseArgs(process.argv.slice(3));
+    if (pairArgs.help === true) {
+      process.stdout.write("Usage: aiuo-host pair [--data-dir <dir>] [--url <https-url>]\n");
+      return;
+    }
     const rawUrl = typeof pairArgs.url === "string" && pairArgs.url.trim() !== ""
       ? pairArgs.url
       : typeof pairArgs["public-url"] === "string" && pairArgs["public-url"].trim() !== ""
@@ -55,7 +96,9 @@ async function main(): Promise<void> {
       [
         "aiuo-host — headless AIUO Agent Host (RACP-WS)",
         "  pair [--url <https-url>]  print a single-use code for a running host",
+        "  check-update [--json]     check GitHub Releases for a newer aiuo-host version",
         "  provider-import          import selected providers from SSH stdin",
+        "  --version, -v             print version and exit",
         "",
         "  --data-dir <dir>          host data directory (default ~/.aiuo-host)",
         "  --port <n>                loopback port (default 0 = pick free)",
@@ -82,6 +125,7 @@ async function main(): Promise<void> {
   }
   const stop = (signal: string) => {
     app.log("info", "signal received", { signal });
+    setTimeout(() => process.exit(1), 10_000).unref();
     void app.stop().finally(() => process.exit(0));
   };
   process.once("SIGINT", () => stop("SIGINT"));
