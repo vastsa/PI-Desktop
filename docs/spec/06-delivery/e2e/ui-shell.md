@@ -701,13 +701,17 @@ Status: Automated (unit / component / Electron E2E):
 
 - **Long-message regression**: Send a log longer than 65,536 characters as
   message text, reopen the saved chat, then Edit and resend with a short
-  clarification. The editor and outgoing request must retain the final log
-  lines, without a display truncation marker. A failed full-history read must
-  show an error without opening a clipped editor; switching chats while the
-  read is pending, including A→B→A with the same retained message array, must
-  not open a stale editor or publish stale history. A fresh Edit after returning
-  must still load the complete text and resend successfully. Automated coverage also
-  preserves attachments and the typed slash-command seed.
+  clarification. Opening the editor hydrates only the targeted prompt via a
+  bounded single-message read (`messageAround`, `messageLimit: 1`, uncapped)
+  without loading or mounting earlier transcript pages, and confirming the edit
+  preserves the active window's `messageStart` / `hasMoreBefore` paging state.
+  The editor and outgoing request must retain the final log lines, without a
+  display truncation marker. A failed canonical-message read must show an error
+  without opening a clipped editor; switching chats while the read is pending,
+  including A→B→A with the same retained message array, must not open a stale
+  editor or publish stale history. A fresh Edit after returning must still load
+  the complete text and resend successfully. Automated coverage also preserves
+  attachments and the typed slash-command seed.
 
 ## E2E-069: Platform-specific sidebar header behavior
 
