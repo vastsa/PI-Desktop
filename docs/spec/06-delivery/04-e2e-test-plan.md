@@ -487,6 +487,7 @@ are partially automated; each distinguishes desktop checks from the automated su
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
 | C / E / F / G / Security — PTC routing, activity and upgrades | [E2E-1178](e2e/tools-and-workspace.md#e2e-1178-ptc-routing-approval-and-partial-execution) |
 | C / Quality — Idle sidecar runtimes are released and rebuild without a cache reset | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
+| Quality (command shell rejected-write reason) | E2E-SETTINGS-command-shell-rejected-write-names-reason |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the
 Codex parity decisions in [decisions-log §D](../08-meta/decisions-log.md)

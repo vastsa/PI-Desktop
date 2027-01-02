@@ -6,6 +6,7 @@ import type {
   CommandShellId,
 } from "@pi-desktop/shared";
 import {
+  ErrorCodes,
   MAX_LARGE_PASTE_THRESHOLD,
   MIN_LARGE_PASTE_THRESHOLD,
   normalizeLargePasteThreshold,
@@ -195,9 +196,21 @@ export function CommandShellRow({
             }
           : current,
       );
-    } catch {
+    } catch (error) {
       setSelectedOverride(null);
-      showToast(t("settings.commandShellSaveError"), { variant: "error" });
+      // The host rejects a changed shell while any session runs or Plan/Goal
+      // work is pending (issue #3200), so that refusal gets its own wording;
+      // every other failure carries the host's message for diagnosis.
+      showToast(
+        error instanceof Error &&
+          (error as { code?: unknown }).code ===
+            ErrorCodes.PLAN_CONFIGURATION_BLOCKED
+          ? t("settings.commandShellSaveBlocked")
+          : t("settings.commandShellSaveErrorReason", {
+              reason: error instanceof Error ? error.message : String(error),
+            }),
+        { variant: "error" },
+      );
     } finally {
       setSaving(false);
     }

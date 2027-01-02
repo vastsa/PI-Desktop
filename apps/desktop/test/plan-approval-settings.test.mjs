@@ -117,6 +117,22 @@ test("command-shell settings are catalog-driven and use the existing save flow",
   assert.match(settingsSearch, /"settings\.commandShell"/);
 });
 
+test("a rejected command-shell write names its reason instead of a generic refusal (issue #3200)", () => {
+  assert.match(settingsPage, /PLAN_CONFIGURATION_BLOCKED/);
+  assert.match(settingsPage, /commandShellSaveBlocked/);
+  assert.match(settingsPage, /commandShellSaveErrorReason/);
+  assert.match(settingsPage, /reason: error instanceof Error \? error\.message : String\(error\)/);
+  for (const source of [english, chinese]) {
+    assert.match(source, /commandShellSaveBlocked:/);
+    assert.match(source, /commandShellSaveErrorReason: "[^"]*\{\{reason\}\}"/);
+    assert.doesNotMatch(source, /commandShellSaveError:/);
+  }
+  // The blocked remedy must cover both blocking sources the host gates on
+  // (running turns and pending/queued/running Plan/Goal work), not just sessions.
+  assert.match(english, /commandShellSaveBlocked:\s*\n\s*"[^"]*Plan\/Goal/);
+  assert.match(chinese, /commandShellSaveBlocked:\s*\n\s*"[^"]*规划\/目标/);
+});
+
 test("approval and shell surfaces have locale-backed responsive copy", () => {
   for (const source of [english, chinese]) {
     assert.match(source, /openArtifact:/);
