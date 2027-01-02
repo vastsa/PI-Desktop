@@ -17,7 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
-import { TooltipButton, cx } from "./ui";
+import { Button, TooltipButton, cx } from "./ui";
 
 import { portalToBody } from "../lib/portal-visibility";
 import {
@@ -35,7 +35,9 @@ import { useSidebarFamilyPages } from "../features/sessions/useSidebarFamilyPage
 import { isDefaultSessionTitle, useAppStore } from "../stores/app-store";
 import {
   getGlobalPinnedSessions,
+  hasRevealableSidebarArchive,
   normalizeProjectPath,
+  projectMetaFor,
   sessionArchived,
   sessionPinned,
 } from "../lib/sidebar-session-groups";
@@ -160,13 +162,6 @@ function projectName(path: string, fallback?: string) {
 function optionalTimestamp(value?: string): number | null {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function projectMetaFor(
-  path: string,
-  projectMeta: Record<string, ProjectMeta>,
-): ProjectMeta {
-  return projectMeta[normalizeProjectPath(path) || path] ?? projectMeta[path] ?? {};
 }
 
 function projectDomId(path: string): string {
@@ -514,6 +509,18 @@ export function Sidebar({
     // the empty-slot behavior.
     return candidates;
   }, [sessions, showArchived, sessionMeta]);
+
+  const hasArchivedItems = useMemo(() => hasRevealableSidebarArchive({
+    sessions,
+    sessionMeta,
+    projectMeta,
+    openProjectPaths,
+    workspacePath: workspace?.path,
+    showRecent: showSessionsSection,
+    showProjects: showProjectsSection,
+    showPinned: showPinnedSection,
+  }), [sessions, sessionMeta, projectMeta, openProjectPaths, workspace?.path,
+    showSessionsSection, showProjectsSection, showPinnedSection]);
 
   const compareSessions = useCallback((a: SessionSummary, b: SessionSummary) => {
     const aMeta = sessionMeta[a.id] ?? {};
@@ -1074,10 +1081,9 @@ export function Sidebar({
     closeMenus();
   };
 
-  const toggleShowArchived = () => {
-    const next = !showArchived;
-    setSessionArchiveVisibility(next);
-    closeMenus();
+  const toggleShowArchived = (restoreFocus = true) => {
+    setSessionArchiveVisibility(!showArchived);
+    closeMenus(restoreFocus);
   };
 
   const expandProjectSessions = (projectKey: string) => {
@@ -2396,6 +2402,21 @@ export function Sidebar({
               ) : null}
             </div>}
           />
+        ) : null}
+
+        {(showSessionsSection || showProjectsSection) && (showArchived || hasArchivedItems) ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="sidebar-archive-visibility"
+            data-action="toggle-archive-visibility"
+            aria-pressed={showArchived}
+            onClick={() => toggleShowArchived(false)}
+          >
+            <IconArchive size={14} />
+            <span className="sidebar-primary-label">{t("nav.showArchived")}</span>
+          </Button>
         ) : null}
 
         {showProjectsSection ? (

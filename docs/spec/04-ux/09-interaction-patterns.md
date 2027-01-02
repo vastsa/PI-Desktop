@@ -277,7 +277,10 @@ may be retained while exactly one workspace supplies the visible shell context.
   pinned project replaces its Folder glyph with a filled accent Star so its
   state remains recognizable without opening its overflow menu.
 - **Archive** is non-destructive. Archived rows are hidden by default,
-  available through Show archived, and restorable. Archiving does not cancel
+  available through a visible Show archived toggle beside the sidebar lists
+  when the filter can reveal archived items in the enabled sidebar lists or
+  is already active (also retained in the sort menu), and restorable.
+  Archiving does not cancel
   a turn or delete a transcript.
 - **Delete** removes a session or project permanently. Session deletion takes two
   clicks: the first arms the overflow item and relabels it, and only the second

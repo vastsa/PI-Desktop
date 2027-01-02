@@ -839,6 +839,19 @@
   color: var(--ds-text-primary);
 }
 
+/* Archive discovery is independent of the hover-only sort toolbar. */
+.sidebar-archive-visibility {
+  flex: 0 0 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.sidebar-archive-visibility[aria-pressed="true"] {
+  background: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+}
+
 .sidebar-list-toolbar-secondary {
   padding-right: 2px;
   padding-left: 2px;

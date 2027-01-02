@@ -84,7 +84,7 @@ function resolveHostBinary() {
  * `tempDirs` receives the project root as soon as it exists, so a failure here
  * still leaves the caller's clean-up able to remove it.
  */
-async function seedSidebarProjects(hostBinary, dataDir, tempDirs) {
+async function seedSidebarProjects(hostBinary, dataDir, tempDirs, includeClosedArchive = false) {
   const projectRoot = realpathSync(mkdtempSync(join(tmpdir(), "pi-layout-projects-")));
   tempDirs.push(projectRoot);
   const alpha = join(projectRoot, "alpha");
@@ -92,6 +92,8 @@ async function seedSidebarProjects(hostBinary, dataDir, tempDirs) {
   const gamma = join(projectRoot, "gamma");
   const delta = join(projectRoot, "delta");
   const history = join(projectRoot, "history");
+  const closed = join(projectRoot, "closed");
+  if (includeClosedArchive) mkdirSync(closed, { recursive: true });
   for (const dir of [alpha, beta, gamma, delta, history]) mkdirSync(dir, { recursive: true });
 
   const startOfToday = new Date();
@@ -151,6 +153,7 @@ async function seedSidebarProjects(hostBinary, dataDir, tempDirs) {
     }
     await importRow("e2e-fold-beta-0", betaRows[0][0], beta, betaRows[0][1]);
     await importRow("e2e-state-standalone", "standalone state probe", null, Date.now());
+    if (includeClosedArchive) await importRow("e2e-closed-archived", "closed project archive probe", closed, Date.now());
     const pinnedSessionIds = [];
     for (const [index, [title, updatedMs]] of deltaRows.entries()) {
       const id = `e2e-fold-delta-${index}`;
@@ -340,9 +343,13 @@ async function main() {
   };
   let sidebarSeed = null;
   try {
-    sidebarSeed = await seedSidebarProjects(hostBinary, dataDir, tempDirs);
+    const includeClosedArchive = process.argv.includes("--sidebar-archive");
+    sidebarSeed = await seedSidebarProjects(hostBinary, dataDir, tempDirs, includeClosedArchive);
     await writeFile(join(dataDir, "sidebar-preferences.json"), JSON.stringify({
-      sessionMeta: Object.fromEntries(sidebarSeed.pinnedSessionIds.map(id => [id, { pinned: true }])),
+      sessionMeta: {
+        ...Object.fromEntries(sidebarSeed.pinnedSessionIds.map(id => [id, { pinned: true }])),
+        ...(includeClosedArchive ? { "e2e-closed-archived": { archived: true } } : {}),
+      },
       projectMeta: Object.fromEntries(sidebarSeed.keys.map((key, order) => [key, { order }])),
       projectSort: "manual",
       sessionView: { sort: "recent", archived: false },
@@ -535,6 +542,19 @@ async function main() {
 
     await cdp.evaluate(`window.__PI_DESKTOP__.skipStartupOverlays()`);
     await waitFor(() => cdp.evaluate(`!document.querySelector(".startup-guide-overlay, .update-cards-layer")`), "startup overlays closed");
+
+    if (process.argv.includes("--sidebar-archive")) {
+      // The focused test drives the real settings UI at a stable viewport.
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1360, height: 1100, deviceScaleFactor: 1, mobile: false,
+      });
+      await checkSessionAutoArchive({ cdp, check, waitFor, sidebarSeed, closedArchive: true, artifactDir: process.env.PI_DESKTOP_LAYOUT_ARTIFACT_DIR });
+      const failed = results.filter(entry => !entry.ok);
+      console.log(`E2E-SIDEBAR-archive: ${results.length - failed.length}/${results.length} checks passed`);
+      cleanup();
+      clearTimeout(timeout);
+      process.exit(failed.length ? 1 : 0);
+    }
 
     if (process.argv.includes("--sidebar-resize")) {
       await checkSidebarResize({ cdp, check, waitFor, rig, measure, clickSidebarToggle });

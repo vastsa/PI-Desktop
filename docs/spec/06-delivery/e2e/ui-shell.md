@@ -3850,15 +3850,24 @@ PowerShell-launched fixture; activation must not restore the native outline.
   sessions. Use a fresh profile and leave Show archived off.
 - **Steps**: Search Settings for Auto-archive after. In Behavior → Sessions,
   switch from Off to 30 days, then 7 days. Close Settings and search for the
-  older title. Enable Show archived, restore the session via its menu, hide
-  archived sessions and reload. Set Off and reload again.
+  older title. Enable Show archived using the directly visible sidebar toggle
+  without opening the sort menu, restore the session via its menu, hide
+  archived sessions and reload. Set Off and reload again. In the focused
+  scenario, also seed archived history of a closed project and archive and
+  restore an empty retained project.
 - **Expected**: Only the shorter deadline hides the older row. Typed search
-  still finds it as archived. Restoration survives the next startup scan;
-  Off persists. At exactly the cutoff, or while work or interaction is pending,
-  scanning leaves a conversation alone. New activity ends a restore exemption.
+  still finds it as archived. The archive toggle is visible without hover and
+  exposes the active filter; enabling it reveals the older row.
+  Restoration survives the next startup scan;
+  Off persists. Closed-project archive history alone does not reveal the
+  toggle. Archiving an empty retained project does reveal it; enabling the
+  filter reveals the project. Restoring the project keeps the toggle until
+  the filter is disabled. At exactly the cutoff, or while work or interaction
+  is pending, scanning leaves a conversation alone. New activity ends a restore exemption.
 - **Specs linked**: `04-ux/06-settings-ia.md`, `04-ux/08-component-spec.md`
 - **Acceptance**: C, D, Quality
-- **Status**: Automated via `pnpm test:e2e:sidebar-sessions`; clock, eligibility,
+- **Status**: Automated via `pnpm test:e2e:sidebar-sessions` or the focused
+  `pnpm test:e2e:sidebar-archive`; clock, eligibility,
   persistence and snapshot boundaries in `apps/desktop/test/session-auto-archive.test.mjs`.
 
 ## E2E-Recent-sessions-fold

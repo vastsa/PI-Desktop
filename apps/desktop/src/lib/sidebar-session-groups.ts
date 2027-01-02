@@ -1,5 +1,6 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { isRemoteSession } from "./remote-session-safety.ts";
+import { listableSessions } from "./session-origin.ts";
 import type { ProjectMeta, SessionMeta } from "./sidebar-preferences";
 import { normalizeProjectPath } from "../../shared/project-path.ts";
 export { normalizeProjectPath };
@@ -71,5 +72,68 @@ export function getGlobalPinnedSessions(
     return (
       showArchived || (!sessionArchived(session, sessionMeta[session.id]) && !project?.archived)
     );
+  });
+}
+
+export function projectMetaFor(
+  path: string,
+  projectMeta: Record<string, ProjectMeta>,
+): ProjectMeta {
+  return projectMeta[normalizeProjectPath(path) || path] ?? projectMeta[path] ?? {};
+}
+
+/** Whether turning on Show archived can reveal a row in an enabled sidebar list.
+ * Closed project history remains accessible elsewhere, but must not create a
+ * misleading sidebar entry unless a global pin or remote group can reveal it.
+ */
+export function hasRevealableSidebarArchive({
+  sessions,
+  sessionMeta,
+  projectMeta,
+  openProjectPaths,
+  workspacePath,
+  showRecent,
+  showProjects,
+  showPinned,
+}: {
+  sessions: SessionSummary[];
+  sessionMeta: Record<string, SessionMeta>;
+  projectMeta: Record<string, ProjectMeta>;
+  openProjectPaths: readonly string[];
+  workspacePath?: string | null;
+  showRecent: boolean;
+  showProjects: boolean;
+  showPinned: boolean;
+}): boolean {
+  const retainedProjects = new Map<string, ProjectMeta>();
+  for (const path of [...openProjectPaths, workspacePath]) {
+    const key = normalizeProjectPath(path);
+    if (key && path && !retainedProjects.has(key)) {
+      retainedProjects.set(key, projectMetaFor(path, projectMeta));
+    }
+  }
+  if (showProjects && [...retainedProjects.values()].some((meta) => meta.archived)) {
+    return true;
+  }
+
+  const candidates = listableSessions(sessions);
+  if (showPinned &&
+    getGlobalPinnedSessions(candidates, sessionMeta, projectMeta, true).length >
+    getGlobalPinnedSessions(candidates, sessionMeta, projectMeta, false).length) {
+    return true;
+  }
+
+  return candidates.some((session) => {
+    const path = normalizeProjectPath(session.projectPath);
+    const retained = path ? retainedProjects.get(path) : undefined;
+    const archived = sessionArchived(session, sessionMeta[session.id]);
+    if (retained && (showRecent || showProjects) &&
+      (archived || retained.archived)) {
+      return true;
+    }
+    if (!archived) return false;
+    const remote = isRemoteSession(session);
+    return (showRecent && !path && !(remote && session.remoteProjectId)) ||
+      (showProjects && remote && Boolean(session.remoteHostKey && session.remoteProjectId));
   });
 }

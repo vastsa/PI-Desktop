@@ -52,3 +52,13 @@ test("the retired page-size setting is gone from Settings", () => {
   assert.doesNotMatch(search, /sidebarRecentSessionsPageSize/);
   assert.match(retired, /"recentSessionsPageSize"/);
 });
+
+// The direct archive control must not live in the hover-only sort toolbar.
+test("archived entries have a direct visible toggle outside the Recent body", () => {
+  const control = sidebar.match(/<Button[\s\S]*?data-action="toggle-archive-visibility"[\s\S]*?<\/Button>/)?.[0] ?? "";
+  assert.match(control, /aria-pressed=\{showArchived\}/);
+  assert.match(control, /toggleShowArchived\(false\)/);
+  assert.match(control, /nav\.showArchived/);
+  assert.ok(sidebar.indexOf('data-action="toggle-archive-visibility"') > sidebar.indexOf('data-action="session-sort"'));
+  assert.doesNotMatch(control, /sidebar-toolbar-button/);
+});
