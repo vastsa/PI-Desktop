@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { resolvePluginPanelChromeLabels } from "../electron/shared/plugin-panel-chrome.ts";
 
 const hostSource = await readFile(
   new URL("../electron/main/plugin-panel-host.ts", import.meta.url),
@@ -112,30 +113,44 @@ test("plugin content is offset below the strict 46px host drag band", () => {
   assert.match(preloadSource, /--pi-plugin-titlebar-height/);
   assert.match(preloadSource, /isDevelopmentPanel/);
   assert.match(preloadSource, /safe-area-hint/);
-  assert.match(preloadSource, /顶部 46px 为拖拽区/);
-  assert.match(preloadSource, /外掛面板視窗控制項/);
-  assert.match(preloadSource, /頂部 46px 為拖曳區/);
-  assert.match(preloadSource, /플러그인 패널 창 컨트롤/);
-  assert.match(preloadSource, /상단 46px는 드래그 전용/);
-  assert.match(preloadSource, /locale\.startsWith\("ko"\)/);
-  assert.match(preloadSource, /locale\.startsWith\("tr"\)/);
-  assert.match(preloadSource, /locale\.startsWith\("de"\)/);
-  assert.match(preloadSource, /locale\.startsWith\("es"\)/);
-  assert.match(preloadSource, /locale\.startsWith\("fr"\)/);
-  assert.match(preloadSource, /locale\.startsWith\("pt"\)/);
-  assert.match(preloadSource, /Controles de janela do painel do plugin/);
-  assert.match(preloadSource, /os 46px superiores são apenas para arrastar/);
-  assert.match(preloadSource, /locale === "zh-tw"/);
-  assert.match(preloadSource, /locale === "zh-hant"/);
   assert.match(preloadSource, /--pi-plugin-panel-theme=/);
   assert.match(preloadSource, /PLUGIN_PANEL_LOCALE_ARGUMENT_PREFIX/);
   assert.match(preloadSource, /function chromeLabels\(input = panelLocale\(\)\)/);
-  assert.match(preloadSource, /input\.replaceAll\("_", "-"\)\.toLowerCase\(\)/);
+  assert.match(preloadSource, /resolvePluginPanelChromeLabels\(input\)/);
   assert.match(preloadSource, /appearance\?\.locale/);
   assert.match(preloadSource, /labels = chromeLabels\(appearance\.locale\)/);
   assert.match(preloadSource, /host\.dataset\.theme = theme/);
   assert.match(preloadSource, /className = "drag-region"/);
   assert.match(preloadSource, /prefers-reduced-motion: reduce/);
+});
+
+test("plugin panel window control labels localize every shipped locale including Japanese", () => {
+  assert.equal(resolvePluginPanelChromeLabels("en").toolbar, "Plugin panel window controls");
+  assert.equal(resolvePluginPanelChromeLabels("zh-CN").safeArea, "开发提示 · 顶部 46px 为拖拽区");
+  assert.equal(resolvePluginPanelChromeLabels("zh-TW").toolbar, "外掛面板視窗控制項");
+  assert.equal(resolvePluginPanelChromeLabels("zh-Hant-HK").safeArea, "開發提示 · 頂部 46px 為拖曳區");
+  assert.equal(resolvePluginPanelChromeLabels("ko-KR").toolbar, "플러그인 패널 창 컨트롤");
+  assert.equal(resolvePluginPanelChromeLabels("ko").safeArea, "개발 안내 · 상단 46px는 드래그 전용");
+  assert.equal(resolvePluginPanelChromeLabels("tr").toolbar, "Eklenti paneli pencere denetimleri");
+  assert.equal(resolvePluginPanelChromeLabels("de-DE").toolbar, "Plugin-Panel-Fenstersteuerung");
+  assert.equal(resolvePluginPanelChromeLabels("es-MX").toolbar, "Controles de ventana del panel del complemento");
+  assert.equal(resolvePluginPanelChromeLabels("fr-CA").toolbar, "Contrôles de fenêtre du panneau du plugin");
+  assert.equal(resolvePluginPanelChromeLabels("pt-BR").toolbar, "Controles de janela do painel do plugin");
+  assert.equal(
+    resolvePluginPanelChromeLabels("pt_BR").safeArea,
+    "Dica de desenvolvimento · os 46px superiores são apenas para arrastar",
+  );
+  for (const tag of ["ja", "ja-JP", "ja_JP"]) {
+    assert.deepEqual(resolvePluginPanelChromeLabels(tag), {
+      toolbar: "プラグインパネルのウィンドウ操作",
+      minimize: "最小化",
+      maximize: "最大化",
+      restore: "元に戻す",
+      close: "閉じる",
+      safeArea: "開発ヒント · 上部 46px はドラッグ専用",
+    });
+  }
+  assert.equal(resolvePluginPanelChromeLabels("jam").toolbar, "Plugin panel window controls");
 });
 
 test("plugin panel documents use the compact global scrollbar contract", () => {

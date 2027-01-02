@@ -1,12 +1,11 @@
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// The only on-disk roots owned by user-facing agent capability management.
 pub const AGENTS_DIR: &str = ".agents";
@@ -741,8 +740,9 @@ pub fn file_timestamp(path: &Path) -> String {
     fs::metadata(path)
         .ok()
         .and_then(|metadata| metadata.modified().ok())
-        .map(|time| DateTime::<Utc>::from(time).to_rfc3339())
-        .unwrap_or_else(|| DateTime::<Utc>::from(SystemTime::UNIX_EPOCH).to_rfc3339())
+        .and_then(|time| Timestamp::try_from(time).ok())
+        .map(crate::timestamps::utc_string)
+        .unwrap_or_else(|| crate::timestamps::utc_string(Timestamp::UNIX_EPOCH))
 }
 
 pub fn sorted_files(dir: &Path, extension: &str) -> Vec<PathBuf> {

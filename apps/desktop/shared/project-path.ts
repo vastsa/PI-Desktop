@@ -1,12 +1,7 @@
-export function normalizeProjectPath(path?: string | null): string | null {
-  const value = path?.trim();
-  if (!value) return null;
-  if (value.startsWith("remote-project:")) return value;
-  const normalized = value.replaceAll("\\", "/")
-    .replace(/^\/\/\?\/UNC\/(?=[^/]+\/[^/]+)/i, "//")
-    .replace(/^\/\/\?\/(?=[A-Za-z]:\/)/, "");
-  return normalized.replace(/(?<![A-Za-z]:)\/+$/, "") || "/";
-}
+import { projectPathKey } from "@pi-desktop/shared";
+
+/** The renderer's name for the shared key. */
+export const normalizeProjectPath = projectPathKey;
 
 export function samePath(left: string, right: string): boolean {
   const key = normalizeProjectPath(left);

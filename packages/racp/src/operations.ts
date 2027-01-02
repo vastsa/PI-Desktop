@@ -3,6 +3,7 @@ import { RacpError } from "@pi-desktop/agent-host";
 import {
   RACP_OPERATIONS,
   RacpRequestContextSchema,
+  adminOperations,
   catalogOperations,
   isWorkspaceSkillList,
   isWorkspaceSkillRead,
@@ -49,8 +50,17 @@ type UnboundOperation =
   | "connection/initialize" | "host/list" | "tools/advertise" | "session/archive";
 type BoundOperation = Exclude<RacpOperation, UnboundOperation>;
 
+type AdminOperation = keyof typeof adminOperations;
+type Handler<K extends BoundOperation> = (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+
+const adminNames = Object.keys(adminOperations) as AdminOperation[];
+/** Each runs the function the Host bound under the same name. */
+const adminHandlers = Object.fromEntries(adminNames.map((name) => [name, async (context: OperationContext, input: never) =>
+  offered(context.operations.admin?.[name] as ((input: never, principal: Principal) => Promise<unknown>) | undefined, name)(input, context.principal),
+])) as { [K in AdminOperation]: Handler<K> };
+
 type Handlers = {
-  [K in BoundOperation]: (context: OperationContext, params: RacpParams<K>) => Promise<RacpResult<K>>;
+  [K in BoundOperation]: Handler<K>;
 };
 
 function offered<T>(service: T | undefined, name: string): T {
@@ -65,6 +75,7 @@ export function availableOperations(host: RacpHostOperations): RacpOperation[] {
   if (!host.workspacePluginFiles) missing.add("workspace/pluginFiles");
   if (!host.revokeDevice) missing.add("session/revoke").add("device/revoke");
   if (!host.catalog) for (const name of Object.keys(catalogOperations)) missing.add(name);
+  for (const name of adminNames) if (!host.admin?.[name]) missing.add(name);
   if (!host.devices) missing.add("device/list").add("device/setRoles");
   if (!host.attachments) for (const name of ["attachment/create", "attachment/append", "attachment/complete", "blob/read"]) missing.add(name);
   return ["connection/initialize" as const, ...(Object.keys(handlers) as BoundOperation[])].filter((operation) =>
@@ -127,9 +138,11 @@ const catalog = (context: OperationContext) => offered(context.operations.catalo
 
 /** The operation catalog bound to the Agent Host module and the Host operations. */
 const handlers: Handlers = {
+  ...adminHandlers,
   "project/catalog": (context, input) => catalog(context)["project/catalog"](input, context.principal),
   "project/organize": (context, input) => catalog(context)["project/organize"](input, context.principal),
   "session/catalog": (context, input) => catalog(context)["session/catalog"](input, context.principal),
+  "session/search": (context, input) => catalog(context)["session/search"](input, context.principal),
   "session/organize": async (context, input) => {
     const result = await catalog(context)["session/organize"](input, context.principal);
     await publishChanged(context, input.sessionId);
@@ -322,11 +335,24 @@ const handlers: Handlers = {
         ...(input.input.sessionMessageId ? { sessionMessageId: input.input.sessionMessageId } : {}),
         ...(input.input.messageId ? { userMessageId: input.input.messageId } : {}),
         ...(attachments ? { attachments } : {}),
+        ...(input.input.startGoal ? { startGoal: true } : {}),
       },
       context: input.context,
     }).finally(release);
     uploads?.retain(ids);
     return started;
+  },
+  "turn/steer": async (context, { turnId, input }) => {
+    if (Buffer.byteLength(input.text, "utf8") > context.limits.maxPromptBytes) {
+      throw new RacpError("PAYLOAD_TOO_LARGE", "prompt exceeds maxPromptBytes");
+    }
+    const ids = input.attachments ?? [];
+    if (!input.text.trim() && !ids.length) throw new RacpError("INVALID_ARGUMENT", "the message is empty");
+    const uploads = ids.length ? offered(context.operations.attachments, "attachments") : undefined;
+    const attachments = uploads?.resolve(ids, context.agentHost.getTurn(turnId).sessionId, context.principal.subject);
+    const turn = await context.agentHost.steerTurn(context.principal, turnId, { content: input.text, ...(attachments ? { attachments } : {}) });
+    uploads?.retain(ids);
+    return { turn };
   },
   "turn/get": async (context, input) => ({ turn: context.agentHost.getTurn(input.turnId) }),
   "turn/stop": async (context, input) => ({ turn: await context.agentHost.stopTurn(context.principal, input.turnId) }),
@@ -338,7 +364,8 @@ const handlers: Handlers = {
 
   "attachment/create": async (context, input) => {
     const uploads = offered(context.operations.attachments, "attachments");
-    await requireSession(context, input.sessionId);
+    if (input.sessionId !== undefined) await requireSession(context, input.sessionId);
+    else if (!context.principal.roles.includes("owner")) throw new RacpError("FORBIDDEN", "a file for the Host itself needs the owner role");
     return { attachment: await uploads.create(input, context.principal.subject) };
   },
   "attachment/append": async (context, input) => {

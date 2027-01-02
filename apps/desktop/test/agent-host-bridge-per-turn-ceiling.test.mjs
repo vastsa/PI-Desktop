@@ -231,6 +231,22 @@ test("restoring a queued reference reports the missing excerpt, not a fresh read
   assert.match(withReferenceStatus(request.content, request, result), /session_reference_unavailable/);
 });
 
+test("manual compaction holds ordinary and immediate drafts through checkpoint release", async () => {
+  const { bridge, prompts, dispatched } = fixture({ sessionPermissionMode: "ask" });
+  const release = bridge.queue.holdForCompaction("s1");
+  await bridge.queue.push({ sessionId: "s1", content: "later" });
+  await bridge.queue.push({ sessionId: "s1", content: "first", immediateSend: true });
+  bridge.ingest({ sessionId: "s1", ts: 1, event: { type: "compaction_end", reason: "manual", ok: true, willRetry: false } });
+  assert.deepEqual(bridge.queue.list("s1").map(row => row.content), ["first", "later"]);
+  assert.deepEqual(prompts, []);
+  release();
+  await dispatched;
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].request.content, "first");
+  assert.equal(prompts[0].request[PROMOTED_PROMPT], true);
+  assert.deepEqual(bridge.queue.list("s1").map(row => row.content), ["later"]);
+});
+
 test("only a promoted draft opens a prompt with the internal quiet-window marker", async () => {
   for (const immediateSend of [false, true]) {
     const { bridge, prompts } = fixture({ sessionPermissionMode: "ask" });

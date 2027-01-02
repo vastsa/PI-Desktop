@@ -25,7 +25,7 @@ import {
   type PluginSummary,
 } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
-import type { LocalAppCatalog } from "../local-apps";
+import type { DiscoveredApp, LocalAppCatalog } from "../local-apps";
 import { clampLauncherContentHeight } from "../plugin-launcher-state.ts";
 import type { PluginRuntime } from "../plugin-runtime";
 import type { IpcRegistrar } from "./types";
@@ -164,14 +164,15 @@ export function launcherPluginEntry(
 }
 
 export function launcherAppEntry(
-  app: { id: string; name: string; executableName?: string; source: string; iconDataUrl?: string },
+  app: DiscoveredApp,
 ): LauncherAppEntry {
   return {
     kind: "app",
     id: app.id,
     name: app.name,
     ...(app.executableName ? { executableName: app.executableName } : {}),
-    source: app.source as LauncherAppEntry["source"],
+    source: app.source,
+    ...(app.searchNames?.length ? { searchNames: app.searchNames } : {}),
     ...(app.iconDataUrl ? { iconDataUrl: app.iconDataUrl } : {}),
   };
 }
@@ -210,7 +211,17 @@ export function registerPluginLauncherIpc({
         plugins: pluginEntries,
         apps: apps.map((app) => launcherAppEntry(app)),
         appsScanning: localApps.isScanning(),
+        appsIncomplete: localApps.isIncomplete(),
       };
+    },
+  );
+
+  handleWithEvent(
+    IPC.invoke.pluginLauncherIcon,
+    async (event, request: LauncherOpenAppRequest) => {
+      assertLauncherSender(getPluginLauncherWindow, event.sender.id);
+      const id = request?.appId;
+      return typeof id === "string" && id.startsWith("app:") ? localApps.icon(id) : null;
     },
   );
 

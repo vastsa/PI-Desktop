@@ -90,7 +90,7 @@ export function createRemoteSessionCatalog(options: {
     async createSession(input: RemoteHostCreateSessionRequest): Promise<SessionSummary> {
       const host = requireHost(input.hostKey);
       const result = await host.client.request<{ session: RacpSession }>("session/create", {
-        projectId: input.projectId,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.title ? { title: input.title } : {}),
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
@@ -105,26 +105,31 @@ export function createRemoteSessionCatalog(options: {
   };
 }
 
-/** Validate untrusted Host picker data before it crosses the renderer boundary. */
+/** Validate untrusted Host picker data before it crosses the renderer boundary (POSIX or Windows). */
 function validateProjectBrowse(value: unknown): RemoteHostBrowseProjectsResult {
   const invalid = (): never => {
     throw Object.assign(new Error("invalid remote project browse response"), { errorCode: "INVALID_ARGUMENT" });
   };
   const absolutePath = (path: unknown): path is string =>
-    typeof path === "string" && path.startsWith("/") && path.length <= 4096 && !/[\u0000-\u001f]/.test(path);
+    typeof path === "string" && /^(\/|\\\\|[a-z]:[\\/])/i.test(path) && path.length <= 4096 && !/[\u0000-\u001f]/.test(path);
+  const normalizeJoin = (base: string, name: string): string[] => {
+    const posixPrefix = base === "/" ? "/" : `${base.replace(/\/+$/, "")}/`;
+    const winPrefix = /^[a-z]:[\\/]?$/i.test(base) ? `${base.slice(0, 2)}\\` : `${base.replace(/[\\/]+$/, "")}\\`;
+    return [`${posixPrefix}${name}`, `${winPrefix}${name}`];
+  };
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const result = value as Record<string, unknown>;
   if (!absolutePath(result.path) || (result.parent !== undefined && !absolutePath(result.parent))
     || !Array.isArray(result.entries) || result.entries.length > 500) return invalid();
-  const entries = result.entries.map((value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
-    const entry = value as Record<string, unknown>;
+  const basePath = result.path;
+  const entries = result.entries.map((entryValue: unknown) => {
+    if (!entryValue || typeof entryValue !== "object" || Array.isArray(entryValue)) return invalid();
+    const entry = entryValue as Record<string, unknown>;
     if (typeof entry.name !== "string" || !entry.name || entry.name.length > 4096
-      || /[\/\u0000-\u001f]/.test(entry.name) || entry.name === "." || entry.name === ".."
+      || /[/\\\u0000-\u001f]/.test(entry.name) || entry.name === "." || entry.name === ".."
       || !absolutePath(entry.path)) return invalid();
-    const prefix = result.path === "/" ? "/" : `${String(result.path).replace(/\/+$/, "")}/`;
-    if (entry.path !== `${prefix}${entry.name}`) return invalid();
+    if (!normalizeJoin(basePath, entry.name).includes(entry.path)) return invalid();
     return { name: entry.name, path: entry.path };
   });
-  return { path: result.path, ...(typeof result.parent === "string" ? { parent: result.parent } : {}), entries };
+  return { path: basePath, ...(typeof result.parent === "string" ? { parent: result.parent } : {}), entries };
 }

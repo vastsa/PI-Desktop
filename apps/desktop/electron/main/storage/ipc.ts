@@ -28,8 +28,7 @@ export function registerStorageIpc({ registrar, getMainWindow, restart }: Depend
     state.preferences = preferences;
     restart();
   };
-  registrar.handleWithEvent(IPC.invoke.storageGet, async (event): Promise<StorageInfo> => {
-    registrar.assertMainWindowSender(event);
+  registrar.handleMainWindow(IPC.invoke.storageGet, async (): Promise<StorageInfo> => {
     const state = getStorageBootstrap();
     return { dataPath: state.preferences.roots.data, browserPath: state.preferences.roots.browser,
       managed: state.managed, cacheBytes: await cacheSize(state.preferences.roots),
@@ -58,8 +57,7 @@ export function registerStorageIpc({ registrar, getMainWindow, restart }: Depend
     } finally { busy = false; }
   });
   for (const [channel, kind] of [[IPC.invoke.storageClearCache, "cache"], [IPC.invoke.storageRemoveBackup, "backup"]] as const) {
-    registrar.handleWithEvent(channel, async (event, input: unknown) => {
-      registrar.assertMainWindowSender(event);
+    registrar.handleMainWindow(channel, async (input: unknown) => {
       const state = requireManaged();
       if (kind === "backup" && !state.preferences.backups.length) throw new Error("No old storage backup exists.");
       schedule({ id: randomUUID(), kind, language: language(input) });

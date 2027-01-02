@@ -1,14 +1,11 @@
+import { registerSessionConfigureIpc } from "./session-configure-ipc";
 import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
-import { dialog, safeStorage, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
-import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type ModelInfo, type Result } from "@pi-desktop/shared";
-import type { AgentHostBridge } from "../agent-host-bridge";
-import type { AgentSidecar } from "../agent-sidecar";
-import type { HostProcess } from "../host-process";
-import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
+import { dialog, safeStorage, shell, type IpcMainInvokeEvent } from "electron";
+import { err, ErrorCodes, IPC, ok, type ModelInfo, type Result } from "@pi-desktop/shared";
+import { ROUTE_LOCAL } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
-import type { SessionSkillScopes } from "../runtime/session-skill-scopes";
 import { markComposerReferences } from "../session-references";
 import { registerAgentIpc } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
@@ -16,18 +13,16 @@ import { registerDiagnosticsIpc } from "./diagnostics-ipc";
 import { registerStartupAnimationIpc } from "./startup-animation-ipc";
 import { registerMarketIpc } from "./market-ipc";
 import { registerMcpIpc } from "./mcp-ipc";
-import type { McpOAuthManager } from "../mcp-oauth";
 import { searchMcpMarket } from "../mcp-registry-catalog";
 import { registerNotificationIpc } from "./notification-ipc";
 import { registerPluginIpc } from "./plugin-ipc";
 import { registerPluginUiIpc } from "./plugin-ui-ipc";
+import { createRemotePluginUi } from "../plugin-remote-ui";
 import { registerPluginLauncherIpc } from "./plugin-launcher-ipc";
 import { registerComputerIpc } from "./computer-ipc";
 import { registerJevIpc } from "./jev-ipc";
 import { registerModesIpc } from "./modes-ipc";
 import { registerExpertsIpc } from "./experts-ipc";
-import type { ExpertServices } from "../experts";
-import type { ModeServices } from "../runtime/mode-services";
 import { createModeSkillRuntime } from "../runtime/mode-skills";
 import { resolveSessionCapabilityTarget } from "../runtime/provider-catalog";
 import { registerProviderIpc } from "./provider-ipc";
@@ -52,63 +47,13 @@ import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
 import { registerVoiceIpc } from "./voice-ipc";
 import { registerLiveVoiceIpc } from "./live-voice-ipc";
-import type { LiveCallService } from "../live-voice/call-service";
-import type { ComposerSuggestionAnswer } from "../services/composer-suggestion";
-import type { LiveVoiceWidget } from "../live-voice/widget-window";
+import type { RegisterIpcDependencies } from "./register-dependencies";
 import type { IpcRegistrar } from "./types";
-import type { createTraySessions } from "../tray-sessions";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
 import { tapInvoke } from "../racp-host/tap";
 
-export type RegisterIpcDependencies = {
-  subagentContinuations?: import("../runtime/subagent-handoff").DeliveryView;
-  isQuitting: () => boolean;
-  ipcMain: IpcMain;
-  getMainWindow: () => BrowserWindow | null;
-  getHost: () => HostProcess | null;
-  /** Push the live computer-use grant to the renderer's indicator. */
-  publishComputerGrant: (grant: import("@pi-desktop/shared").ComputerGrantView | null) => void;
-  traySessions: ReturnType<typeof createTraySessions>;
-  getSidecar: () => AgentSidecar | null;
-  getAgentHostBridge: () => AgentHostBridge | null;
-  /**
-   * Resolves the remote backend router once it exists. Renderer IPC calls whose
-   * session is owned by a paired remote host are forwarded through it; every
-   * other call — including all internal invokes — runs the local handler
-   * unchanged. Null until the router is wired (and in tests).
-   */
-  getBackendRouter?: () => BackendRouter | null;
-  getNotificationViewingSessionId: () => string | null;
-  setNotificationViewingSessionId: (sessionId: string | null) => void;
-  setCacheWarmingViewingSession: (sessionId: string | null) => void;
-  applyForegroundCacheWarming: (settings?: { foregroundCacheWarmingEnabled?: unknown } | null) => void;
-  /** The session on screen, as the shell reported it (plugin `session:activated`). */
-  setActivePluginSession: (
-    next: { sessionId: string; projectPath: string | null } | null,
-  ) => void;
-  /** The shell's answer to a composer suggestion it was offered (ADR 0333). */
-  settleComposerSuggestion: (answer: ComposerSuggestionAnswer) => boolean;
-  dropPluginFile: (payload: unknown) => Promise<import("@pi-desktop/shared").ComposerPastedFile | null>;
-  activeUserSubagentDocuments: (...args: any[]) => Promise<any>;
-  disabledBuiltinSubagents: () => Promise<string[]>;
-  disabledBuiltinSkills: () => Promise<string[]>;
-  /** Host activation plus the inline-visualization switch, for runtime consumers. */
-  runtimeDisabledBuiltinSkills: () => Promise<string[]>;
-  completionNoticeTurns: Set<string>;
-  /** The Skill sources each admitted turn published (ADR remote-project-skills). */
-  skillScopes: SessionSkillScopes;
-  /** Mode definition catalog and staged run coordination (ADR mode-definitions). */
-  modeServices: ModeServices;
-  expertServices?: ExpertServices;
-  liveCallService?: LiveCallService;
-  liveVoiceWidget?: LiveVoiceWidget;
-  restartForStorage: () => void;
-  mcpOAuth?: McpOAuthManager;
-  markLifecycleDialogRendererReady: (window: BrowserWindow) => boolean;
-  respondLifecycleDialog: (senderWindowId: number, requestId: unknown, choice: LifecycleDialogChoice) => boolean;
-  [name: string]: any;
-};
+export type { RegisterIpcDependencies } from "./register-dependencies";
 
 function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
   return fn()
@@ -228,6 +173,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sendToRenderer,
     voiceService,
     liveCallService,
+    liveRemoteCallers,
     liveVoiceWidget,
   } = dependencies;
 
@@ -276,6 +222,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     }
   };
 
+  const handleMainWindow = (channel: string, fn: (...args: any[]) => Promise<any>) => {
+    ipcHandlers.set(channel, fn);
+    handleWithEvent(channel, async (event, ...args) => {
+      assertMainWindowSender(event);
+      return fn(...args);
+    });
+  };
+
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
     const currentHost = getHost();
     if (!currentHost) return null;
@@ -293,6 +247,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
+    handleMainWindow,
     assertMainWindowSender,
   };
 
@@ -321,6 +276,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
     enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
+  const { configureHeldSession } = registerSessionConfigureIpc({
+    registrar, getHost, getSidecar, activeTurns, plugins, sessionCapabilityContext, enrichSession, acquireSessionOperation,
+    modeCatalog: dependencies.modeServices.catalog, getExpertServices: () => dependencies.expertServices ?? null,
+  });
   registerSessionIpc({
     requestActivity: () => getAgentHostBridge()?.requests?.activity() ?? {},
     registrar,
@@ -683,6 +642,15 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerLanWebUiIpc({
     registrar,
     dataDir,
+    browser: browserHost,
+    pluginUi: createRemotePluginUi({
+      plugins, pluginViews, pluginActiveInProject, currentWorkspacePath, locale: getUpdaterLocale, theme: getPluginPanelTheme,
+      readSession: async (id) => {
+        const { session } = await getHost()!.call<{ session?: { projectPath?: string | null; worktree?: unknown } | null }>("session.get", { id, messageLimit: 1, contentLimit: 1 });
+        return { id, projectPath: session?.projectPath ?? null, isolatedWorktree: Boolean(session?.worktree) };
+      },
+    }),
+    ...(liveCallService && liveRemoteCallers ? { liveVoice: { callers: liveRemoteCallers, service: liveCallService } } : {}),
     getAgentHost: () => getAgentHostBridge()?.agentHost ?? null,
     encryption: {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -696,6 +664,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
       getBridge: () => getAgentHostBridge(),
       invoke: (channel, args) => invokeInternal(channel, args),
       acquireSessionOperation,
+      configureHeldSession: async (sessionId, config) => {
+        await configureHeldSession(sessionId, config);
+        traySessions.observeInvoke(IPC.invoke.sessionConfigure);
+        tapInvoke(IPC.invoke.sessionConfigure);
+      },
       readCachedModels: async (providerId) => {
         const result: { models: ModelInfo[] } = await invokeInternal(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]);
         return result.models;
@@ -711,15 +684,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
           defaultThinkingLevel: bindingForModel(target.provider, target.modelId)?.defaultThinkingLevel };
       },
       channels: {
-        sessionCreate: IPC.invoke.sessionCreate,
-        sessionConfigure: IPC.invoke.sessionConfigure,
         sessionRename: IPC.invoke.sessionRename,
         projectGroupRename: IPC.invoke.projectGroupRename,
-        agentAbort: IPC.invoke.agentAbort,
-        toolResolvePermission: IPC.invoke.toolResolvePermission,
       },
       activeTurns,
-      isTurnDispatchable,
     },
   });
 

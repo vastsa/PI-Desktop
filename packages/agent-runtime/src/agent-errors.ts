@@ -9,7 +9,7 @@
  */
 
 import { isContextOverflow, type AssistantMessage } from "@earendil-works/pi-ai";
-import { ErrorCodes, isCertificateVerificationError } from "@pi-desktop/shared";
+import { CLIENT_ATTESTATION_DENIED, ErrorCodes, isCertificateVerificationError, isProviderClientRestriction } from "@pi-desktop/shared";
 import {
   isDeterministicJsRuntimeError,
   jsRuntimeErrorName,
@@ -505,6 +505,7 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
       details: {
         origin: "local",
         phase: local.phase,
+        ...(local.source ? { source: local.source } : {}),
         ...(local.causeName ? { causeName: local.causeName } : {}),
       },
     };
@@ -653,7 +654,14 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
   }
 
   if (status !== undefined) {
-    if (status === 401 || status === 403) return result("PROVIDER_UNAUTHORIZED", false);
+    if (status === 401 || status === 403) {
+      // Extract only the fixed client restriction code before shortening the
+      // message. The canonical authorization error and retry policy stay intact.
+      if (status === 403 && isProviderClientRestriction("PROVIDER_UNAUTHORIZED", rawMessage, details)) {
+        return result("PROVIDER_UNAUTHORIZED", false, { providerCode: CLIENT_ATTESTATION_DENIED });
+      }
+      return result("PROVIDER_UNAUTHORIZED", false);
+    }
     // Payment Required. Credit exhaustion does not recover by re-sending.
     if (status === 402) return result("PROVIDER_ERROR", false);
     if (status === 408) return result("TIMEOUT", true);

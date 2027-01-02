@@ -8,7 +8,7 @@ import { AgentHost } from "@pi-desktop/agent-host";
 import { RacpClient, createRacpFeed, generateNoiseKeyPair, base64urlnopad, noiseTransport, pairNativeDevice, parsePairingUri, webSocketTransport } from "@pi-desktop/racp-client";
 import { IPC } from "@pi-desktop/shared";
 import { WebSocket } from "ws";
-import { createLanServer, desktop } from "./helpers/lan-webui-fixture.mjs";
+import { desktop, webui } from "./helpers/lan-webui-fixture.mjs";
 
 const { createLanWebUiService } = await import("../electron/main/lan-webui/service.ts");
 const { createDesktopRacpHost } = await import("../electron/main/racp-host/index.ts");
@@ -62,7 +62,7 @@ async function setup(t, options = {}) {
     approvals: { resolveTool: async (id, decision) => { decisions.push([id, decision]); }, resolveContract: async () => undefined, listPendingTools: async () => [] },
     policy: { remoteMaxPermissionMode: "auto", applyCeilingToPairedDevices: true }, allowRemoteSessionGrants: true,
   });
-  const deps = desktop().workspaceDeps;
+  const deps = desktop({ dataDir }).workspaceDeps;
   let racp;
   const service = createLanWebUiService({
     workspace: deps, dataDir, ...(options.now ? { now: options.now } : {}), assets: () => new Map(), log: () => undefined,
@@ -173,9 +173,10 @@ test("remote views follow changes made on Desktop", async (t) => {
   sessions.delete("local");
   racp().observeInvoke(IPC.invoke.sessionDelete);
   racp().observeEvent(IPC.event.settingsChanged, { secret: "never sent" });
+  racp().observeInvoke(IPC.invoke.sidebarPreferencesSet);
   await settle();
   assert.deepEqual(events.map(({ kind, sessionId, payload }) => [kind, sessionId ?? payload.topic]), [
-    ["session.created", "local"], ["session.changed", "local"], ["host.changed", "setting"], ["session.archived", "local"],
+    ["session.created", "local"], ["session.changed", "local"], ["host.changed", "setting"], ["host.changed", "project"], ["session.archived", "local"],
   ]);
   assert.equal(JSON.stringify(events).includes("never sent"), false);
 });
@@ -285,6 +286,79 @@ test("an app pairing expires, and a new Host key removes paired apps only", asyn
   await connect(await pair(again));
 });
 
+test("Public WebUI pairs and authenticates the phone app over a reverse proxy without LAN WebUI", async (t) => {
+  const host = await setup(t);
+  await host.service.admin({ kind: "stop" });
+  assert.equal((await host.service.admin({ kind: "state" })).running, false);
+
+  const publicPort = await freePort();
+  const password = "public proxy app test password";
+  const started = await host.service.admin({ kind: "public", action: "start", port: publicPort, password });
+  assert.equal(started.running, false);
+  assert.equal(started.publicAccess.running, true);
+
+  // Plain HTTP/WS public URLs are rejected.
+  const invalid = await host.service.admin({ kind: "public", action: "issueAppPairing", publicUrl: "http://pi.example.com" });
+  assert.equal(invalid.publicAccess.error, "INVALID_PUBLIC_URL");
+  assert.equal(invalid.publicAccess.appPairing, null);
+
+  // Bare HTTPS domain normalizes, persists publicUrl, and emits wss://.../v1/racp/ws.
+  const issued = await host.service.admin({ kind: "public", action: "issueAppPairing", publicUrl: "pi.example.com" });
+  assert.equal(issued.publicAccess.error, null);
+  assert.equal(issued.publicAccess.publicUrl, "https://pi.example.com");
+  const pairing = parsePairingUri(issued.publicAccess.appPairing.uri);
+  assert.deepEqual(pairing.endpoints, ["wss://pi.example.com/v1/racp/ws"]);
+
+  // Without X-Forwarded-Proto: https, the proxy listener refuses the Noise upgrade.
+  const upstreamUrl = `ws://127.0.0.1:${publicPort}/v1/racp/ws`;
+  const refused = new WebSocket(upstreamUrl, ["pi-racp.v1.noise"], { headers: { Host: "pi.example.com" } });
+  refused.on("error", () => undefined);
+  const [, refusedResponse] = await once(refused, "unexpected-response");
+  assert.equal(refusedResponse.statusCode, 403);
+
+  // Simulate Cloudflare Tunnel / Nginx / Caddy forwarding wss://pi.example.com/v1/racp/ws to 127.0.0.1:publicPort.
+  const ProxySocket = class extends WebSocket {
+    constructor(_target, protocols) {
+      super(upstreamUrl, protocols, { headers: { Host: "pi.example.com", "X-Forwarded-Proto": "https" } });
+    }
+  };
+  const clientInfo = { name: "app", version: "1" };
+  const paired = await pairNativeDevice(pairing, { label: "Remote iPhone", client: clientInfo, WebSocket: ProxySocket });
+  const afterPair = await host.service.admin({ kind: "state" });
+  assert.deepEqual(afterPair.publicAccess.devices.map(({ label, kind, roles }) => [label, kind, roles]), [["Remote iPhone", "app", ["owner"]]]);
+  assert.equal(afterPair.publicAccess.appPairing, null);
+
+  const connectPhone = async (device = paired) => {
+    const racp = new RacpClient({
+      transport: noiseTransport({ url: device.url, hostId: device.hostId, hostPublicKey: device.hostPublicKey, token: device.deviceToken, WebSocket: ProxySocket }),
+      client: clientInfo,
+    });
+    t.after(() => racp.close());
+    await racp.connect();
+    return racp;
+  };
+  const client = await connectPhone();
+  assert.equal((await client.call("session/list", {})).sessions[0].id, "s1");
+
+  // Password rotation invalidates browser logins but preserves Noise-paired apps.
+  await host.service.admin({ kind: "public", action: "password", password: "rotated public proxy test password" });
+  assert.equal((await host.service.admin({ kind: "state" })).publicAccess.devices.length, 1);
+  const clientAfterRotate = await connectPhone();
+  assert.equal((await clientAfterRotate.call("session/list", {})).sessions[0].id, "s1");
+
+  // Saved public-webui.json persists publicUrl and the hashed app device (never raw token).
+  const savedPublic = JSON.parse(await readFile(join(host.dataDir, "public-webui.json"), "utf8"));
+  assert.equal(savedPublic.publicUrl, "https://pi.example.com");
+  assert.equal(savedPublic.devices.length, 1);
+  assert.equal(savedPublic.devices[0].kind, "app");
+  assert.ok(!JSON.stringify(savedPublic).includes(paired.deviceToken));
+
+  // Resetting the Host key revokes the paired app and forces a fresh scan.
+  const reset = await host.service.admin({ kind: "public", action: "resetAppKey" });
+  assert.deepEqual(reset.publicAccess.devices, []);
+  await assert.rejects(connectPhone(), { retriable: false });
+});
+
 test("the app key is sealed by the OS and never replaced when it cannot be read", async (t) => {
   const { createHostIdentity } = await import("../electron/main/racp-host/identity.ts");
   const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "racp-identity-"));
@@ -307,36 +381,9 @@ test("the app key is sealed by the OS and never replaced when it cannot be read"
   assert.equal(await readFile(join(dataDir, "racp-host.json"), "utf8"), file);
 });
 
-/** The page's own catalog over the shipped listener, Agent Host and RACP server. */
-async function webui(t) {
-  const dataDir = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "racp-webui-"));
-  const fake = desktop({ dataDir, racp: true });
-  const server = createLanServer({ handler: fake.workspace, racp: fake.racpHost, assets: new Map() });
-  const { port } = await server.start("127.0.0.1", 0);
-  const origin = `http://127.0.0.1:${port}`;
-  const clients = [];
-  t.after(async () => {
-    for (const client of clients) await client.close();
-    await server.stop();
-    fake.racpHost.dispose();
-    fake.workspace.dispose();
-    await rm(dataDir, { recursive: true, force: true });
-  });
-  return { fake, server, async connect(roles) {
-    const response = await fetch(`${origin}/pair`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify({ code: server.issueCode().value, label: "page" }) });
-    const cookie = response.headers.getSetCookie()[0].split(";")[0];
-    if (roles) server.setRoles(server.devices().at(-1).id, roles);
-    const Socket = class extends WebSocket { constructor(url, protocols) { super(url, protocols, { headers: { Cookie: cookie, Origin: origin } }); } };
-    const client = new RacpClient({ transport: webSocketTransport({ url: `${origin.replace("http", "ws")}/v1/racp/ws`, WebSocket: Socket }), client: { name: "page", version: "1" } });
-    clients.push(client);
-    await client.connect();
-    return client;
-  } };
-}
-
 test("the session catalog organizes with revisions and refuses sends to archived work", async (t) => {
-  const { fake, connect } = await webui(t);
-  const client = await connect();
+  const fake = await webui(t);
+  const client = await (await fake.pair()).connect();
   const { items: projects } = await client.call("project/catalog", {});
   assert.deepEqual(projects.map(({ id, label }) => [id, label]), [["g-a", "Alpha"], ["g-b", "Beta"]]);
   assert.deepEqual((await client.call("session/catalog", { projectId: "g-a", query: "login" })).items.map(({ id }) => id), ["s-a1"]);
@@ -358,8 +405,8 @@ test("the session catalog organizes with revisions and refuses sends to archived
 });
 
 test("a view-only device reads the catalog but changes nothing", async (t) => {
-  const { fake, connect } = await webui(t);
-  const client = await connect(["viewer"]);
+  const fake = await webui(t);
+  const client = await (await fake.pair("Viewer", ["viewer"])).connect();
   const { items: [session] } = await client.call("session/catalog", {});
   assert.equal((await client.call("session/conversation", { sessionId: "s-a1" })).session.id, "s-a1");
   await assert.rejects(client.call("session/organize", { sessionId: session.id, revision: session.revision, pinned: true }), { code: "FORBIDDEN" });

@@ -48,8 +48,9 @@ turn is not using. Reject that switch until idle rather than implicitly
 stopping work or staging it alongside next-turn model preferences.
 The old boolean applies to Agent and Agent-level user modes and stages;
 selecting PTC does not write it. Only a user with that preference enabled sees
-a one-way opt-out. The LAN WebUI still admits only ordinary local Agent turns;
-its additive `readOnlyReason: "ptc"` explains why a PTC conversation is read-only.
+a one-way opt-out. The LAN WebUI first showed PTC conversations read-only.
+Under [unified control](racp-unified-control.md) it sends to them and decides
+their requests like Desktop; their model is still changed on Desktop.
 
 The `ptc` directory used to accept arbitrary user modes. Shape alone cannot
 distinguish a simple Agent-level document from an intentional override. Require

@@ -199,10 +199,15 @@ function validateCatalog(catalog, pluginFilter, catalogSource) {
   for (const plugin of catalog.plugins) {
     if (pluginFilter && plugin.id !== pluginFilter) continue;
     if (!plugin.id) errors.push("plugin is missing id");
-    if (typeof plugin.author !== "string" || !plugin.author.trim()) {
-      errors.push(
-        `${plugin.id || "<unknown>"}: author must be a string (not a {name,url} object)`,
-      );
+    const label = plugin.id || "<unknown>";
+    if (plugin.author == null) {
+      errors.push(`${label}: author is required`);
+    } else if (typeof plugin.author !== "string") {
+      const hint = typeof plugin.author === "object" && !Array.isArray(plugin.author)
+        ? " (not a {name,url} object)" : "";
+      errors.push(`${label}: author must be a string${hint}`);
+    } else if (!plugin.author.trim()) {
+      errors.push(`${label}: author must not be blank`);
     }
     if (plugin.trust !== undefined && !TRUST_TIERS.has(String(plugin.trust))) {
       errors.push(`${plugin.id || "<unknown>"}: unknown trust tier ${plugin.trust}`);

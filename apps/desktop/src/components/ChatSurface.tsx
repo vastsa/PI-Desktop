@@ -16,6 +16,7 @@ import { headPermission } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
 
 import { isRemoteSession } from "../lib/remote-session-safety";
+import { isProviderClientRestriction } from "@pi-desktop/shared";
 import { ResendConfirmDialog } from "../features/chat/transcript/ResendConfirmDialog";
 const StableComposer = memo(Composer);
 
@@ -230,9 +231,11 @@ export const ChatSurface = memo(function ChatSurface({
         <div className="chat-error-layer">
           <div className="chat-error-notice">
             <span title={noticeError}>
-              {noticeCode && i18nHasError(t, noticeCode)
-                ? t(`errors.${noticeCode}`)
-                : noticeError}
+              {isProviderClientRestriction(noticeCode, noticeError)
+                ? t("errors.providerClientRestriction")
+                : noticeCode && i18nHasError(t, noticeCode)
+                  ? t(`errors.${noticeCode}`)
+                  : noticeError}
               {showVendorModelError && !error && activeSession?.modelId ? (
                 <>
                   {" "}

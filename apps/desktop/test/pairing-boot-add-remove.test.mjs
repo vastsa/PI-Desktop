@@ -231,12 +231,14 @@ test("list surface strips device tokens even when the record is on disk", async 
   // remains private. SSH metadata defaults to the direct transport.
   assert.deepEqual(Object.keys(listed[0]).sort(), [
     "connected",
+    "endpoints",
     "hostKey",
     "label",
     "status",
     "transport",
     "url",
   ]);
+  assert.equal("deviceToken" in listed[0], false);
   assert.equal(listed[0].transport, "direct");
   await boot.closeAll();
   await cleanup();

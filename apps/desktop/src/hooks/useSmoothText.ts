@@ -42,7 +42,7 @@ export function useSmoothText(
 
   // Core release loop
   useEffect(() => {
-    if (!shouldSmooth) return;
+    if (!shouldSmooth || source.length === revealedRef.current) return;
 
     const tick = (now: number) => {
       const backlog = source.length - revealedRef.current;
@@ -100,16 +100,6 @@ export function useSmoothText(
       }
     };
   }, [shouldSmooth, source]);
-
-  // Flush on unmount
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, []);
 
   if (!shouldSmooth) return source;
   // Avoid slicing in the middle of a UTF-16 surrogate pair.

@@ -1,0 +1,60 @@
+name: Dependency audit
+
+# Advisories appear independently of our commits. This runs every day and when a
+# lockfile changes, instead of turning unrelated pull requests red.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  pull_request:
+    paths:
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'Cargo.lock'
+      - 'scripts/check-dependency-advisories*.mjs'
+      - '.github/workflows/dependency-audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm:
+    name: npm advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Unit-test the advisory check
+        run: node --test scripts/check-dependency-advisories.test.mjs
+
+      - name: Check high and critical npm advisories
+        run: pnpm check:advisories
+
+  cargo:
+    name: Cargo advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Check Cargo advisories
+        run: cargo audit

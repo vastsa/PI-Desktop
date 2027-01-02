@@ -1,4 +1,5 @@
 import type { ReviewChange } from "@pi-desktop/shared";
+import { joinDisplayPath } from "./display-path.ts";
 
 /**
  * The recorded path vocabulary: a change inside the execution workspace is
@@ -37,9 +38,5 @@ export function reviewChangeAbsolutePath(
   const path = change.path;
   if (!path || isAbsoluteReviewPath(path)) return path;
   const root = (change.root ?? "").trim();
-  if (!root) return path;
-  const windowsRoot = root.includes(BACKSLASH) && !root.includes("/");
-  const separator = root.endsWith("/") || root.endsWith(BACKSLASH) ? "" : windowsRoot ? BACKSLASH : "/";
-  const leaf = path.startsWith("/") || path.startsWith(BACKSLASH) ? path.slice(1) : path;
-  return root + separator + leaf;
+  return root ? joinDisplayPath(root, path) : path;
 }

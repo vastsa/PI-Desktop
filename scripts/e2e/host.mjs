@@ -61,7 +61,8 @@ function failPending(pending, error) {
 }
 
 export class Host {
-  constructor(binary, dataDir, { env = {}, quiet = false } = {}) {
+  constructor(binary, dataDir, { env = {}, quiet = false, onNotification } = {}) {
+    this.onNotification = onNotification;
     this.binary = binary;
     this.dataDir = dataDir;
     this.env = { ...env };
@@ -129,6 +130,7 @@ export class Host {
       if (message.method) {
         this.notifications.push(message);
         if (this.notifications.length > 2_000) this.notifications.shift();
+        this.onNotification?.(message);
       }
     });
 

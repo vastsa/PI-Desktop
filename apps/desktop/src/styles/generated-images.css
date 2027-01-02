@@ -5,6 +5,7 @@
   gap: 14px;
   max-width: 100%;
 }
+.generated-images > [role="status"] { overflow-wrap: anywhere; }
 .generated-image-set {
   width: min(100%, 420px);
   max-width: 100%;

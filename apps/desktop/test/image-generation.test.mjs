@@ -249,3 +249,60 @@ test("a Codex image binding without a signed-in credential is refused", async ()
   });
   assert.equal(result.errorCode, "IMAGE_MODEL_UNAVAILABLE");
 });
+
+test("URL image responses download through the proxy-aware fetch when routeImpl resolves a proxy", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "pi-images-proxy-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const calls = [];
+  const imageUrl = "https://cdn.example.invalid/generated.png";
+  const host = {
+    call: async (method) => {
+      if (method === "settings.get")
+        return { imageGeneration: { providerId: "image-provider", modelId: "custom-image" } };
+      if (method === "providers.get")
+        return {
+          provider: {
+            id: "image-provider",
+            enabled: true,
+            authKind: "api_key_and_base_url",
+            models: [{ id: "custom-image" }],
+            baseUrl: "https://api.example.invalid",
+          },
+        };
+      if (method === "providers.getSecret") return { value: "fixture-secret" };
+      if (method === "session.getScratchPath") return { path: join(dataDir, "scratch", "session") };
+      if (method === "session.get") return { session: {} };
+      throw new Error(method);
+    },
+  };
+  const fetchImpl = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    calls.push({ url, authorization: headers.get("authorization") });
+    if (url === "https://api.example.invalid/v1/images/generations") {
+      return Response.json({ data: [{ url: imageUrl }] });
+    }
+    if (url === imageUrl) {
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    }
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const batch = await createImageGenerationTool({
+    dataDir,
+    getHost: () => host,
+    fetchImpl,
+    routeImpl: async () => "PROXY 127.0.0.1:7890",
+  })({
+    sessionId: "session",
+    toolCallId: "call",
+    args: { items: [{ prompt: "cover" }] },
+    signal: new AbortController().signal,
+  });
+  assert.equal(batch.ok, true);
+  assert.equal(batch.content.results[0].status, "succeeded");
+  assert.deepEqual(await readFile(batch.content.results[0].path), png);
+  assert.deepEqual(calls, [
+    { url: "https://api.example.invalid/v1/images/generations", authorization: "Bearer fixture-secret" },
+    { url: imageUrl, authorization: null },
+  ]);
+});

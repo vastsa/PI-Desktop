@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { join } from "node:path";
-import { DEVICE_ACCESS_LEVELS, RACP_ROLES, mayApprove, type LanDevice, type RacpRole } from "@pi-desktop/shared";
+import { DEVICE_ACCESS_LEVELS, RACP_ROLES, mayApprove, normalizePublicUrl, type LanDevice, type RacpRole } from "@pi-desktop/shared";
 import type { PasswordVerifier } from "./public-auth";
 
 /** One outstanding app pairing; only the hash of its single-use token is kept. */
@@ -109,7 +109,11 @@ export function createLanStateStore(dataDir: string) {
   return localStore(dataDir, "lan-webui.json", emptyState, decode);
 }
 
-export type PublicWebUiConfig = PasswordVerifier & { port: number };
+export type PublicWebUiConfig = PasswordVerifier & {
+  port: number;
+  publicUrl?: string;
+  devices?: readonly LanPairedDevice[];
+};
 
 export function createPublicStateStore(dataDir: string) {
   return localStore<PublicWebUiConfig | null>(dataDir, "public-webui.json", null, (value) => {
@@ -118,6 +122,27 @@ export function createPublicStateStore(dataDir: string) {
         typeof value.hash !== "string" || !/^[a-f0-9]{64}$/.test(value.hash)) {
       throw new Error("Invalid public WebUI configuration");
     }
-    return { port: value.port, salt: value.salt, hash: value.hash };
+    let publicUrl: string | undefined;
+    if (value.publicUrl !== undefined) {
+      const normalized = typeof value.publicUrl === "string" ? normalizePublicUrl(value.publicUrl) : null;
+      if (!normalized || normalized !== value.publicUrl) throw new Error("Invalid public WebUI URL");
+      publicUrl = normalized;
+    }
+    let devices: LanPairedDevice[] | undefined;
+    if (value.devices !== undefined) {
+      if (!Array.isArray(value.devices) || value.devices.length > MAX_DEVICES) throw new Error("Invalid saved public WebUI devices");
+      devices = value.devices.map(parseDevice).filter(({ kind }) => kind === "app");
+      if (new Set(devices.map(({ id }) => id)).size !== devices.length
+        || new Set(devices.map(({ tokenHash }) => tokenHash)).size !== devices.length) {
+        throw new Error("Duplicate saved public WebUI devices");
+      }
+    }
+    return {
+      port: value.port,
+      salt: value.salt,
+      hash: value.hash,
+      ...(publicUrl ? { publicUrl } : {}),
+      ...(devices?.length ? { devices } : {}),
+    };
   });
 }

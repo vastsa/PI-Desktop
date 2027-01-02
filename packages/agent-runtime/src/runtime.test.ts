@@ -1317,7 +1317,7 @@ describe("foreground cache warming through the normal turn", () => {
     }
   });
 
-  it.each(["missing", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
+  it.each(["missing", "host throws", "revoked on retry"])("blocks managed guidance when authorization is %s", async (condition) => {
     const root = await mkdtemp(join(tmpdir(), "pi-owner-check-"));
     const entry = join(root, "rules.mjs");
     await writeFile(entry, `export default pi => pi.on('session_instructions', () => ({ text: 'Fixture rules' }))`);
@@ -1326,9 +1326,10 @@ describe("foreground cache warming through the normal turn", () => {
     const runtime = createRuntime({
       onEvent, thinkingLevel: "off", host: { call: vi.fn().mockResolvedValue({}) },
       trustedExtensions: [{ id: entry, entry, root, label: "Rules", source: "plugin", pluginId: "rules", pluginRuntimeId: "one" }],
-      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => ({
-        contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one",
-      }),
+      readPluginModelContext: condition === "missing" ? undefined : async ({ instructionOwners }) => {
+        if (condition === "host throws") throw new Error("synthetic private authorization details");
+        return { contributions: [], hasProviders: false, valid: authorized && instructionOwners?.[0]?.runtimeId === "one" };
+      },
     });
     const stream = vi.spyOn((runtime as unknown as { models: Models }).models, "streamSimple").mockImplementation(() => {
       const events = createAssistantMessageEventStream();
@@ -1342,10 +1343,11 @@ describe("foreground cache warming through the normal turn", () => {
     try {
       await runtime.loadTrustedExtensions();
       await runtime.prompt({ text: "Synthetic prompt" }, "user-1", "turn-1");
-      expect(stream).toHaveBeenCalledTimes(condition === "missing" ? 0 : 1);
+      expect(stream).toHaveBeenCalledTimes(condition === "revoked on retry" ? 1 : 0);
       expect(onEvent.mock.calls.map(([envelope]) => envelope.event)).toContainEqual(expect.objectContaining({
-        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation" }) }),
+        type: "error", error: expect.objectContaining({ details: expect.objectContaining({ phase: "request-preparation", source: "plugin-authorization" }) }),
       }));
+      expect(JSON.stringify(onEvent.mock.calls)).not.toContain("synthetic private authorization details");
     } finally {
       await runtime.dispose();
       await rm(root, { recursive: true, force: true });
@@ -3419,6 +3421,125 @@ describe("DesktopAgentRuntime configuration matching", () => {
         .map((event) => event.toolCallId as string)
         .sort();
     }
+
+    it.each([
+      { scenario: "one script", first: [["a", "a", "a"]] },
+      { scenario: "three scripts", first: [["a"], ["a"], ["a"]] },
+      { scenario: "successful reset", first: [["a", "a", "a"]], reset: true },
+      { scenario: "interleaved paths", first: [["a"], ["b"]], multiple: true },
+    ])("counts PTC Edit failures once per reply ($scenario)", async ({ first, reset, multiple }) => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const failures: string[] = [];
+      const outcomes: Record<string, unknown> = {};
+      const script = (id: string, paths: string[], success = false) => {
+        paths.forEach((_, index) => {
+          const call = `${id}/${index + 1}`;
+          if (!success) failures.push(call);
+          outcomes[call] = success ? { ok: true, content: "edited" }
+            : { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+        });
+        return toolCall(id, "codemode", {
+          code: `for (const path of ${JSON.stringify(paths)}) {
+            try { await tools.Edit({ path, old_string: "x", new_string: "y" }); } catch {}
+          }`,
+        });
+      };
+      const replies = [
+        ...(reset ? [[script("before", ["a"])], [script("success", ["a"], true)]] : []),
+        first.map((paths, i) => script(`first${i}`, paths)),
+        [script("second", multiple ? ["a", "b"] : ["a"])],
+        [script("c", ["a"]), ...(multiple ? [script("other", ["b"])] : []), script("d", ["a"])],
+      ];
+      const runtime = createRuntime({
+        mode: "ptc",
+        host: mutationHost(outcomes, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(replies, requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(replies.length);
+      expect(events.filter(e => e.type === "tool_end" && e.isError && failures.includes(e.toolCallId))
+        .map(e => e.toolCallId)).toEqual(failures);
+      expect(terminatedIds(events)).toEqual(["c", "c/1", "d", "d/1", ...(multiple ? ["other", "other/1"] : [])]);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(1);
+    });
+
+    it.each(["script first", "direct first", "also mixed on reply one"])("stops mixed Edit failures on the third reply (%s)", async order => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const args = { path: "a", old_string: "x", new_string: "y" };
+      const script = (id: string) => toolCall(id, "codemode", {
+        code: `try { await tools.Edit(${JSON.stringify(args)}); } catch {}`,
+      });
+      const direct = toolCall("direct", "Edit", args);
+      const first = order === "also mixed on reply one" ? [script("a"), toolCall("early", "Edit", args)] : [script("a")];
+      const last = order === "direct first" ? [direct, script("c")] : [script("c"), direct];
+      const failure = { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+      const runtime = createRuntime({
+        codemodeEnabled: true,
+        host: mutationHost({ "a/1": failure, early: failure, "b/1": failure, "c/1": failure, direct: failure }, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream([first, [script("b")], last], requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(3);
+      const edits = ["a/1", "b/1", "c/1", "direct", ...(first.length === 2 ? ["early"] : [])];
+      expect(events.filter(e => e.type === "tool_end" && e.isError && edits.includes(e.toolCallId))
+        .map(e => e.toolCallId).sort()).toEqual(edits);
+      expect(terminatedIds(events)).toEqual(["c", "c/1", "direct"]);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(1);
+    });
+
+    it.each([
+      { recovery: "script", retry: false },
+      { recovery: "direct", retry: false },
+      { recovery: "script", retry: true },
+      { recovery: "direct", retry: true },
+    ])("continues after mixed Edit recovery via $recovery (retry: $retry)", async ({ recovery, retry }) => {
+      const events: any[] = [];
+      const requests: AgentMessage[][] = [];
+      const args = { path: "a", old_string: "x", new_string: "y" };
+      const script = (id: string) => toolCall(id, "codemode", {
+        code: `try { await tools.Edit(${JSON.stringify(args)}); } catch {}`,
+      });
+      const direct = toolCall("direct", "Edit", args);
+      const scriptedSuccess = recovery === "script";
+      const mixed = scriptedSuccess ? [direct, script("c")] : [script("c"), direct];
+      const failure = { ok: false, errorCode: "EDIT_LEGACY_MATCH_FAILED", content: { error: "multiple matches" } };
+      const success = { ok: true, content: "edited" };
+      const replies = [
+        [script("a")], [script("b")], mixed,
+        ...(retry ? [[script("d")], [script("e")], [script("f")]] : []),
+      ];
+      const runtime = createRuntime({
+        codemodeEnabled: true,
+        host: mutationHost({
+          "a/1": failure, "b/1": failure, "c/1": scriptedSuccess ? success : failure,
+          direct: scriptedSuccess ? failure : success, "d/1": failure, "e/1": failure, "f/1": failure,
+        }, true),
+        onEvent: envelope => events.push((envelope as any).event),
+      });
+      Object.assign(runtime, { models: { streamSimple: scriptedStream(replies, requests) } });
+      try {
+        await runtime.prompt("Fix the typo");
+      } finally {
+        await runtime.dispose();
+      }
+      expect(requests).toHaveLength(retry ? 6 : 4);
+      const stopped = scriptedSuccess ? ["direct"] : ["c", "c/1"];
+      expect(terminatedIds(events)).toEqual([...stopped, ...(retry ? ["f", "f/1"] : [])]);
+      expect(budgetErrors(events).filter(e => e.type === "message_end")).toHaveLength(retry ? 1 : 0);
+      expect(budgetErrors(events).filter(e => e.type === "error")).toHaveLength(retry ? 1 : 0);
+    });
 
     it.each([false, true])(
       "counts one strike and one grace for a whole assistant batch of Edit mismatches (file batches: %s)",

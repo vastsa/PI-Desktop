@@ -22,14 +22,14 @@ export function recordFileManagerOpen(state: AppState, sessionId: string, tab: W
   };
 }
 
-/** A session receives a plain entry once, never the originating file location. */
+/** A session receives a plain, inactive entry once, never the originating file location or selection. */
 export function receiveFileManagerEntry(state: AppState, session: SessionSummary | undefined, context: WorkPanelContext) {
   const key = projectKey(session);
   if (!session || !key || !state.fileManagerProjects.has(key) || state.fileManagerTabReceipts[session.id] === key ||
       !hasPluginView(state.pluginViews, FILE_MANAGER_PLUGIN_TAB)) return null;
   return {
     context: context.tabs.some((tab) => tab.id === entry.id) ? context : {
-      ...context, tabs: [...context.tabs, entry], activeTabId: context.activeTabId ?? entry.id,
+      ...context, tabs: [...context.tabs, entry],
     },
     receipts: { ...state.fileManagerTabReceipts, [session.id]: key },
   };

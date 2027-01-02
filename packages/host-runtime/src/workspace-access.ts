@@ -1,12 +1,14 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 
 import { RacpError } from "@pi-desktop/agent-host";
 
 import type { HostSessionRecord } from "./host-ports.js";
 import { collectWorkspaceDiff } from "./workspace-diff.js";
-import { listDir, readWorkspaceFile } from "./workspace-files.js";
+import { listDir, readOpenableFile, readWorkspaceFile } from "./workspace-files.js";
+
+const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** Directory names never offered by the folder picker. */
 const HIDDEN_BROWSE_NAMES = new Set([
@@ -41,7 +43,7 @@ export async function browseDirectories(
   const rootReal = await realpath(root).catch(() => root);
   if (
     target !== rootReal &&
-    !target.startsWith(rootReal.endsWith("/") ? rootReal : `${rootReal}/`)
+    !target.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep)
   ) {
     throw new RacpError(
       "REMOTE_PATH_FORBIDDEN",
@@ -70,8 +72,11 @@ export async function browseDirectories(
   return { path: target, ...(parent ? { parent } : {}), entries };
 }
 
-/** Reads against a session's durable root on this Host's filesystem. */
-export function sessionWorkspaceAccess(getSession: (sessionId: string) => Promise<HostSessionRecord>) {
+/** Reads against a session's durable root (and its own scratch/attachments when `dataDir` is given). */
+export function sessionWorkspaceAccess(
+  getSession: (sessionId: string) => Promise<HostSessionRecord>,
+  options?: { dataDir?: string },
+) {
   async function sessionRoot(sessionId: string): Promise<string> {
     const root = (await getSession(sessionId)).projectPath?.trim();
     if (!root) throw new RacpError("CONFLICT", "the session has no project root");
@@ -93,7 +98,24 @@ export function sessionWorkspaceAccess(getSession: (sessionId: string) => Promis
       return { entries: await listDir(await sessionRoot(sessionId), path).catch(forbidden) };
     },
     async read(sessionId: string, path: string) {
-      return readWorkspaceFile(await sessionRoot(sessionId), path).catch(forbidden);
+      const root = (await getSession(sessionId)).projectPath?.trim() || null;
+      if (root?.startsWith("remote-project:")) {
+        throw new RacpError("CAPABILITY_UNAVAILABLE", "the workspace is on another machine");
+      }
+      const dataDir = options?.dataDir?.trim();
+      const extraRoots = dataDir
+        ? [
+          ...(SAFE_SESSION_ID.test(sessionId) ? [join(dataDir, "scratch", sessionId)] : []),
+          join(dataDir, "attachments"),
+        ]
+        : [];
+      if (!root && extraRoots.length === 0) {
+        throw new RacpError("CONFLICT", "the session has no project root");
+      }
+      if (extraRoots.length > 0) {
+        return readOpenableFile(path, root, extraRoots).catch(forbidden);
+      }
+      return readWorkspaceFile(root!, path).catch(forbidden);
     },
     async diff(sessionId: string) {
       return collectWorkspaceDiff(await sessionRoot(sessionId));

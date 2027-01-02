@@ -218,14 +218,15 @@ export function registerAgentIpc({
       const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: RemoteWorkspace; supportsVision: boolean }>(
         "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
       );
-      const localProjectPath = context.remoteWorkspace || context.projectPath?.startsWith("remote-project:")
-        ? undefined : context.projectPath;
+      const remoteContext = Boolean(context.remoteWorkspace || context.projectPath?.startsWith("remote-project:"));
+      const localProjectPath = remoteContext ? undefined : context.projectPath;
       const mcpExpansion = /^\/mcp:\S/.test(req.content)
         ? expandMcpInvocation(
             req.content,
-            await composerCommandService.buildComposerCommands(localProjectPath ?? null, {
-              remote: Boolean(context.remoteWorkspace),
-            }),
+            await composerCommandService.buildComposerCommands(
+              remoteContext ? context.projectPath ?? null : localProjectPath ?? null,
+              { remote: remoteContext, remoteWorkspace: context.remoteWorkspace },
+            ),
             Boolean(req.attachments?.length),
           )
         : null;
@@ -953,7 +954,7 @@ export function registerAgentIpc({
     // queues behind it instead of starting a turn the compaction would run
     // against mid-stream (issue #2289).
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
-    let ownsCompaction = false;
+    let releaseQueue: (() => void) | undefined;
     let detail: { session?: any };
     let launch: any;
     try {
@@ -970,6 +971,7 @@ export function registerAgentIpc({
           errorCode: ErrorCodes.AGENT_BUSY,
         });
       }
+      releaseQueue = getAgentHostBridge()?.queue.holdForCompaction(req.sessionId);
       const settings = await host.call<any>("settings.get");
       detail = await host.call<{ session?: any }>("session.get", {
         id: req.sessionId, messageLimit: 1, contentLimit: 1,
@@ -989,7 +991,9 @@ export function registerAgentIpc({
       // released operation is what keeps Stop live — agentAbort acquires the
       // same operation and must not wait for the summarization to finish.
       compactingSessions.add(req.sessionId);
-      ownsCompaction = true;
+    } catch (error) {
+      releaseQueue?.();
+      throw error;
     } finally {
       releaseSessionOperation();
     }
@@ -1020,11 +1024,8 @@ export function registerAgentIpc({
       });
       return result;
     } finally {
-      // Only the call that won compaction ownership may clear the mark: a
-      // rejected duplicate must never un-guard the first compaction.
-      if (ownsCompaction) {
-        compactingSessions.delete(req.sessionId);
-      }
+      compactingSessions.delete(req.sessionId);
+      releaseQueue?.();
     }
   });
 

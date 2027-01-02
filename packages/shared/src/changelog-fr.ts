@@ -2,6 +2,27 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    highlights: [
+      "Ouvrez un éditeur d’extension compatible dans sa propre fenêtre, puis rattachez-le sans perdre vos modifications.",
+      "Essayez le thème d’une extension pendant 15 secondes. Sans confirmation, le thème précédent est rétabli automatiquement.",
+      "Collez dans votre message le lien d’une session d’un autre projet local pour partager un extrait de la conversation.",
+      "Prévisualisez une compétence avant de l’importer pour un seul sous-agent personnalisé. Les autres rôles n’en héritent pas.",
+      "Gérez les modèles et modifiez les réglages de conversation et de comportement depuis un navigateur associé disposant du contrôle total.",
+      "Faites-en plus depuis un navigateur associé : consultez les plans, gérez les projets, les tâches planifiées et les extensions, et utilisez le navigateur intégré de l’ordinateur.",
+      "Les connexions du navigateur et des hôtes distants se rétablissent d’elles-mêmes après une mise en veille ou un changement de réseau.",
+      "Lorsque la zone de saisie est vide, appuyez sur Alt+Enter (Option+Enter sur Mac) pour envoyer le premier message ordinaire en attente.",
+      "Les hôtes distants quittent le statut expérimental : associez un autre PI-Desktop ou aiuo-host directement via RACP chiffré dans la page Hôtes distants repensée.",
+      "La WebUI adopte la densité de l’application de bureau à la souris, conserve vos brouillons sur mobile avec des gestes tactiles et affiche images de session, formules LaTeX, notes de bas de page et code coloré.",
+      "Alt+Space trouve les applications Windows par nom localisé, pinyin ou nom d’exécutable, avec des icônes plus nettes, jusqu’à 64 raccourcis épinglés et un effet givré sous Windows et macOS.",
+      "Choisissez la taille, la qualité, l’arrière-plan ou le format des images sur les modèles compatibles, et consultez les messages d’erreur expurgés du fournisseur en cas d’échec.",
+      "Sélectionnez 日本語 dans Paramètres → Apparence → Langue pour profiter de l’interface et des notes de version en japonais, avec détection automatique sur les systèmes en japonais.",
+      "Les menus, cartes au survol et sessions actives des Experts de session suivent la langue de l’application lorsque des traductions existent et se mettent à jour instantanément au changement de langue.",
+      "Faites défiler ou utilisez Flèche bas au-delà des 50 premiers résultats @ pour charger la suite à la demande dans un espace local complet ; des messages plus clairs distinguent les clés API réservées au client officiel et les échecs de téléchargement d’image, et les onglets partagés du gestionnaire de fichiers restent inactifs jusqu’à leur sélection.",
+      "Le remplacement d’un dossier de projet existant ne crée plus de doublons, la complétion de fichiers @ indexe et recherche désormais tous les dossiers d’un groupe de projets, et les téléchargements d’URL d’images générées suivent les routes proxy système, personnalisées et PAC.",
+    ],
+  },
+  {
     version: "0.25.2",
     date: "2026-12-27",
     highlights: [

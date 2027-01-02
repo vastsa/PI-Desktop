@@ -47,6 +47,24 @@ describe("classifyAgentError", () => {
     },
   );
 
+  it.each(["system-transcript-write", "plugin-authorization", "adapter-request-preparation"])(
+    "retains the fixed preparation source %s through classification", (source) => {
+      const errorDetails = { code: "LOCAL_REQUEST_ERROR", phase: "request-preparation", source, message: "synthetic private prompt", causeName: "Error" };
+      const classified = classifyAgentError({ role: "assistant", stopReason: "error", errorDetails });
+      expect(classified.details).toEqual({ origin: "local", phase: "request-preparation", source, causeName: "Error" });
+      expect(JSON.stringify(classified)).not.toContain("synthetic private prompt");
+    },
+  );
+
+  it("omits unknown source strings and sources on other local phases", () => {
+    for (const [phase, source] of [["request-preparation", "synthetic private path"], ["context-validation", "plugin-authorization"], ["request-preparation", undefined]]) {
+      const classified = classifyAgentError({ role: "assistant", stopReason: "error", errorDetails: { code: "LOCAL_REQUEST_ERROR", phase, source } });
+      expect(classified).toMatchObject({ code: "INTERNAL", retriable: false, details: { origin: "local", phase } });
+      expect(classified.details).not.toHaveProperty("source");
+      expect(JSON.stringify(classified)).not.toContain("synthetic private path");
+    }
+  });
+
   it("requires the complete local marker, never error names or wording", () => {
     for (const error of [
       new TypeError("fetch failed"),
@@ -237,6 +255,67 @@ describe("classifyAgentError", () => {
       code: "PROVIDER_UNAUTHORIZED",
       retriable: false,
     });
+  });
+
+  it("keeps a provider client restriction terminal with its response details", () => {
+    const message = 'Meta API error (403): {"code":"client_attestation_denied","message":"Use the official client."}';
+    expect(classifyAgentError(message)).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+      message,
+      details: { providerStatus: 403, providerCode: "client_attestation_denied" },
+    });
+  });
+
+  it("preserves the explicit attestation code before truncating a long response", () => {
+    const detail = "x".repeat(750);
+    const message = "Meta API error (403): " + JSON.stringify({
+      message: detail,
+      code: "client_attestation_denied",
+    });
+    const classified = classifyAgentError(message);
+    expect(classified).toMatchObject({
+      code: "PROVIDER_UNAUTHORIZED",
+      retriable: false,
+      details: { providerStatus: 403, providerCode: "client_attestation_denied" },
+    });
+    expect(classified.message).toBe(message.slice(0, 600) + "…");
+  });
+
+  it("recognizes the fixed code before a long detail and from structured provider metadata", () => {
+    for (const error of [
+      "403 " + JSON.stringify({ code: "client_attestation_denied", message: "x".repeat(750) }),
+      Object.assign(new Error("Access denied"), { status: 403, code: "client_attestation_denied" }),
+    ]) {
+      expect(classifyAgentError(error)).toMatchObject({
+        code: "PROVIDER_UNAUTHORIZED", retriable: false,
+        details: { providerStatus: 403, providerCode: "client_attestation_denied" },
+      });
+    }
+  });
+
+  it("classifies a near-limit whitespace 403 without blocking or inventing metadata", () => {
+    const message = "403" + " ".repeat(64 * 1024 - 5) + "X";
+    const start = performance.now();
+    const failure = classifyAgentError(message);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(failure).toMatchObject({ code: "PROVIDER_UNAUTHORIZED", retriable: false });
+    expect(failure.details?.providerCode).not.toBe("client_attestation_denied");
+    expect(failure.message).toBe(message.slice(0, 600) + "…");
+  });
+
+  it("does not derive client restriction metadata from arbitrary error prose or a different status", () => {
+    for (const message of [
+      "403 " + JSON.stringify({ message: "client_attestation_denied " + "x".repeat(750) }),
+      "403 " + JSON.stringify({ code: "not_a_client_restriction", message: "x".repeat(750) }),
+      "401 " + JSON.stringify({ code: "client_attestation_denied", message: "x".repeat(750) }),
+      '403 {"code":"client_attestation_denied"',
+    ]) {
+      const failure = classifyAgentError(message);
+      expect(failure.code).toBe("PROVIDER_UNAUTHORIZED");
+      expect(failure.retriable).toBe(false);
+      expect(failure.details?.providerCode).not.toBe("client_attestation_denied");
+    }
   });
 
   it("does not treat TLS authentication wording as an API-key rejection", () => {

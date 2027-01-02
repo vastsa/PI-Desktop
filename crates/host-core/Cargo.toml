@@ -12,14 +12,14 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
-chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 globset = "0.4"
 hex = "0.4"
 ignore = "0.4"
+jiff = "1.1.1"
 regex = "1"
 ring = "0.17"
-rusqlite = { version = "0.40", features = ["bundled", "functions", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "functions", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -50,6 +50,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -59,6 +60,10 @@ windows-sys = { version = "0.61.2", features = [
 # exposes. Confined to the Windows target build like the dependency above.
 windows = { version = "0.61.3", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
     "Win32_Graphics_Dwm",
     "Win32_UI_HiDpi",
     "Win32_Security",

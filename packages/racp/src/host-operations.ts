@@ -1,5 +1,5 @@
 import type { Principal, SessionSummary } from "@pi-desktop/agent-host";
-import type { catalogOperations } from "@pi-desktop/shared";
+import type { adminOperations, catalogOperations } from "@pi-desktop/shared";
 import type {
   AgentPromptAttachment,
   BuiltinMode,
@@ -19,7 +19,7 @@ import type {
 /**
  * Everything the RACP server delegates to the Host besides the Agent Host
  * module: session catalog mutations, projects, workspace reads, terminals.
- * `pi-host` implements these on host-core and its filesystem; a test hands
+ * `aiuo-host` implements these on host-core and its filesystem; a test hands
  * the server fakes. The server itself never touches host-core RPC, a
  * filesystem, or a pty, so the boundary of security §7 holds by construction.
  */
@@ -113,7 +113,13 @@ export type RacpCatalogAccess = {
   [K in CatalogOperation]: (input: RacpParams<K>, principal: Principal) => Promise<RacpResult<K>>;
 };
 
+/** Settings of the installation. A Host binds what it has; the rest is not advertised. */
+export type RacpAdminAccess = {
+  [K in keyof typeof adminOperations]?: (input: RacpParams<K>, principal: Principal) => Promise<RacpResult<K>>;
+};
+
 export type RacpHostOperations = {
+  admin?: RacpAdminAccess;
   catalog?: RacpCatalogAccess;
   /** Refuses a turn the Host's own rules forbid, and holds the session until `release`. */
   admitTurn?: (sessionId: string) => Promise<() => void>;

@@ -120,7 +120,9 @@
 - **Preconditions:** Isolated Electron profile with Live Voice initially
   disabled, deterministic local provider/media fixtures, and local work-session
   fixtures. No real account, microphone, speaker, paid endpoint, or user's
-  running Desktop instance is used.
+  running Desktop instance is used. Bring the isolated owner window to the
+  foreground before starting each call: hiding the window releases its
+  microphone and ends the call, even during startup.
 - **Steps:**
   1. Confirm neither Live nor Work Composer icon exists while disabled. Every
      account card shows only its provider picker until that account is bound.
@@ -218,7 +220,9 @@
   are reported honestly. Duplicate provider IDs do not dispatch twice,
   terminal state comes from authoritative backend events, result queries project
   only the exact operation summary, and ending Live does not cancel accepted
-  work. Selection references expose no raw paths or IDs and remain call-scoped.
+  work. Closing or replacing a call while its session lookup is pending must
+  reject the late result, even with identical call and session IDs. Selection
+  references expose no raw paths or IDs and remain call-scoped.
   Automatic feedback and task execution remain separate; a renderer signal is
   not evidence that a person heard the result.
 - **Coverage:** `apps/desktop/test/live-work-scope.test.mjs` covers the fresh
@@ -510,7 +514,7 @@ browser milestones are scheduled.
   project KV metadata and authenticated workspace-tool endpoints.
 - **Automation**: `remote-project-dialog-user-path.test.mjs`,
   `remote-workspace-tools.test.mjs`, host-core remote project/relay tests,
-  pi-host workspace-tool tests and Agent runtime remote-workspace tests;
+  aiuo-host workspace-tool tests and Agent runtime remote-workspace tests;
   `PI_HOST_CORE_BINARY=<candidate binary> node scripts/e2e-local-agent-remote-tools.mjs`
   runs a local model fixture through production Desktop relay, WebSocket RACP
   and real Rust Read/Bash execution, asserting zero remote providers, projects
@@ -555,12 +559,12 @@ require a separately authorized target; loopback is not that acceptance.
 
 - **Preconditions**: A Linux test machine runs `sshd` and holds a project
   the desktop can reach with the user's SSH key. A GitHub Releases fixture
-  serves the `pi-host` bundle for that platform at the desktop's version, a
+  serves the `aiuo-host` bundle for that platform at the desktop's version, a
   bundle at another version, and a tampered bundle with a wrong checksum.
   The desktop has one local session open, one user MCP server configured,
   and one installed plugin whose tool requires workspace access.
 - **Steps**: 1) Add the remote machine from the desktop and let the uploaded
-  bootstrap script download, verify, and start `pi-host` over SSH.
+  bootstrap script download, verify, and start `aiuo-host` over SSH.
   2) Observe the pairing exchange and the resulting device token. 3) Create a
   session under a remote project through `project/list` and
   `session/create`. 4) Start a turn whose fixture reads, edits, and runs a
@@ -604,7 +608,7 @@ require a separately authorized target; loopback is not that acceptance.
 
 ## E2E-REMOTE-DEVICE-REVOKE: Revoking a device ends its live access
 
-- **Preconditions**: A headless `pi-host` with two paired devices, both
+- **Preconditions**: A headless `aiuo-host` with two paired devices, both
   connected over loopback `RACP-WS`.
 - **Steps**: 1) From the first device call `session/revoke` with the second
   device's id. 2) Observe the second device's connection. 3) Reconnect with the
@@ -685,7 +689,7 @@ require a separately authorized target; loopback is not that acceptance.
   badge, independently of developer mode. A Linux test machine runs `sshd` with
   `PasswordAuthentication yes` and `PubkeyAuthentication no`, so the login is
   only reachable with a password; the user's local SSH agent holds no usable key
-  for it. A GitHub Releases fixture serves the `pi-host` bundle for that platform
+  for it. A GitHub Releases fixture serves the `aiuo-host` bundle for that platform
   at the desktop's version. A second machine accepts the user's key only.
 - **Steps**: 1) In Settings → Remote Hosts, open the Add form's SSH tab, choose
   a local private-key file in key mode, and confirm its path is displayed. Cancel
@@ -848,7 +852,9 @@ fixtures; do not use a user's running instance.
 - **Steps:** Start on a private interface. Open **Add device**, copy the address
   and code, then try pasting six digits with spaces or full-width digits. Scan
   a fresh QR with the phone camera and submit the prefilled code. Open a project
-  and a temporary conversation; add project C on Desktop. Repeat with cookies
+  and a temporary conversation; add project C on Desktop. With Full control,
+  open Settings over LAN HTTP without native `crypto.randomUUID` and verify
+  that the service list loads and a skill file uploads. Repeat with cookies
   blocked, wrong and expired codes, and rapid duplicate submit. Quit Desktop
   and launch it again; reopen the same address in the paired browser. Repeat
   with the saved port in use. Turn off the service in Settings and relaunch.
@@ -898,6 +904,8 @@ fixtures; do not use a user's running instance.
   interrupt the named active turn. Reopen the older B chat and load older pages.
   Delay a history response, switch chats, then release it. Load an older page
   in the current chat while a live update refreshes it.
+  Check that alternating notes and tools fold by exchange, the latest reply
+  stays visible, and expanding the summary preserves order across refreshes.
   Create a temporary conversation from its own entry, and one in B by switching
   the new-conversation page to B. Reopen B's chat from the menu's Recent list. Repeat with
   no configured model and with a pre-existing eligible empty conversation in B.
@@ -906,8 +914,8 @@ fixtures; do not use a user's running instance.
   configured model on the phone, and send. Fail the first start of a draft
   with a file, then retry. Retry during a running or queued turn and
   after a competing Desktop model change.
-  Open a PTC session on the phone. Repeat a model choice and a pending
-  approval from a stale browser after Desktop changes the mode to PTC.
+  Open a PTC session on the phone. Repeat a model choice from a stale
+  browser after Desktop changes the mode to PTC.
   From idle, send two different prompts simultaneously from Desktop and the
   phone, first without queuing and then with explicit queue admission.
 - **Expected:** The initial double-tap/send yields one session and one user
@@ -926,7 +934,7 @@ fixtures; do not use a user's running instance.
   without changing its active conversation or default model. Draft text
   survives the switch. Running work and a newer model choice are not overwritten.
   PTC history stays readable with a Desktop-only notice and no composer or
-  model picker. Send, model change and stale approval are rejected; the mode
+  model picker. A model change from a stale tab is rejected; the mode
   remains PTC. See `lan-webui-tool-approvals.test.mjs` and the phone journey.
   A sent message shows immediately and is replaced, not duplicated, by the
   Host record; a failed send returns its text to the draft. Recent rows name
@@ -953,30 +961,34 @@ fixtures; do not use a user's running instance.
 
 - **Preconditions:** Desktop and two paired browsers can view an ordinary local
   Agent session. Use a deterministic fixture that prompts for Bash or Write;
-  keep a Plan/Goal session for the Desktop-only case.
+  prepare a Plan waiting for approval, a question and an Expert confirmation.
 - **Steps:** Pair the first browser, send a prompt under Ask, allow one request
   and deny the next with a follow-up draft present. Race a Desktop answer,
-  retry the same request, reuse the key with a different decision, try from a
-  second browser, and disable the device's approvals during a decision. Check
-  the saved preference with a Desktop restart. Start a Desktop turn and view a
-  Plan/Goal from the browser. Repeat the phone send under Accept Edits, Auto,
+  retry the same request, open the session on a
+  second browser, and lower the device below **Operate and approve**. Check
+  the saved preference with a Desktop restart. Start a Desktop turn and
+  decide its request from the browser. Read a long Plan, pick a permission mode
+  and approve it. Repeat the phone send under Accept Edits, Auto,
   and Inherit with Auto as the Desktop default. Check queued delivery after a
   mode change, delegated work, and a decision after its originating turn ends.
-  Where ordinary browser input is supported, answer a typed choice question
-  and race a second answer from Desktop; only the first valid answer wins.
-- **Expected:** Pairing enables one-time decisions for supported requests in
-  the device's own live turns. The card shows the operation label. Allow runs
+  Send one message as **Plan first** and one as **Work on a goal**. Read an
+  exchange's changes and undo one; undo it again after editing the file. Read
+  and stop a background command.
+  Answer a question with a choice and an own text while a refresh arrives, and
+  race a second answer from Desktop; only the first valid answer wins.
+- **Expected:** A device with the approver role sees every pending request with
+  its tool, risk, reason and arguments, whoever started the turn. Allow runs
   the fixture once, and Deny prevents it from running. The first valid
-  decision wins. Drafts and Desktop navigation stay intact. Revoked,
-  cross-device, mismatched, and settled requests cannot run. Plan/Goal,
-  Desktop-originated requests, and requests from a device with approvals off
-  stay on Desktop. The browser has no operation for remembered grants or
+  decision wins. Drafts and Desktop navigation stay intact. A revoked or
+  lowered device and a settled request cannot run anything. A
+  device without the role sees that the conversation waits, and no content. A
+  refresh keeps the half-written answer, focus and reading position. The page has no control for remembered grants or
   changing the permission mode. Accept Edits allows in-workspace writes and
   prompts for Bash. Explicit or inherited Auto lets both run. Queued work
   follows the live Desktop policy within its recorded ceiling. A Host that
   cannot record the ceiling refuses the send and keeps the draft.
 - **Automation:** The phone-sized browser E2E pairs and decides requests through
-  the HTTP listener. LAN integration tests cover scope, opt-out, and the
+  the listener's RACP socket. LAN integration tests cover scope, lowered roles, and the
   queued send through the Desktop bridge. Host-core's turn permission RPC
   tests cover the live mode matrix and continuation guard.
 - **Specs:** [LAN WebUI §4 and §6](../../01-product/03-lan-webui-mvp.md#4-conversation-w04).
@@ -991,7 +1003,9 @@ fixtures; do not use a user's running instance.
   a stale cursor/new epoch and slow-client overflow. Switch sessions while an
   old history page is outstanding. Separately restart Desktop and reconnect
   the same paired browser without re-enabling or submitting another code.
-- **Expected:** One original admission per intent, no automatic draft or tool
+  Drop packets without closing the socket; open the page while Desktop is down.
+- **Expected:** A silent connection is replaced within 30 seconds, or 8 after
+  foregrounding, and a page opened too early recovers by itself. One original admission per intent, no automatic draft or tool
   replay. A transient disconnect does not stop the turn. Cursor replay or a
   replacement snapshot restores committed and partial content, queue and
   pending input without gaps or duplicates. Late results do not repaint another
@@ -1003,7 +1017,8 @@ fixtures; do not use a user's running instance.
 
 - **Preconditions:** Two paired devices, local projects, temporary conversations
   and an SSH-backed project. Use a controlled clock and a second interface.
-- **Steps:** Exercise catalog, histories, commands and SSE. Check wrong
+- **Steps:** Exercise catalog, histories, commands and events. Request an old `/v1/*`
+  route with a valid pairing. Check wrong
   Origin/Host, missing CSRF, the device cap and rejected admin/owner operations.
   Request the landing page as HTML under a different Host with forwarding
   headers claiming the bound address. Then use a proxy that sends the bound
@@ -1016,13 +1031,14 @@ fixtures; do not use a user's running instance.
   sign out on the other, restart Desktop and try the old cookies. Re-pair and
   advance the clock to the pairing expiry; change the desktop address. Inspect
   the fixture profile, logs and caches.
-- **Expected:** The SSH-backed project remains hidden. Paired devices have the
+- **Expected:** An old route answers `410 RELOAD_REQUIRED`, changes nothing and
+  leaves the pairing valid. The SSH-backed project remains hidden. Paired devices have the
   same local WebUI operations, but no generic owner/SSH exemption or raw RPC.
   The wrong Host gets a non-cacheable 403 page with direct LAN/private VPN
   guidance and no reflected input, listener address, code or app scripts.
   A foreign Origin at pairing returns JSON `FORBIDDEN_ORIGIN` (403), shows
   actionable guidance in the page and leaves the code usable for direct pairing.
-  Removal closes streams and refuses later requests, in-flight results and
+  Removal closes connections and refuses later requests, in-flight results and
   cached mutation results for that device. Other devices remain connected. The
   release also requires canceling revoked devices' not-started queued work.
   Revoked or expired cookies cannot reconnect across a restart. The profile has
@@ -1047,8 +1063,8 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
    429 `LOGIN_LIMIT` for that address only, while another `X-Forwarded-For`
    address still signs in; without the header every client shares the
    loopback bucket. Confirm the count recovers after the window slides and
-   that a correct login clears it. Verify public tool approvals default off.
-   Rotate the password with a stream open: it closes and old credentials and
+   that a correct login clears it. Lower a public device and verify its open page
+   reconnects with less. Rotate the password with a page open: it closes and old credentials and
    cookies fail.
 4. Run both listeners, restart with the public port occupied, then retry.
    Verify LAN pairings still work, public sessions do not survive restart,
@@ -1071,26 +1087,49 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 
 ### E2E-276: Phone, keyboard and large-catalog usability
 
+- **Phone workflow:** In a short 320 px viewport enter a multiline draft,
+  check the labeled controls and open the project picker. Back dismisses it;
+  a second Back navigates normally. Delay first creation and try to type
+  more: only the submitted message arrives. Swipe from the edge and back,
+  scroll vertically, then swipe a session left to pin and archive it. Hold a
+  message, release, copy, quote and edit a prior prompt for resending. Keep
+  the previous draft; no action sends until explicit submission. Check the
+  standalone launch URL and icon dimensions; on supported phones add the
+  HTTPS site to the home screen and check normal sign-in on launch.
+
 - **Preconditions:** Real iOS Safari and Android Chrome, desktop Chromium,
   English and Simplified Chinese. Warm assets, LAN RTT ≤50 ms, fixture data:
   100 projects, 1,000 sessions, a 2,000-message conversation. Use no paid model.
 - **Steps:** Run menu → Projects → Sessions → New conversation → Send → Back. Repeat at
   320 CSS px and 200% zoom, in both phone orientations, with the soft keyboard,
-  Chinese IME, keyboard-only navigation and a screen reader. Search for a late
+  Chinese IME, keyboard-only navigation and a screen reader. With a draft and
+  file ready, switch to Temporary from the underlined project in the greeting,
+  then use the underlined scope word to search and choose another project.
+  Try Escape, arrow keys and Enter. Repeat from an editable empty conversation
+  after choosing a model, then go Back. Search for a late
   page, load older history, and measure catalog readiness and peer edits over
   30 runs. In a desktop window at least 1024 CSS px wide, use the rail to open
-  a project and a conversation, organize a row with a secondary click, start a
-  new conversation, open the session context card, fold and expand its groups,
+  a project and a conversation, organize a row with a secondary click, move
+  through its menu with the arrow keys and Tab, open the conversation's menu,
+  search, start a new conversation, open the session context card, fold and expand its groups,
   dismiss it and disconnect. Record device/browser/OS and Desktop
   candidate/base revisions.
 - **Expected:** Reachable labeled actions, ≥44 CSS px touch targets, no
   obstructed composer, horizontal page scrolling or accidental IME send. Back
-  restores the prior list position. Screen readers announce important states
+  restores the prior list position. The picker checks the current scope, lists
+  Temporary first and ignores IME confirmation. A new draft keeps its text and
+  files across switches and creates only one conversation in the final project.
+  An existing conversation and its draft stay in their original project.
+  Screen readers announce important states
   rather than every token. At p95 the initial usable catalog and committed
   peer changes each take ≤2 seconds; initial history fetch contains at most
   100 items. The rail marks the open page, lists a new conversation, never
-  covers the page, and is absent on phones, narrower windows and pairing.
-  The session context card stays inside the viewport with ≥44 CSS px controls
+  covers the page, and is absent on phones, narrower windows and pairing. Its
+  lists appear with the connection. Menus open beside their control and inside
+  the window, keep keyboard focus and return it on Escape. The new-conversation
+  and search pages are ready to type in there, never on a phone.
+  With a mouse at ≥1024 CSS px, controls are 32 CSS px and menu rows 30.
+  The session context card stays inside the viewport with ≥44 CSS px touch controls
   and no horizontal scroll, and never shows a native path.
 - **Automation:** `apps/desktop/test/lan-webui-browser-user-path.e2e.mjs`
   covers the phone journey at 390 CSS px (drawer, Search, lists, new
@@ -1104,7 +1143,9 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Preconditions:** A paired browser can open a writable local Agent project
   conversation and a temporary conversation. Use a deterministic fixture
   provider, a text file, a supported image, and an oversized file.
-- **Steps:** Select two files and remove one, switch conversations and return,
+- **Steps:** Select a valid image and an invalid image, preview and close the
+  valid one, open Settings and return. Check the same conversation, text and
+  both attachments, one thumbnail, and no upload. Select two files and remove one, switch conversations and return,
   then send. Repeat with no text and queue an attachment during a reply.
   Cut the connection during send, reconnect and explicitly retry the same
   draft. Try a forged image MIME, oversized selection, archived or Plan
@@ -1120,16 +1161,249 @@ HTTP listener and local HTTPS reverse proxy with a fixture certificate):
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
 
-### E2E-RACP-direct-host: Reach a pi-host without SSH
+### E2E-RACP-model-settings: Manage models and settings from another device
+
+- **Preconditions:** Desktop with one saved service and a custom proxy that has a
+  password. One device with Full control and one with **Operate and approve**.
+- **Steps:** From the first device list services, add one with a key, replace the
+  key, test it and delete it. Change one app setting while Desktop shows Settings,
+  then change another setting on Desktop. Save the proxy with a new bypass list,
+  then with another host but the old password marker. Repeat a read and a write
+  from the second device.
+- **Expected:** Desktop shows each change without a restart, and neither side undoes
+  the other's field. Services report only whether a key exists. The proxy keeps its
+  password for the same address and asks for it again for another. The second
+  device is refused. No key or password appears in a result, event, error or log.
+- **Automation:** `apps/desktop/test/racp-admin-operations.test.mjs` runs every
+  operation over a paired connection with sentinel secrets.
+  `apps/desktop/test/lan-webui-settings-page.e2e.mjs` opens the built page at phone
+  and desktop widths, edits a service, saves one field, checks for blocked
+  resources and sideways scrolling, and refuses a lower role.
+- **Acceptance:** C, E.
+
+### E2E-RACP-capabilities: Manage MCP, skills, subagents and instructions remotely
+
+- **Preconditions:** A paired phone with Full control; an MCP server with a header
+  key, a project, a skill, a subagent and global instructions on the computer.
+- **Steps:** Open each destination in Settings. Rename the MCP server and save, then
+  change its address and save. Add, edit, switch and remove a skill at both levels.
+  Edit a subagent and the instructions. Scan other tools and import an MCP server.
+- **Expected:** The computer shows each change. The key is never shown, survives the
+  rename and must be entered again for the new address. The import works without
+  the phone seeing its values. Controls for the file manager and file dialogs are
+  absent.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and sentinel
+  secrets; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-plugins: Manage plugins from a phone
+
+- **Preconditions:** A paired phone with Full control; an installed plugin with a
+  key and an ordinary setting, and a reachable marketplace.
+- **Steps:** Open Extensions from Settings. Change the ordinary setting and save.
+  Install a marketplace plugin, review its permissions, stop the download, then
+  install it again. Switch it off and on, and uninstall it. Choose a `.piplug` and a
+  Markdown skill on the phone. Watch the computer.
+- **Expected:** The key is never shown and survives the save. Progress moves on the
+  phone; stopping is not reported as a failure; a failed download names the mirrors
+  it tried. The computer lists the plugin with the accepted permissions. Actions
+  that need a folder or plugin panel on the computer are absent. The uploaded plugin
+  and skill appear on the computer, and its `uploads` directory is empty.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, redaction and
+  install progress; `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-scheduled: Manage scheduled tasks from a phone
+
+- **Preconditions:** A paired phone with Full control and a task with a finished run.
+- **Steps:** Open Scheduled from Settings. Read the run, run the task now, pause it,
+  create another task for a project and open a run as a conversation.
+- **Expected:** The computer shows each change and keeps to its own time zone. The
+  run appears without reloading. A device without Full control is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and roles;
+  `lan-webui-settings-page.e2e.mjs` for the phone page.
+- **Acceptance:** C, E.
+
+### E2E-RACP-system: Update and maintain the computer from a phone
+
+- **Preconditions:** A packaged Desktop with an update available, and a paired phone
+  with Full control.
+- **Steps:** Check, download and install the update from Info. Clear the cache from
+  System. Import cookies with and without someone at the computer.
+- **Expected:** Progress moves on the phone. The computer restarts, and the phone
+  reconnects by itself and shows the new version and the empty cache. Moving the
+  storage directory is not offered.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and the order of
+  answer and restart; `lan-webui-settings-page.e2e.mjs` for the phone page and
+  reconnection. A real update stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-attention: See failures and stop computer use from a phone
+
+- **Preconditions:** A paired phone with Full control, computer use enabled, and a
+  conversation whose last turn failed.
+- **Steps:** Open Notifications, open the failure, then clear the list. Start a turn
+  that operates a window, open Settings on the phone and press Stop.
+- **Expected:** The unread count follows Desktop. Stop ends the grant and the turn,
+  and the agent does not ask for another grant.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for notifications,
+  `lan-webui-settings-page.e2e.mjs` for Stop, `racp-admin-operations.test.mjs` for
+  roles. Operating a real window stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-renderer-locales: WebUI and remote controls follow the app language
+
+- **Preconditions:** Isolated Desktop settings and remote host fixtures, plus a
+  paired browser with Full control. No external SSH connection is required.
+- **Steps:** Switch through all shipped languages with LAN and Public WebUI
+  settings and remote host history open. In German, browse a remote folder
+  outside the allowed root. With Traditional Chinese selected, open Settings
+  in the paired browser and navigate to Remote hosts.
+- **Expected:** Both access switches and the reconnect and refresh actions use
+  the selected language without a reload. The folder field and access denial
+  use German. Both the browser’s back link and the host’s reconnect action use
+  Traditional Chinese, not Simplified Chinese or English.
+- **Specs linked:** `04-ux/02-i18n-english-first.md` §6.11.
+- **Acceptance:** A (core shell), E (permissions).
+- **Milestone:** M6+.
+- **Status:** Automated by `lan-webui-settings-user-path.test.mjs`,
+  `remote-project-dialog-user-path.test.mjs`, `pnpm test:e2e:remote-mvp-ui`
+  and `pnpm test:e2e:lan-webui`.
+
+### E2E-RACP-sync-hosts: Manage sync and remote hosts from a phone
+
+- **Preconditions:** A paired phone with Full control, a storage bucket and a machine
+  reachable over SSH from the computer.
+- **Steps:** Configure sync with a wrong and then the right key, run it, approve a
+  change and restore a revision. Install a remote host with a password, pair another
+  with its code, reconnect and remove one.
+- **Expected:** Progress moves on the phone and the computer shows each change. No
+  key, password or code appears in a reply, notice, error or log.
+- **Automation:** `racp-admin-operations.test.mjs` for operations, secrets and
+  progress; `lan-webui-settings-page.e2e.mjs` for the phone pages. Real storage and
+  SSH stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-projects: Manage projects from a phone
+
+- **Preconditions:** A paired phone with Full control and a folder with a repository
+  on the computer.
+- **Steps:** Add the folder, clone another repository, edit a project's folders,
+  instructions and memory, then delete it, once while a conversation in it runs.
+- **Expected:** Only folders below the user's home can be browsed. The computer shows
+  each change. Deleting keeps the folder and is refused while a turn runs.
+- **Automation:** `racp-admin-operations.test.mjs` for operations and clone errors;
+  `lan-webui-settings-page.e2e.mjs` for the phone page. A Windows computer stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-conversation-work: Find, move and merge a conversation from a phone
+
+- **Preconditions:** A paired phone; an isolated session with changes and an active
+  goal in a Git project, and a second project.
+- **Steps:** Search for a word only a message contains and open the result. Pause and
+  resume the goal. Merge the checkout, then repeat with a conflict. Move the
+  conversation to the other project, once while a turn runs.
+- **Expected:** The preview matches what lands. A conflict cannot be merged from the
+  phone. A running conversation is not moved. The computer shows each change.
+- **Automation:** `lan-webui-browser-user-path.e2e.mjs` for the phone page,
+  `racp-admin-operations.test.mjs` for roles and foreign sessions. A real repository
+  stays manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-browser: Use the computer's browser from a phone
+
+- **Preconditions:** A paired phone with Full control and a conversation whose
+  embedded browser shows a local page. The panel may be hidden on the computer.
+- **Steps:** Open **Browser** from the conversation menu. Tap a button, type into a
+  field, press Enter and swipe. Open a second tab, switch back, then close the tab on
+  the computer. Repeat with a device that has a lower role.
+- **Expected:** Each action shows in the next picture and on the computer. An
+  unchanged page sends no new picture, and nothing is requested once the panel is
+  closed. A closed tab leaves the list. The lower role is refused.
+- **Automation:** `racp-admin-operations.test.mjs` for operations,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:browser-remote` for a hidden page in real Electron.
+- **Acceptance:** C, E.
+
+### E2E-RACP-plugin-ui: Use a plugin from a phone
+
+- **Preconditions:** A paired phone with Full control; one plugin with a view and one
+  with a panel, one of them limited to another project.
+- **Steps:** Open **Plugins** from a conversation and each entry. Tap, type and scroll.
+  Open the same view on the computer. Disable the plugin while its page is open. Leave
+  the phone unattended for three minutes. Remove the phone with a page open.
+- **Expected:** Only plugins of this project are offered. The page fits the phone, and
+  the computer's own page and selection do not change. A disabled plugin or an
+  unattended page says it was closed and can be opened again. Removal closes it.
+- **Automation:** `racp-plugin-ui.test.mjs` for the rules,
+  `lan-webui-browser-user-path.e2e.mjs` for the phone page, and
+  `pnpm test:e2e:plugin-remote` for a sandboxed page in real Electron.
+- **Acceptance:** C, E.
+
+### E2E-RACP-live-voice: Call from a phone
+
+- **Preconditions:** Public WebUI over HTTPS, a paired phone with Full control and a
+  configured Live Voice service on the computer.
+- **Steps:** Open **Voice call** from a conversation, start, unmute and ask for work.
+  Interrupt the answer. Lock the computer. Turn the phone's network off briefly, then
+  for longer than 20 seconds. Start again and remove the phone on the computer.
+- **Expected:** Both sides hear each other and the work appears in the conversation.
+  Locking changes nothing. A short gap recovers and a long one ends the call. Removal
+  ends it at once. The computer's microphone is never used. A plain LAN page does not
+  offer the call.
+- **Automation:** `racp-live-voice.test.mjs` and `lan-webui-settings-page.e2e.mjs`, with a
+  fake voice service and microphone. A real service and phone stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-steer: Add to a running turn from a paired device
+
+- **Preconditions:** A paired `controller` client and a session whose turn runs
+  under the same permission mode that client would get.
+- **Steps:** Call `turn/steer` for the running turn, and repeat the request with the
+  same key. Call it again after the turn ends, and for a turn whose permissions are
+  wider than the client's own.
+- **Expected:** The message joins the running turn once and appears in the transcript
+  on every client. The ended turn answers `CONFLICT` and the wider one `FORBIDDEN`;
+  neither changes the transcript or the queue.
+- **Automation:** `packages/agent-host/src/agent-host.test.ts` and
+  `packages/racp/src/racp.test.ts`. A real provider is not covered.
+
+### E2E-RACP-vendor-login: Sign in to a vendor account or MCP server from a phone
+
+- **Preconditions:** A paired phone with Full control, a second paired device, and
+  an account at a vendor that redirects to a local address and one that shows a
+  code. An MCP server that requires sign-in.
+- **Steps:** Start a sign-in in Settings on the phone, open the link, approve it,
+  return and paste the final address or code. Lock the phone between the steps.
+  Start another and cancel it. Sign in to the MCP server, pasting a wrong address
+  first. Watch the computer and the second device.
+- **Expected:** No browser opens on the computer. The phone continues where it left
+  off and then lists the account. The second device cannot read or answer the
+  sign-in. The wrong address is refused and asked for again. Cancel leaves no row. No pasted value or token appears in a result,
+  event or log.
+- **Automation:** `racp-admin-operations.test.mjs` runs the page's bridge and the
+  shared sign-in logic over a paired connection, `mcp-oauth.test.mjs` the pasted
+  callback against a real loopback listener; a real vendor and server stay manual.
+- **Acceptance:** C, E.
+
+### E2E-RACP-direct-host: Reach an aiuo-host without SSH
 
 - **Preconditions:** Two machines on one network, an isolated Desktop profile, and
-  `pi-host --host <address>` running on the second. Automated on one machine by
+  `aiuo-host --host <address>` running on the second. Automated on one machine by
   `apps/desktop/test/remote-host-direct.e2e.mjs`; two machines remain Draft.
-- **Steps:** Run `pi-host pair` and paste the code into **Remote hosts > Pair**.
-  Register a project, open a session and read a file. Pair with the same code
-  again. Connect with a plain `ws://` client and with another Host key. Restart
-  both sides, then revoke the device.
-- **Expected:** The code works once. Plain clients and a wrong Host key are
+- **Steps:** Run `aiuo-host pair` and paste the code into **Remote hosts > Pair**.
+  Register a project, open a session and read a file. Discover models and test
+  connection on OpenAI-compatible (with pasted `/v1/chat/completions`),
+  Anthropic (with pasted `/v1/messages` and omitted `apiStyle`), and local
+  no-auth providers. Create a session from a `project/catalog` ID, run a turn
+  using the auto-default model with a tool call, switch models (checking stale
+  revision `CONFLICT`), and run Anthropic and local no-auth turns. Pair with
+  the same code again. Connect with a plain `ws://` client and with another
+  Host key. Restart both sides, then revoke the device.
+- **Expected:** The code works once. Model discovery, connection testing
+  (including Anthropic `OPTIONS /v1/messages` fallback), auto-default turns,
+  endpoint suffix normalization, and `project/catalog` session creation all
+  succeed without leaking API keys. Plain clients and a wrong Host key are
   refused. After the restart Desktop reconnects without a new code and the
   session is still there. A revoked device stays out.
 - **Acceptance:** D697.

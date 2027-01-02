@@ -188,7 +188,7 @@ pub(super) async fn restore(
             version: 1,
             revision_id: candidate_id.clone(),
             parents: vec![current_head.revision_id.clone()],
-            created_at: Utc::now().to_rfc3339(),
+            created_at: utc_now(),
             entities: target.entities.clone(),
             resource_ids: resources.keys().cloned().collect(),
         },

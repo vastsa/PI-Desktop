@@ -16,6 +16,7 @@
 [![Downloads](https://img.shields.io/github/downloads/vastsa/PI-Desktop/total?label=downloads)](https://github.com/vastsa/PI-Desktop/releases)
 [![Stars](https://img.shields.io/github/stars/vastsa/PI-Desktop?style=flat\&label=stars)](https://github.com/vastsa/PI-Desktop/stargazers)
 [![CI](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/vastsa/PI-Desktop/actions/workflows/ci.yml)
+[![Mobile App](https://img.shields.io/badge/%E7%A7%BB%E5%8A%A8%E5%AE%A2%E6%88%B7%E7%AB%AF-AIUO%20%28iOS%20%7C%20Android%29-17181A)](https://github.com/AIUO-Net/aiuo-app)
 [![License](https://img.shields.io/github/license/vastsa/PI-Desktop)](LICENSE)
 [![Reddit](https://img.shields.io/badge/Reddit-r%2FAIUO-FF4500?logo=reddit\&logoColor=white)](https://www.reddit.com/r/AIUO/)
 [![QQ 群：点击加入 PI-Desktop 开发者交流群](https://img.shields.io/badge/QQ-%E5%8A%A0%E5%85%A5%E5%BC%80%E5%8F%91%E8%80%85%E4%BA%A4%E6%B5%81%E7%BE%A4-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/iWP8i0XxIc)
@@ -23,6 +24,7 @@
 <br />
 
 **[立即下载](https://github.com/vastsa/PI-Desktop/releases/latest)** ·
+[移动客户端](https://github.com/AIUO-Net/aiuo-app) ·
 [使用文档](https://pi-docs.aiuo.net/) ·
 [插件开发](docs/plugin-development.md) ·
 [界面预览](docs/guide/screenshots.md) ·
@@ -102,7 +104,7 @@ Subagent 与 Worker Session 可以承担独立任务并行工作。
 
 </div>
 
-> **当前发布线：0.25.x。**
+> **正式版：0.25.x。预览版：0.26.x。**
 
 ---
 
@@ -394,19 +396,24 @@ PI-Desktop 围绕：
 
 ## 在手机上继续工作
 
-让 PI-Desktop 保持运行，就能在同一网络下的手机、平板或其他电脑浏览器上继续同一份工作。
+让 PI-Desktop 保持运行，就能在手机、平板或其他电脑上继续同一份工作 —— 既可使用原生 **[AIUO 移动客户端](https://github.com/AIUO-Net/aiuo-app)**（iOS / Android，基于 RACP over Noise 端到端加密），也可在同一网络下直接通过浏览器访问。
 
-* 在 **设置 → 系统 → 局域网 WebUI** 中开启，默认关闭
+* **原生移动客户端：** 使用 **[AIUO](https://github.com/AIUO-Net/aiuo-app)** 配对 PI-Desktop 或 `aiuo-host`（[立即下载](https://github.com/AIUO-Net/aiuo-app/releases/latest)）
+* **浏览器 WebUI：** 在 **设置 → 系统 → 局域网 WebUI** 中开启，默认关闭
 * 扫描二维码或输入一次性 6 位配对码完成配对
 * 浏览、搜索和整理 Project 与 Session
 * 新建 Session、发送带文件或图片的消息、排队发送、停止生成
 * 点击输入框旁的「添加附件」；每条最多 5 个文件，单个 10 MiB，合计 20 MiB
 * 为下一轮切换模型，回答 Agent 的普通提问
+* 管理模型、插件、MCP 服务、技能、项目和定时任务
+* 使用会话的内嵌浏览器和插件页面；通过 HTTPS 访问时可使用实时语音
 * 随时移除已配对设备或关闭服务
 
-[PTC 会话](docs/guide/ptc.md)在局域网 WebUI 中**只读**。发送消息、审批工具或切换模型，请使用桌面端。
+各权限级别能做什么，见[手机与浏览器使用指南](docs/zh-CN/guide/phone-and-browser.md)。
 
-在可交互的 Agent 会话中，配对后的浏览器遵循桌面端会话的权限模式，桌面设为「全自动」时，浏览器也按相同规则执行。需要审批时，浏览器可对自己发起的任务中的 Bash、Write、Edit 请求选择 **仅本次允许** 或 **拒绝**。可在 **设置 → 系统 → 局域网 WebUI → 设备** 中关闭单台设备的工具审批。Plan / Goal 审批仍在桌面端处理，WebUI 不会切换桌面端当前打开的 Project 或 Session。
+[PTC](docs/guide/ptc.md)、计划、目标和专家会话也能在手机上继续；切换这些会话的模型请使用桌面端。
+
+新配对的浏览器默认拥有**完全控制**权限，可以在这台电脑上运行命令、管理模型、修改设置。请只配对可信设备。你可以在 **设置 → 系统 → 局域网 WebUI → 设备** 中将单台设备的权限降为**操作 + 审批**、**操作**或**只看**。使用 WebUI 不会切换桌面端当前打开的 Project 或 Session。
 
 > **仅限可信网络。** 局域网 WebUI 使用明文 HTTP，请勿通过反向代理或端口转发将它暴露到公网。PI-Desktop 不会自动打开路由器端口或建立隧道。
 
@@ -419,13 +426,16 @@ PI-Desktop 围绕：
 1. 在 **设置 → 系统 → 公网 WebUI** 开启 **允许公网访问**，设置至少 15 个字符的独立密码。默认关闭，不需要同时开启局域网 WebUI。
 2. 在**同一台电脑**上，把独立 HTTPS 站点的根路径代理到设置中显示的本机地址，不要使用局域网端口。域名或 IP 均可，证书须有效，地址变化也不需要到桌面端登记。
 3. 打开自己的 HTTPS 网址，直接输入密码登录，无需配对码。换地址后需重新登录。PI-Desktop 不会分配公网地址、签发证书或建立隧道。
+4. 如果使用 **AIUO 手机 App**，直接在 **公网 WebUI** 里点击 **配对手机 App**，填入你的 HTTPS 域名（如 `https://pi.example.com`）生成二维码扫码即可，无需开启局域网 WebUI 或手动修改连接地址。
 
-以默认端口为例，将以下配置放在 Nginx **仅监听 HTTPS 的站点**中。保留浏览器原始的 `Origin` 和 `Host`（含端口），由终止 TLS 的代理覆盖转发协议，并把真实客户端地址追加到 `X-Forwarded-For`：
+以默认端口为例，将以下配置放在 Nginx **仅监听 HTTPS 的站点**中。必须转发 WebSocket 升级请求，WebUI 才能连接。保留浏览器原始的 `Origin` 和 `Host`（含端口），由终止 TLS 的代理覆盖转发协议，并把真实客户端地址追加到 `X-Forwarded-For`：
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:37181;
     proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -438,7 +448,7 @@ location / {
 
 监听端按客户端地址限制密码重试：同一地址在一分钟滚动窗口内输错 5 次后，只对该地址返回 `LOGIN_LIMIT`（429），登录成功即清零。它只读取代理追加的 `X-Forwarded-For` 最右侧有效地址；缺少该请求头时所有请求都回落到回环地址、共用一个计数，被拦的客户端会拖累其他客户端。计数只存在内存中，有容量上限，重启或改密后清零。
 
-**请妥善保管密码。** 知道密码的人可以访问和修改本机项目、会话（含临时会话），并按桌面权限运行任务。浏览器工具审批默认关闭，不影响「全自动」模式。建议同时在代理上限制登录频率，不记录密码和 Cookie。公网会话在 12 小时后或桌面重启时失效。改密会让所有公网设备退出，单独移除设备不能阻止对方用原密码重新登录。关闭公网访问会移除密码；不再使用时请同时撤下反代配置。
+**请妥善保管密码。** 用密码登录的人默认拥有**完全控制**权限，可以访问本机项目和会话、运行命令、修改设置。建议同时在代理上限制登录频率，不记录密码和 Cookie。公网会话在 12 小时后或桌面重启时失效。改密会让所有公网设备退出，单独移除设备不能阻止对方用原密码重新登录。关闭公网访问会移除密码；不再使用时请同时撤下反代配置。
 
 ---
 
@@ -641,6 +651,13 @@ Agent / PTC / Plan / Goal
 | Linux    | x64 / ARM64   | `.AppImage` / `.deb` / `.rpm` / `.asar` |
 
 macOS Release 使用 Developer ID 签名并经过 Apple Notarization。
+
+### 移动客户端
+
+| 平台 | 分发方式 | 下载 |
+| ---- | -------- | ---- |
+| Android | 正式签名 `.apk` | [AIUO Releases](https://github.com/AIUO-Net/aiuo-app/releases/latest) |
+| iOS | TestFlight / 源码构建 | [AIUO 仓库](https://github.com/AIUO-Net/aiuo-app) |
 
 <details>
 <summary><strong>Linux Compatibility</strong></summary>

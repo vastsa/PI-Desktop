@@ -11,7 +11,7 @@ import { I18nextProvider } from "react-i18next";
 import { useComposerDraft } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerDraft";
 import { useComposerCompletions } from "../../apps/desktop/src/features/chat/composer/hooks/useComposerCompletions";
 import { ComposerInput } from "../../apps/desktop/src/features/chat/composer/ComposerInput";
-import { editorSelectionRange } from "../../apps/desktop/src/features/chat/composer/editor";
+import { editorSelectionRange, insertClipboardText } from "../../apps/desktop/src/features/chat/composer/editor";
 
 type Snapshot = {
   value: string;
@@ -21,11 +21,16 @@ type Snapshot = {
   lineTops: number[];
   /** Invisible code points present in the editable. */
   invisibleChars: string[];
+  /** The editor's current vertical scroll offset. */
+  scrollTop: number;
+  /** Whether the caret rect sits inside the editor's visible box. */
+  caretVisible: boolean;
 };
 
 declare global {
   var composerTailState: () => Promise<Snapshot>;
-  var composerTailReset: (text: string) => Promise<void>;
+  var composerTailReset: (text: string, caretPosition?: number) => Promise<void>;
+  var composerTailPaste: (text: string) => void;
   var composerTailLinePoint: (line: number) => { x: number; y: number };
 }
 
@@ -58,10 +63,13 @@ function Fixture() {
     invalidateComposerTransforms: noop,
   });
   draftValue = draft.value;
-  globalThis.composerTailReset = async (text: string) => {
+  globalThis.composerTailReset = async (text: string, caretPosition = text.length) => {
     draft.setComposing(false);
-    draft.applyEditorDraft(text, [], text.length);
+    draft.applyEditorDraft(text, [], caretPosition);
     await frames(2);
+  };
+  globalThis.composerTailPaste = (text: string) => {
+    insertClipboardText(editor(), text);
   };
   return (
     <I18nextProvider i18n={i18n}>
@@ -123,12 +131,27 @@ function describe(value: string): Snapshot {
   if (!selection?.rangeCount || !selection.isCollapsed || !element.contains(selection.anchorNode)) {
     throw new Error("Expected a collapsed native selection inside the composer");
   }
+  const caretRange = selection.getRangeAt(0);
+  let caretRect = caretRange.getBoundingClientRect();
+  if (caretRect.height === 0 && caretRect.top === 0 && caretRect.bottom === 0) {
+    // Mirror the production fallback: a caret before the tail placeholder
+    // reports a zero rect, and the element after it paints the caret's line.
+    const rects = caretRange.getClientRects();
+    if (rects.length > 0) caretRect = rects[0];
+    else {
+      const nextNode = caretRange.endContainer.childNodes[caretRange.endOffset];
+      if (nextNode instanceof Element) caretRect = nextNode.getBoundingClientRect();
+    }
+  }
+  const box = element.getBoundingClientRect();
   return {
     value,
     dom: element.innerHTML,
     caret: editorSelectionRange(element).start,
     lineTops,
     invisibleChars,
+    scrollTop: element.scrollTop,
+    caretVisible: caretRect.top >= box.top - 1 && caretRect.bottom <= box.bottom + 1,
   };
 }
 
