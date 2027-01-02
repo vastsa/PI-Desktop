@@ -6,8 +6,8 @@ describe("BUILTIN_MCP_CATALOG", () => {
   it("is valid with zero warnings and unique ids", () => {
     const { catalog, warnings } = validateMcpCatalogFile(BUILTIN_MCP_CATALOG);
     expect(warnings).toEqual([]);
-    expect(catalog.servers).toHaveLength(15);
-    expect(new Set(catalog.servers.map((entry) => entry.id)).size).toBe(15);
+    expect(catalog.servers).toHaveLength(16);
+    expect(new Set(catalog.servers.map((entry) => entry.id)).size).toBe(16);
   });
 
   it("keeps the offline-first promise: at least five zero-config entries", () => {
@@ -20,5 +20,19 @@ describe("BUILTIN_MCP_CATALOG", () => {
   it("uses a cwd-relative filesystem root instead of a shell-only tilde", () => {
     const filesystem = BUILTIN_MCP_CATALOG.servers.find((entry) => entry.id === "filesystem");
     expect(filesystem?.requiredEnv?.find((item) => item.name === "MCP_FS_ROOT")?.defaultValue).toBe(".");
+  });
+
+
+  it("lists Health Vietnam as an opt-in, privacy-conscious HTTP server", () => {
+    const healthVietnam = BUILTIN_MCP_CATALOG.servers.find((entry) => entry.id === "health-vietnam");
+    expect(healthVietnam).toMatchObject({
+      url: "https://healthvietnam.com/mcp",
+      homepage: "https://github.com/healthvietnam/healthvietnam.com",
+      categories: ["docs", "data"],
+      transport: "http",
+      verified: true,
+    });
+    expect(healthVietnam?.notes).toContain("不能用于诊断");
+    expect(healthVietnam?.notes).toContain("请勿发送个人健康信息");
   });
 });
