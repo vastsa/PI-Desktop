@@ -1,139 +1,149 @@
-# Computer Use Stage 1 Evidence
+# Computer Use Evidence (Stage 1 & Windows Stage 2)
 
-What was built for [ADR 0342](../adr/0342-os-computer-use-capability.md) stage 1
-and [ADR 0344](../adr/0344-computer-use-whole-desktop-grant.md), and — more
-importantly — what has *not* been verified. This file contains no window titles,
-no captured pixels, and no credentials.
+What was built for [ADR 0342](../adr/0342-os-computer-use-capability.md) stage 1,
+[ADR 0344](../adr/0344-computer-use-whole-desktop-grant.md), and
+[ADR 0347](../adr/0347-windows-computer-use-patterns-with-physical-fallback.md)
+Windows stage 2 — and, more importantly, what has *not* been verified on a real
+device or target OS. This file contains no window titles, no captured pixels,
+and no credentials.
 
 ## Shape
 
 | Layer | Where | State |
 |---|---|---|
 | Contracts, settings, error codes | `packages/shared/src/computer-use.ts`, `errors.ts`, `protocol.ts` | Implemented, unit-covered |
-| Refusals, grant broker, desktop scope and binding | `crates/host-core/src/computer/` | Implemented, unit-covered |
-| macOS backend (`AXUIElement`, `CGWindowList`, `CGEventPostToPid`) | `crates/host-core/src/computer/macos/` (`mod.rs` behaviour, `ffi.rs` C surface) | Implemented, compiled, **no device run** |
-| Windows and Linux backends | `crates/host-core/src/computer/backend.rs` | Explicit unsupported backend; stage 2 |
-| `computer.*` RPC, Stop cooldown, audit | `crates/host-core/src/rpc/computer_rpc.rs` | Implemented, not covered by an RPC-level test (the cooldown rule itself is, as `policy::agent_mint_allowed`) |
+| Refusals, grant broker, desktop scope and binding | `crates/host-core/src/computer/policy.rs`, `long_press.rs`, `uid.rs` | Implemented, unit-covered on macOS/Linux/Windows |
+| macOS backend (`AXUIElement`, `CGWindowList`, `CGEventPostToPid`) | `crates/host-core/src/computer/macos/` | Implemented; Stage 1 device probe ran on macOS 15 (see below) |
+| Windows pure logic, UIA traversal resilience, and mockable action executor | `crates/host-core/src/computer/windows_core/` | Implemented; unit- and simulation-tested on macOS/Linux/Windows |
+| Windows native backend (Win32, UIA patterns, WTS session lock, `SendInput`, `long_press`) | `crates/host-core/src/computer/windows/` (`mod.rs`, `actions.rs`, `dpi.rs`, `ffi.rs`, `input.rs`, `integrity.rs`, `tests.rs`, `fixture_tests.rs`) | Implemented; cross-typechecked on macOS (`x86_64-pc-windows-msvc`), **not runtime-executed on macOS**; wired to GitHub Actions `rust-windows` (`windows-latest`) |
+| Linux backend | `crates/host-core/src/computer/backend.rs` | Explicit unsupported backend (`COMPUTER_PLATFORM_UNSUPPORTED`) |
+| `computer.*` RPC, Stop cooldown, audit | `crates/host-core/src/rpc/computer_rpc.rs` | Implemented; `long_press` parameter guard unit-covered; cooldown rule covered in `policy` |
 | Bounded loop, action schema, window switch | `packages/computer-use/` | Implemented, unit-covered |
 | `Computer` tool, automatic grant, capture, overlay driver | `apps/desktop/electron/main/computer-use/` | Implemented, refusal and mint paths unit-covered |
 | Tool declaration and host gate | `packages/agent-runtime/src/computer-use/tool.ts`, `packages/host-runtime/src/agent-sidecar.ts` | Implemented |
-| Indicator with Stop, settings, drawn cursor | `apps/desktop/src/features/computer-use/`, `features/settings/computer-use/` | Implemented, **not exercised by a UI test** |
-| Target picker and grant card | — | Removed by ADR 0344; the renderer can no longer enumerate windows or mint a grant |
+| Indicator with Stop, settings, drawn cursor | `apps/desktop/src/features/computer-use/`, `features/settings/computer-use/` | Implemented; unit/component coverage for settings/permission/cursor overlay |
+| Target picker and grant card | — | Removed by ADR 0344; the renderer cannot enumerate windows or mint a grant |
 
-## What ran
+## Windows Behavioral Parity Reference
 
-| Check | Result |
-|---|---|
-| `cargo test -p host-core --locked` | 1160 passed, 1 ignored |
-| `cargo clippy -p host-core --all-targets` | No new warnings (one pre-existing in `transcripts.rs`) |
-| `cargo fmt -p host-core -- --check` | Clean |
-| `pnpm build:js` | Passed |
-| `pnpm --filter @pi-desktop/shared test` | 1378 passed (6 new) |
-| `pnpm --filter @pi-desktop/computer-use test` | 27 passed |
-| `pnpm --filter @pi-desktop/i18n test` | 31 passed |
-| `pnpm --filter @pi-desktop/desktop typecheck` | Clean |
-| `pnpm docs:check` / `check-locales` | Clean on this branch except the pre-existing duplicate ADR 0339, fixed separately |
+Windows backend behaviors and test coverage were audited against
+`deepseek-ai/deepseek-harness` (`master`, SHA
+`361c7c02f1cdfd9afb63042cbbdf7f909d127754`, `packages/computer-use/cua-windows/`)
+while preserving PI-Desktop's Rust-native architecture, single-grant policy,
+`computer.*` RPC surface, and security boundaries:
 
-## What ran on a device
+- **Adapted into Rust (`windows_core` + `windows`)**:
+  - Coordinate-addressed physical actions (`click`, `double_click`, `right_click`,
+    and multi-axis `scroll`) validated against live window bounds, focus,
+    interactability (`IsWindowVisible && !IsIconic && IsWindowEnabled`), and
+    `WindowFromPoint` hit-testing + integrity checks.
+  - Interactive session / secure desktop detection combining `WTSConnectState`
+    (`WTSActive`) and `OpenInputDesktop` (`Default`), failing closed on error.
+  - Top-level window enumeration excluding transient `Windows.UI.Core.CoreWindow`
+    handles and windows from other WTS sessions.
+  - UIA traversal resilience: vanished descendants and failed child/sibling
+    steps are isolated without emitting phantom `"unknown"` nodes while later
+    siblings remain readable; a vanished root fails with `TargetGone`; timeouts
+    propagate; cyclic `RuntimeId`s stop; depth/node bounds set `truncated`;
+    mid-walk window resizes fail closed.
+  - Accessibility pattern expansion: `InvokePattern` -> `TogglePattern` ->
+    `LegacyIAccessible`, `ValuePattern` -> `RangeValuePattern` ->
+    `LegacyIAccessible`, and dual-axis `(dx, dy)` `ScrollPattern` / wheel
+    (`MOUSEEVENTF_WHEEL` + `MOUSEEVENTF_HWHEEL`).
+  - Input release safety: refused mouse `down` never emits an orphan `up`;
+    partial `SendInput` chord delivery releases already-pressed keys/modifiers
+    in reverse order; `VK_LWIN` carries `KEYEVENTF_EXTENDEDKEY`; virtual-desktop
+    normalization uses `(width - 1)` / `(height - 1)` and fails closed on
+    unusable bounds; OS-level shell/SAS chords (`ctrl+alt+delete`, `alt+tab`,
+    `alt+escape`, `ctrl+escape`) are refused.
+  - Self-contained Win32 fixture test (`fixture_tests.rs`) exercising real
+    Win32/UIA enumeration, `measure`, tree inspection, `Invoke`/`Value` patterns,
+    password-field `SecureInput` refusal, disabled-window physical refusal, and
+    destroyed-window `TargetGone`.
+- **Deliberately not imported (architecture / contract boundary)**:
+  - Out-of-process C# helper daemon, named pipes, `SharedJob`, `AppsFolder`
+    AUMID catalog / `launchApp`, per-app consent store, `OperationPrepare` /
+    `InputGap` multi-agent arbitration.
+  - Free-standing `toggleMouse` / `sendKeyEvent` down/up (ADR 0347 keeps
+    host-owned bounded `long_press`), `PostMessage` background input (ADR 0347
+    uses UIA patterns + recorded physical fallback), `paste` / `drag` public
+    actions (deferred by ADR 0347), and exposing raw field values / `TextPattern`
+    contents in `inspect` (forbidden by ADR 0342).
+  - Blocking all `win+*` chords globally is deferred as an explicit policy
+    decision because existing tests assert `parse_chord("win+r").is_some()` and
+    map `cmd` to `VK_LWIN` on Windows.
+
+## What ran on macOS (local host verification)
+
+Executed on macOS (`aarch64-apple-darwin`) against the task worktree:
+
+| Check | Result | Scope |
+|---|---|---|
+| `cargo fmt --all -- --check` | Passed | All Rust workspace crates |
+| `cargo test -p host-core --locked computer::` | 62 passed, 0 failed, 0 ignored | Cross-platform policy, `uid`, `long_press`, `macos` unit tests, and `windows_core` pure-logic + simulated-boundary tests |
+| `cargo test -p host-core --locked rpc::computer_rpc::tests` | 1 passed, 0 failed | `long_press` extra-field rejection |
+| `cargo clippy -p host-core --all-targets --locked` | Passed (0 new warnings; pre-existing warnings only in unrelated modules) | Host-core macOS target |
+| `node scripts/check-architecture.mjs --base origin/main` | Passed (`Oversized files that grew: 0`) | Architecture LOC ratchet |
+| Ruby `YAML.safe_load` on `.github/workflows/ci.yml` | Passed (`rust-windows` has 20 steps including computer-use) | CI workflow syntax |
+| Scratch `cargo clippy --lib/--tests --target x86_64-pc-windows-msvc` | Passed (0 errors, 0 new warnings) | Windows Rust compile/typecheck only (does **not** execute Windows code) |
+
+## What did NOT run locally on macOS (Windows CI required)
+
+No Windows binary was executed on macOS. Real Win32, UI Automation COM,
+WTS session, token integrity, and input-synthesis tests **must** run on a
+Windows host:
+
+- **CI job**: `.github/workflows/ci.yml` -> `rust-windows` (`runs-on: windows-latest`)
+  - `cargo test -p host-core --locked computer:: -- --test-threads=1`
+  - `cargo test -p host-core --locked rpc::computer_rpc::tests`
+- **Tests executed only on Windows CI (`#[cfg(target_os = "windows")]`)**:
+  - `computer::windows::actions::tests::*`
+  - `computer::windows::input::tests::*`
+  - `computer::windows::integrity::tests::*` (live process token integrity RID)
+  - `computer::windows::tests::live::*`, `uid_budget::*`, `live_tests::*`,
+    `physical_live_tests::*`, `secure_desktop::*`
+  - `computer::windows::fixture_tests::real_win32_fixture_verifies_uia_patterns_password_and_window_lifecycle`
+- **Runner prerequisites & diagnostic behavior**:
+  - Real desktop enumeration, `OpenInputDesktop`, `WTSConnectState`, and the
+    Win32 UIA fixture require an unlocked interactive Windows desktop session
+    (as provided by GitHub Actions `windows-latest`, also used by
+    `windows-native-snap.yml`).
+  - If a runner executes in a non-interactive service session, `secure_desktop`,
+    `enumeration_returns_live_windows`, `a_refusal_is_justified_by_the_integrity_gap`,
+    and `fixture_tests` fail diagnostically with `session_id`,
+    `wts_connect_state`, and `input_desktop` rather than silently skipping.
+- **Ignored live-pointer/WinForms tests** (`cargo test -- --ignored` on a real Windows desktop):
+  - `physical_live_tests::a_right_click_either_dispatches_or_is_refused_for_elevation`
+  - `native_validation::the_target_receives_a_timed_left_press_and_release`
+  - `native_validation::the_native_flow_advertises_pointer_actions_and_resolves_a_far_uid`
+  - `native_validation::a_password_box_refuses_value_and_keys`
+
+## Historical Stage 1 macOS device probe
 
 macOS 15 (Darwin 24.6), Accessibility granted to the probing process, Stage
 Manager active, Screen Recording **not** granted. Driven by
 `PI_DESKTOP_COMPUTER_USE_DEVICE=1 node scripts/e2e-computer-use-device.mjs`
 against the real host binary and a throwaway data dir, with
-`--act-app`/`--deny` for the input and denylist checks. 15 / 15 checks passed.
+`--act-app`/`--deny` for the input and denylist checks. 15 / 15 checks passed
+(window enumeration with self-refusal, desktop-scope frontmost-usable bind,
+live accessibility tree without values, rebind revision invalidation,
+self/denylist/unknown refusals, `set_value` dispatch + budget decrement, and
+Stop cooldown).
 
-| Checked against real windows | Result |
-|---|---|
-| Backend identity and Accessibility trust | `macos-ax`, `granted` |
-| Window enumeration, with our own window listed and refused | our window was frontmost and refused `self` |
-| The automatic desktop grant binds the frontmost *usable* window | bound the first window that was neither ours nor unreadable |
-| Real accessibility tree | 15–400 nodes across six applications, `fidelity: full` |
-| No element value ever leaves the host | no node carried a value field |
-| Rebind to another application's window | revision moved; the pre-rebind revision then refused an action |
-| Self-target, denylist, and unknown-window binds | `COMPUTER_SELF_TARGET_REFUSED`, `COMPUTER_TARGET_DENYLISTED`, `COMPUTER_SCOPE_VIOLATION` |
-| One real action | `set_value` through the platform accessibility action; the document's text changed and the budget went 40 → 39 |
-| Stop cooldown | an agent mint refused `COMPUTER_STOPPED_BY_USER`; a user mint cleared it |
+## Still unverified / residual risk
 
-The run found two defects, both now fixed:
-
-- **The accessibility window could not be matched to the window-server
-  window.** `window_matches` joined the two by geometry, and under Stage
-  Manager `CGWindowList` reports an off-stage window's *thumbnail* frame while
-  accessibility reports its real frame — measured on the device as `37,607
-  121x137` against `219,44 1568x1125` for the same window. Every window except
-  the one on stage was therefore refused `COMPUTER_SCOPE_VIOLATION`, which made
-  the capability unusable in practice. The join is now the window id from
-  `_AXUIElementGetWindow`, resolved with `dlsym` so a system without it falls
-  back to the geometry match. The same wrong geometry reached `measure`, so a
-  grant's bounds — and with them coordinate clamping, the `basis`, the drawn
-  cursor, and the capture crop — now come from accessibility's frame.
-- **A failed read left the grant on the window it could not read.** The bind
-  succeeded, the inspection failed, and the grant stayed moved, so a later
-  action was aimed at a window the caller had never seen. `inspect_bound`
-  restores the previous binding on failure and keeps the revision bump.
-
-## What did not run, and what that means
-
-- **The Electron half is unproven on a device.** The automatic mint through the
-  `Computer` tool, the indicator, Stop aborting the owning turn, the drawn
-  cursor overlay, and the bounded loop against a real model all need the app
-  running with a configured provider; none of that was exercised. The device
-  probe talks to host-core directly.
-- **No pixels were captured.** Screen Recording is not granted on the probing
-  machine, so `a11y-and-pixels` grants, the scope-cropped capture, and the
-  tool-image path remain unverified.
-- **Secure input was not forced.** The refusal is unit-covered, but no password
-  field was focused during a device run.
-- **`CGEventPostToPid` never ran.** The one device action took the accessibility
-  path, which is the preferred one; the window-targeted event fallback (and the
-  chord table behind `press_keys`) is still fixture-only.
-- **Windows and Linux have no backend yet.** They compile to the unsupported
-  backend, so every operation there answers
-  `COMPUTER_PLATFORM_UNSUPPORTED` rather than failing oddly. Stage 2 adds UIA
-  and AT-SPI with their own dependency review and device matrix.
-- **No UI test covers the indicator, its Stop, or the drawn cursor.**
-  Repository policy reserves `verify:ui:*` for an explicit request. In
-  particular, Stop aborting the owning turn has only been reasoned about, not
-  clicked.
-- **`confirm-each` has no approval card and never did.** It stays in the
-  settings contract, is no longer offered in Settings, and selecting it through
-  a settings write narrows nothing today. ADR 0342 described a per-step card
-  that stage 1 did not build; ADR 0344 names the gap instead of implying it is
-  closed.
-- **The closed-window fallback is fixture-only.** Binding, the refusals, and
-  the Stop cooldown now have device evidence; deliberately closing the bound
-  window mid-action does not.
-- **No provider call was made.** The loop's model request is covered by
-  injected, scripted answers only; no computer-use model was configured and no
-  token was spent.
-- **The audit trail was not inspected in a running app.** The append calls are
-  in place and shaped to carry identity without content, but no log file was
-  read back to confirm that.
-
-## Residual risk
-
-The dangerous surface is the macOS backend, because it is the only code here
-that can move another application. Its refusals are enforced one layer above it
-in `policy.rs`, which *is* covered: self-target, secure input, stale basis,
-stale revision, coordinate clamping, budget, expiry, single-grant exclusivity,
-rebind refusals, and the credential denylist all have tests that fail closed —
-and the device run above exercised the self-target, denylist, unknown-window,
-stale-revision, and cooldown refusals against real windows.
-
-ADR 0344 raises the stakes on exactly that layer. With no picker in front of
-the capability, the refusals are the only thing standing between an enabled
-feature and arbitrary windows, and they now run on every bind rather than once.
-
-What the device run also showed is where the risk actually lives: not in a lost
-refusal, but in the platform join. Both defects it found were "the host cannot
-tell which window this is", and the second one let the grant sit on a window
-nobody had read. The window-id join removes the ambiguity, but it rests on an
-undocumented symbol (`_AXUIElementGetWindow`, D683): if a future macOS drops
-it, the geometry fallback returns the product to the state this run found —
-usable only for the window on stage. That is the thing to re-run the probe for
-after every macOS upgrade.
-
-Still open before this can be called verified end to end: the Electron half
-(automatic mint through the tool, indicator, Stop aborting the turn, drawn
-cursor, the loop against a real model), capture under a Screen Recording grant,
-secure input on a device, and the `press_keys` / window-event fallback path.
+- **Windows runtime behavior is unverified until `rust-windows` CI runs** on
+  `windows-latest` and the `#[ignore]`d real-desktop WinForms/pointer tests are
+  exercised on an interactive Windows machine.
+- **Full Electron + provider loop on a real device** (automatic mint through
+  the `Computer` tool, capture under Screen Recording, drawn cursor alignment
+  across DPI scales, Stop aborting the owning turn) remains separate from the
+  host-core unit/fixture suites.
+- **`confirm-each` input policy** remains unimplemented in Settings / approval
+  cards (ADR 0344).
+- **Linux AT-SPI backend** remains unimplemented (`COMPUTER_PLATFORM_UNSUPPORTED`).
+- **Windows `win+*` / `cmd` shortcut policy** remains an open decision:
+  `ctrl+alt+delete`, `alt+tab`, `alt+escape`, and `ctrl+escape` are refused,
+  while `win+*` / `cmd -> VK_LWIN` currently preserves prior PI-Desktop tests
+  pending an explicit decision on whether to align with DeepSeek's full `win`
+  modifier refusal.

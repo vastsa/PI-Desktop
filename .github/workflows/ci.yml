@@ -192,6 +192,12 @@ jobs:
       - name: Test launcher Shell metadata and icons on Windows
         run: cargo test -p host-core --locked launcher_windows::tests
 
+      - name: Test Windows computer-use logic, boundaries and UIA fixture
+        run: "cargo test -p host-core --locked computer:: -- --test-threads=1"
+
+      - name: Test computer-use RPC contract on Windows
+        run: "cargo test -p host-core --locked rpc::computer_rpc::tests"
+
       - name: Test launcher icon cache on Windows
         run: node --test apps/desktop/test/windows-launcher-icons.test.mjs
 

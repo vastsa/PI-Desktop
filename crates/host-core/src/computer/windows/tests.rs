@@ -7,6 +7,8 @@
 //! touches rather than by size.
 
 use super::*;
+use crate::computer::uid::parse_uid;
+use crate::computer::windows_core::{path_within_walk_budget, MAX_RESOLVE_STEPS};
 use std::sync::{Mutex, MutexGuard};
 
 /// Serialises the tests in this file.
@@ -19,12 +21,16 @@ use std::sync::{Mutex, MutexGuard};
 /// rest of the suite.
 static DESKTOP: Mutex<()> = Mutex::new(());
 
-fn desktop() -> MutexGuard<'static, ()> {
+pub(super) fn desktop_lock() -> MutexGuard<'static, ()> {
     // A panicking test must not poison the others, so a poisoned lock is
     // recovered rather than propagated.
     DESKTOP
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn desktop() -> MutexGuard<'static, ()> {
+    desktop_lock()
 }
 
 #[cfg(test)]
@@ -83,18 +89,22 @@ mod live {
 
     #[test]
     fn a_patternless_element_with_bounds_advertises_the_physical_fallbacks() {
-        let actions = action_set(false, false, false, false, false, true, true);
+        let actions = action_set(false, false, false, false, false, false, true, true);
         assert!(actions.contains(&ActionKind::Click));
         assert!(actions.contains(&ActionKind::RightClick));
         assert!(actions.contains(&ActionKind::DoubleClick));
         assert!(actions.contains(&ActionKind::LongPress));
         // Without bounds there is nothing to point at, so nothing is promised.
-        assert!(action_set(false, false, false, false, false, false, true).is_empty());
-        assert!(!action_set(false, false, false, false, false, true, false)
-            .contains(&ActionKind::LongPress));
+        assert!(action_set(false, false, false, false, false, false, false, true).is_empty());
+        assert!(
+            !action_set(false, false, false, false, false, false, true, false)
+                .contains(&ActionKind::LongPress)
+        );
         // A pattern keeps Click even where the element reports no rectangle.
-        let patterned = action_set(true, false, false, false, false, false, true);
+        let patterned = action_set(true, false, false, false, false, false, false, true);
         assert_eq!(patterned, vec![ActionKind::Click]);
+        let toggled = action_set(false, true, false, false, false, false, false, false);
+        assert_eq!(toggled, vec![ActionKind::Click]);
     }
 
     #[test]
@@ -164,7 +174,14 @@ mod live_tests {
         let _guard = desktop();
         let desktop = WindowsDesktop::new();
         let targets = desktop.list_targets().expect("enumerate");
-        assert!(!targets.is_empty(), "a desktop with no windows at all");
+        assert!(
+            !targets.is_empty(),
+            "a desktop with no visible top-level windows at all \
+             (session_id={:?}, wts_connect_state={:?}, input_desktop={:?})",
+            super::ffi::process_session_id(std::process::id()),
+            super::ffi::session_connect_state(),
+            super::active_input_desktop_name(),
+        );
         let first = &targets[0];
         assert!(!first.target.target_id.is_empty());
         assert!(first.target.pid != 0);
@@ -329,7 +346,15 @@ mod physical_live_tests {
             }
             exercised += 1;
         }
-        assert!(exercised > 0, "no window was exercised at all");
+        assert!(
+            exercised > 0,
+            "no window was exercised at all out of {} enumerated targets \
+             (session_id={:?}, wts_connect_state={:?}, input_desktop={:?})",
+            targets.len(),
+            super::ffi::process_session_id(std::process::id()),
+            super::ffi::session_connect_state(),
+            super::active_input_desktop_name(),
+        );
     }
 
     /// The level we read for ourselves is the one the comparison uses, and a
@@ -419,7 +444,7 @@ mod uid_budget {
             super::super::super::uid::parse_uid(&format!("{path}#ff")).expect("parse");
         let total: u128 = indices.iter().map(|index| *index as u128).sum();
         assert!(
-            total > super::super::MAX_RESOLVE_STEPS as u128,
+            total > crate::computer::windows_core::MAX_RESOLVE_STEPS as u128,
             "a plain usize sum would have wrapped here; the u128 total must not"
         );
     }
@@ -429,16 +454,22 @@ mod uid_budget {
 mod secure_desktop {
     use super::*;
 
-    /// On an ordinary unlocked session the input desktop is `default`, so the
-    /// capability is available. This is the regression guard for the failure
-    /// mode where answering "secure input is active" unconditionally made every
-    /// inspection and every action refuse.
+    /// On an ordinary unlocked interactive session the WTS session is active
+    /// (`0`) and the input desktop is `Default`, so the capability is
+    /// available. If a runner executes in a non-interactive service session,
+    /// fail diagnostically with the live session/desktop readings instead of
+    /// silently skipping.
     #[test]
     fn a_normal_session_is_not_a_secure_desktop() {
         let _guard = desktop();
+        let connect_state = super::ffi::session_connect_state();
+        let session_id = super::ffi::process_session_id(std::process::id());
+        let desktop_name = super::active_input_desktop_name();
         assert!(
             !WindowsDesktop::new().secure_input_active(),
-            "the default desktop must not be reported as secure input"
+            "interactive desktop required for Windows computer-use tests \
+             (session_id={session_id:?}, wts_connect_state={connect_state:?}, \
+             input_desktop={desktop_name:?})"
         );
     }
 }

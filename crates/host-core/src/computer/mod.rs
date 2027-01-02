@@ -27,6 +27,8 @@ mod tests;
 pub mod uid;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod windows_core;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::declare_process_awareness;
 

@@ -3199,8 +3199,13 @@ permission-request UI below has isolated fixture automation.
   none reports success without acting.
 - **Specs**: [Computer Use](../../03-runtime/computer-use.md).
 - **Automation**: `computer::tests::an_unsupported_platform_refuses_every_operation`
-  in host-core covers the fallback backend every unported platform uses.
-- **Status**: NOT RUN — needs one run per platform, including Wayland.
+  in host-core covers the fallback backend every unported platform uses;
+  `computer::windows_core::tests::*` covers Windows integrity, session-lock,
+  eligibility, coordinate/DPI, chord, scroll, traversal, and simulated-boundary
+  rules on every OS; `computer::windows::*` (including the isolated Win32 UIA
+  fixture in `fixture_tests.rs`) runs in the `rust-windows` CI job on
+  `windows-latest`.
+- **Status**: NOT RUN — needs one run per platform, including Wayland and real-device Windows acceptance beyond CI.
 
 ## E2E-TOOLS-bash-stderr-tail
 
