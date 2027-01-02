@@ -216,6 +216,9 @@
   stored blocked report stayed unchanged; both now keep the run waiting until
   a new report replaces the blocker and its acceptance criteria are reported
   complete again (#3135).
+- The sidebar now marks a conversation that is waiting for your answer with a
+  blue dot instead of the orange working dot. The mark stays until the question
+  is answered or cancelled (#2813).
 
 Stable release notes shown in the app remain in
 `packages/shared/src/changelog-*.ts`; this unreleased entry does not change the

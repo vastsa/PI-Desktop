@@ -177,6 +177,7 @@
   --ds-error: #ff6764;
   --ds-info: var(--gray-300);
   --ds-purple: #c27aff;
+  --ds-blue: #5ba8ff;
   --usage-input: #76aeff;
   --usage-output: #bb99f2;
   --usage-hit: #4bcca5;
@@ -359,6 +360,7 @@
   --ds-error: #e02e2a;
   --ds-info: #5d5d5d;
   --ds-purple: #7c3aed;
+  --ds-blue: #1d6fe0;
   --usage-input: #589af0;
   --usage-output: #ad86e5;
   --usage-hit: #37be95;

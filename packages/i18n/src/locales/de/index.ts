@@ -295,6 +295,7 @@ export const de = {
     "sessionSelected": "Ausgewählt",
     "sessionCompleted": "Fertig",
     "sessionFailed": "Benötigt Aufmerksamkeit",
+    "sessionAsking": "Wartet auf Ihre Antwort",
     "projectRunningCount": "{{count}} laufen in diesem Projekt",
     "projectWaitingCount": "{{count}} warten auf Freigabe",
     "sortSessions": "Projekte und Chats sortieren",

@@ -304,6 +304,7 @@ export const tr = {
     sessionSelected: "Seçili",
     sessionCompleted: "Bitti",
     sessionFailed: "İlgi gerekiyor",
+    sessionAsking: "Yanıtınız bekleniyor",
     projectRunningCount: "Bu projede {{count}} çalışıyor",
     projectWaitingCount: "{{count}} onay bekliyor",
     sortSessions: "Projeleri ve sohbetleri sırala",

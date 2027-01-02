@@ -126,6 +126,13 @@ test("renders semantic, shape-distinct sidebar status indicators", () => {
   );
 });
 
+test("a session waiting for an answer is not shown as working", () => {
+  const waiting = { running: true, selected: true, hasPendingAsk: true };
+  assert.equal(sidebarSessionStatus(waiting), "asking");
+  assert.equal(sidebarSessionStatus({ ...waiting, hasPendingPermission: true }), "permission");
+  assert.equal(sidebarRowStatus("asking", true), "asking");
+});
+
 test("a live subagent keeps the row running without outranking permission", () => {
   assert.equal(sidebarRowStatus("selected", true), "running");
   assert.equal(sidebarRowStatus("completed", true), "running");

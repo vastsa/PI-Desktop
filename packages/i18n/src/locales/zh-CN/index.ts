@@ -297,6 +297,7 @@ export const zhCN = {
     sessionSelected: "已选中",
     sessionCompleted: "已完成",
     sessionFailed: "未完成",
+    sessionAsking: "等待回答",
     projectRunningCount: "该项目有 {{count}} 个任务运行中",
     projectWaitingCount: "{{count}} 个等待授权",
     sortSessions: "项目与对话排序",

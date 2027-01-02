@@ -302,6 +302,7 @@ export const en = {
     sessionSelected: "Selected",
     sessionCompleted: "Done",
     sessionFailed: "Needs attention",
+    sessionAsking: "Waiting for your answer",
     projectRunningCount: "{{count}} running in this project",
     projectWaitingCount: "{{count}} waiting for approval",
     sortSessions: "Sort projects and chats",
