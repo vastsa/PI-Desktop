@@ -153,3 +153,113 @@ test("renaming without changing the primary folder keeps existing paths untouche
   assert.equal(rebound.projectMeta["/tmp/AAA"]?.name, "Renamed");
   assert.equal(rebound.projectMeta["/tmp/AAA"]?.pinned, true);
 });
+
+test("promoting a folder while the old folder stays in the group keeps one sidebar row (#3381)", () => {
+  const group = makeGroup("/tmp/BBB", "AAA", ["/tmp/BBB", "/tmp/AAA"]);
+  const rebound = rebindEditedProjectState({
+    previousPath: "/tmp/AAA",
+    group,
+    sessions: [
+      {
+        id: "s-1",
+        title: "Existing chat",
+        projectPath: "/tmp/AAA",
+        createdAt: "2026-12-28T00:00:00Z",
+        updatedAt: "2026-12-28T00:00:00Z",
+      },
+    ],
+    openProjectPaths: ["/tmp/AAA", "/tmp/other"],
+    openProjects: [
+      { path: "/tmp/AAA", name: "AAA" },
+      { path: "/tmp/other", name: "Other" },
+    ],
+    projectMeta: {
+      "/tmp/AAA": { name: "AAA", pinned: true },
+      "/tmp/other": { name: "Other" },
+    },
+    activeProjectPath: "/tmp/AAA",
+    workspace: { path: "/tmp/AAA", name: "AAA", branch: "main" },
+  });
+
+  assert.equal(rebound.replacedPrevious, false);
+  assert.equal(rebound.reboundActiveWorkspace, false);
+  assert.deepEqual(rebound.openProjectPaths, ["/tmp/AAA", "/tmp/other"]);
+  assert.deepEqual(
+    rebound.openProjects.map((p) => [p.path, p.name]),
+    [
+      ["/tmp/AAA", "AAA"],
+      ["/tmp/other", "Other"],
+    ],
+  );
+  assert.equal(rebound.projectMeta["/tmp/AAA"]?.name, "AAA");
+  assert.equal(rebound.projectMeta["/tmp/AAA"]?.pinned, true);
+  assert.equal(rebound.workspace?.path, "/tmp/AAA");
+  assert.equal(rebound.workspace?.name, "AAA");
+});
+
+test("promoting a folder while keeping the old one in the group renames the single row (#3381)", () => {
+  const group = makeGroup("/tmp/BBB", "Renamed", ["/tmp/BBB", "/tmp/AAA"]);
+  const rebound = rebindEditedProjectState({
+    previousPath: "/tmp/AAA",
+    group,
+    sessions: [
+      {
+        id: "s-1",
+        title: "Existing chat",
+        projectPath: "/tmp/AAA",
+        createdAt: "2026-12-28T00:00:00Z",
+        updatedAt: "2026-12-28T00:00:00Z",
+      },
+    ],
+    openProjectPaths: ["/tmp/AAA"],
+    openProjects: [{ path: "/tmp/AAA", name: "AAA" }],
+    projectMeta: { "/tmp/AAA": { name: "AAA" } },
+    activeProjectPath: "/tmp/AAA",
+    workspace: { path: "/tmp/AAA", name: "AAA" },
+  });
+
+  assert.deepEqual(rebound.openProjectPaths, ["/tmp/AAA"]);
+  assert.equal(rebound.openProjects[0]?.name, "Renamed");
+  assert.equal(rebound.projectMeta["/tmp/AAA"]?.name, "Renamed");
+  assert.equal(rebound.workspace?.name, "Renamed");
+});
+
+test("promoting an open folder keeps its row when the chat-owning folder has no sidebar row (#3381)", () => {
+  const group = makeGroup("/tmp/BBB", "Renamed", ["/tmp/BBB", "/tmp/AAA"]);
+  const rebound = rebindEditedProjectState({
+    previousPath: "/tmp/AAA",
+    group,
+    sessions: [
+      {
+        id: "s-1",
+        title: "Existing chat",
+        projectPath: "/tmp/AAA",
+        createdAt: "2026-12-28T00:00:00Z",
+        updatedAt: "2026-12-28T00:00:00Z",
+      },
+    ],
+    openProjectPaths: ["/tmp/BBB", "/tmp/other"],
+    openProjects: [
+      { path: "/tmp/BBB", name: "BBB" },
+      { path: "/tmp/other", name: "Other" },
+    ],
+    projectMeta: {
+      "/tmp/BBB": { pinned: true },
+      "/tmp/other": { name: "Other" },
+    },
+    activeProjectPath: "/tmp/BBB",
+    workspace: { path: "/tmp/BBB", name: "BBB" },
+  });
+
+  assert.deepEqual(rebound.openProjectPaths, ["/tmp/BBB", "/tmp/other"]);
+  assert.deepEqual(
+    rebound.openProjects.map((p) => [p.path, p.name]),
+    [
+      ["/tmp/BBB", "Renamed"],
+      ["/tmp/other", "Other"],
+    ],
+  );
+  assert.equal(rebound.projectMeta["/tmp/BBB"]?.name, "Renamed");
+  assert.equal(rebound.projectMeta["/tmp/BBB"]?.pinned, true);
+  assert.equal(rebound.projectMeta["/tmp/AAA"], undefined);
+});

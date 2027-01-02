@@ -687,7 +687,9 @@ visually distinct from list content.
   is an ordinary swap and the old project keeps its chats; when the old folder
   owns no chats, the edited project follows the promoted primary in the sidebar,
   recent list, and active workspace instead of leaving a duplicate project
-  behind (#3257). A non-empty
+  behind (#3257). When the old folder still owns chats and remains a root of the
+  edited group, an open previous-folder sidebar row stays the single row for
+  that project instead of opening the promoted primary beside it (#3381). A non-empty
   independent project at the replacement path rejects the one-save repair
   unchanged and leaves the two-step repair on the ordinary detach. A remote
   project keeps its host-owned binding and shows no promotion action.
